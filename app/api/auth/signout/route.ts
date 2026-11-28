@@ -10,6 +10,7 @@ export const runtime = "nodejs";
  * 405; a GET would be reachable by link prefetch.
  */
 export async function POST(request: NextRequest) {
+  await endAuthSession(request.cookies.get(SESSION_COOKIE)?.value);
   const res = NextResponse.json({ ok: true });
   res.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions(request), maxAge: 0 });
   return res;
