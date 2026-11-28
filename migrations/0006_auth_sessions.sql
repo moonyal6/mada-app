@@ -136,4 +136,3 @@ REVOKE EXECUTE ON FUNCTION public.auth_session_revoke(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.auth_session_create(text, text) TO mada_app;
 GRANT EXECUTE ON FUNCTION public.auth_session_lookup(text) TO mada_app;
 GRANT EXECUTE ON FUNCTION public.auth_session_revoke(text) TO mada_app;
-GRANT SELECT ON auth_sessions TO mada_app;
