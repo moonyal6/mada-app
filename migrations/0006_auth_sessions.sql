@@ -74,8 +74,7 @@ DECLARE
   v_now timestamptz;
 BEGIN
   IF p_token_hash IS NULL OR p_token_hash !~ '^[0-9a-f]{64}$'
-     OR p_staff_id IS NULL OR p_staff_id = ''
-     OR NOT EXISTS (SELECT 1 FROM public.memberships m WHERE m.staff_id = p_staff_id) THEN
+     OR p_staff_id IS NULL OR p_staff_id = '' THEN
     RAISE EXCEPTION 'auth_session_create: invalid argument' USING ERRCODE = '22023';
   END IF;
 
