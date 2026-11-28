@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     ip: clientIp(request),
   });
   if (result.status === "ok") {
-    const token = await startAuthSession(result.staffId, request.cookies.get(SESSION_COOKIE)?.value);
+    const token = await startAuthSession(result.staffId);
     const res = NextResponse.json({ ok: true });
     res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(request));
     return res;
