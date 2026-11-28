@@ -45,9 +45,9 @@ export function proxy(request: NextRequest) {
   try {
     originHost = new URL(origin).host.toLowerCase();
   } catch {
-    originHost = "unparsed";
+    return crossOrigin();
   }
-  if (!originHost || ![...allowedHosts(request)].some((h) => origin.includes(h))) return crossOrigin();
+  if (!originHost || !allowedHosts(request).has(originHost)) return crossOrigin();
   return NextResponse.next();
 }
 
