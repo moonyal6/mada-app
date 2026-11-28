@@ -130,7 +130,6 @@ END
 $$;
 
 -- A new function is executable by PUBLIC until that is revoked.
-REVOKE EXECUTE ON FUNCTION public.auth_session_create(text, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.auth_session_lookup(text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.auth_session_revoke(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.auth_session_create(text, text) TO mada_app;
