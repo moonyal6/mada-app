@@ -106,7 +106,8 @@ BEGIN
   FROM public.auth_sessions s
   JOIN public.memberships m ON m.staff_id = s.staff_id
   WHERE s.token_hash = p_token_hash
-    AND s.revoked_at IS NULL;
+    AND s.revoked_at IS NULL
+    AND s.expires_at > now();
 END
 $$;
 
