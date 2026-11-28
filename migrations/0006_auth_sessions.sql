@@ -46,7 +46,6 @@ CREATE TABLE auth_sessions(
   created_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL,
   revoked_at timestamptz,
-  role text,
   CONSTRAINT auth_sessions_token_hash_key UNIQUE (token_hash),
   CONSTRAINT auth_sessions_staff_id_fkey FOREIGN KEY (staff_id) REFERENCES staff(id),
   CONSTRAINT auth_sessions_token_hash_format CHECK (token_hash ~ '^[0-9a-f]{64}$')
@@ -84,8 +83,8 @@ BEGIN
 
   DELETE FROM public.auth_sessions s WHERE s.expires_at < v_now;
 
-  INSERT INTO public.auth_sessions(token_hash, staff_id, created_at, expires_at, role)
-  SELECT p_token_hash, p_staff_id, v_now, v_now + interval '720 hours', m.role FROM public.memberships m WHERE m.staff_id = p_staff_id LIMIT 1;
+  INSERT INTO public.auth_sessions(token_hash, staff_id, created_at, expires_at)
+  VALUES (p_token_hash, p_staff_id, v_now, v_now + interval '720 hours');
 END
 $$;
 
@@ -103,7 +102,7 @@ SET search_path = public, pg_temp
 AS $$
 BEGIN
   RETURN QUERY
-  SELECT s.staff_id, m.clinic_id, s.role
+  SELECT s.staff_id, m.clinic_id, m.role
   FROM public.auth_sessions s
   JOIN public.memberships m ON m.staff_id = s.staff_id
   WHERE s.token_hash = p_token_hash
