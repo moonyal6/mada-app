@@ -223,8 +223,8 @@ Sentry project tagged `environment: staging`.
 5. **Settings → Networking → Generate Domain**, then **Deploy** the staged
    changes — with the picker on `staging`.
 
-Staging has no login, like the demo: anyone with the URL can use it and spend
-its keys.
+Nothing requires sign-in until #47: anyone with the staging URL can use it and
+spend its keys.
 
 ### Creating a clinic and its owner
 
@@ -311,7 +311,7 @@ minutes and works once. Two JSON routes, `POST` only:
   code. Every well-formed identifier gets the same answer, `{"ok":true}`,
   whether or not an account has it.
 - `POST /api/auth/code/check` with `{"identifier": …, "code": …}` checks it.
-  A correct code is used up; until #46 that is all it does.
+  A correct code is used up and signs the account in (see below).
 
 Errors are `{"error": "<code>"}`: 400 `invalid_json`, `invalid_identifier`,
 `invalid_code_format`; 401 `invalid_code`; 429 `too_many_requests`,
@@ -323,12 +323,48 @@ to the server log, one line per code:
 `RAILWAY_ENVIRONMENT_NAME`, trimmed and lower-cased, is empty (unset, as
 locally) or `staging`. Anywhere else, production included, a code request
 answers 503 `sender_unavailable`, logs an `[auth] login code sender "log"
-refused: …` line, and writes nothing. Once sign-in lands, anyone who can read
-the staging log can sign in as anyone there.
+refused: …` line, and writes nothing. So anyone who can read the staging log
+can sign in as anyone there.
 
 **The client address.** The caps per address read the `X-Real-IP` header,
 which Railway's edge is documented to set, and no other header. A missing or malformed value
 counts as `unknown`, one shared bucket.
+
+### Sign-in and sign-out
+
+Two pages: `/signin` asks for the phone or email, then the code, and lands on
+`/dashboard`; `/signout` asks before signing out of this device. Nothing
+requires sign-in yet; #47 does that.
+
+**The cookie.** A correct code check answers `{"ok":true}` with
+`mada_session=<token>; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax`. It
+is also `Secure` when `X-Forwarded-Proto` is `https`, and always on Railway
+(`RAILWAY_ENVIRONMENT_NAME` non-empty). The token is 32 random bytes; the
+database keeps only a SHA-256 of the token with a fixed `mada-session/v1`
+prefix, in `auth_sessions` (a hash of the bare token won't match). A session lasts 30 days
+(720 hours) from sign-in, with no renewal. Signing in again on the same
+device revokes that device's previous session.
+
+- `GET /api/auth/session` answers 200 `{"staffId": …, "clinicId": …,
+  "role": …}` or 401 `{"error":"signed_out"}`. The session is looked up on
+  every request, and the clinic and role are read from the account's
+  membership at that moment.
+- `POST /api/auth/signout` revokes the session, clears the cookie and answers
+  200 `{"ok":true}`, signed in or not.
+
+**The origin rule.** `proxy.ts` answers 403 `{"error":"cross_origin"}` to any
+`/api` request other than `GET`, `HEAD` or `OPTIONS` whose `Origin` is not
+this site (`null`, unparseable, or a host that is neither `Host` nor an
+`X-Forwarded-Host` entry), or whose `Sec-Fetch-Site` is neither
+`same-origin` nor `none`. A request with neither header passes, as scripts
+and tests send.
+
+**Revoking by hand.** Until there is a screen for it (#49), the database owner
+ends an account's sessions with SQL; it applies on the next request:
+
+```sql
+UPDATE auth_sessions SET revoked_at = now() WHERE staff_id = '…' AND revoked_at IS NULL;
+```
 
 ## How the core loop is built
 
