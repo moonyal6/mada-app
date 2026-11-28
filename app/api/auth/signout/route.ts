@@ -12,6 +12,6 @@ export const runtime = "nodejs";
 export async function POST(request: NextRequest) {
   await endAuthSession(request.cookies.get(SESSION_COOKIE)?.value);
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions(request), maxAge: 0 });
+  res.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions(request), maxAge: 0, sameSite: "strict" });
   return res;
 }
