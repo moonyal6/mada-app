@@ -701,7 +701,7 @@ describe("sign-in sessions, at SQL level (#46)", () => {
         );
 
         // A 43-character base64url token, as the cookie carries it.
-        const plainToken = "Kq3_vY8-ZpN0aW1sT2bRf4HcLx7EjUoD9gMi5tAeQyB";
+        const plainToken = "A".repeat(40) + "_-x";
         if (!/^[A-Za-z0-9_-]{43}$/.test(plainToken)) throw new Error("A5 setup: the plain token is not 43 base64url characters");
 
         const calls: { label: string; args: [string | null, string | null] }[] = [
