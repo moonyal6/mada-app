@@ -79,6 +79,6 @@ export function sessionCookieOptions(request: Request): {
     maxAge: SESSION_MAX_AGE_SECONDS,
     httpOnly: true,
     sameSite: "lax",
-    secure: false,
+    secure: proto === "https" || onRailway,
   };
 }
