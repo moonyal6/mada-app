@@ -179,6 +179,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           "0003_rls.sql",
           "0004_staff.sql",
           "0005_login_codes.sql",
+          // 0006_auth_sessions.sql (#46, PR 46-0): red on main until 46a
+          // merges, by design.
+          "0006_auth_sessions.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,

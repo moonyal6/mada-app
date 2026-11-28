@@ -832,8 +832,12 @@ describe("staff accounts and clinic membership (#43)", () => {
           "grantees other than the owner": [{ grantee: APP_ROLE, privilege: "EXECUTE" }],
           "PUBLIC (grantee 0) holds a grant": false,
           // 0005_login_codes.sql (#45, PR 45-0) adds the two login-code
-          // functions: red on main until 45a merges, by design.
+          // functions, and 0006_auth_sessions.sql (#46, PR 46-0) the three
+          // session functions: red on main until 46a merges, by design.
           [`functions in public ${APP_ROLE} may execute`]: [
+            "auth_session_create(text, text)",
+            "auth_session_lookup(text)",
+            "auth_session_revoke(text)",
             "login_code_check(text, text, text)",
             "login_code_issue(text, text, text)",
             "sign_in_lookup(text)",

@@ -25,6 +25,10 @@ import {
 // For #45 (PR 45-0, tests only) its constants gain what 0005_login_codes.sql
 // builds: `login_codes` and `login_events`, and their four indexes. Red on
 // main until 45a merges, by design.
+//
+// For #46 (PR 46-0, tests only) its constants gain what
+// 0006_auth_sessions.sql builds: `auth_sessions`, its unique token hash and
+// its two indexes. Red on main until 46a merges, by design.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -197,6 +201,17 @@ const TABLES: Record<string, Record<string, Col>> = {
     ip: text(),
     at: tz,
   },
+  // 0006_auth_sessions.sql (#46): a signed-in session, stored only as the
+  // hash of its token, with its lifetime. No defaults; only revoked_at is
+  // nullable. No clinic_id: the clinic comes from memberships on each lookup.
+  auth_sessions: {
+    id: { type: "bigint", notNull: true, identity: true },
+    token_hash: text(),
+    staff_id: text(),
+    created_at: tz,
+    expires_at: tz,
+    revoked_at: nullableTz,
+  },
 };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
@@ -205,6 +220,7 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   memberships: ["staff_id", "clinic_id"],
   login_codes: ["id"],
   login_events: ["id"],
+  auth_sessions: ["id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -251,13 +267,17 @@ const FOREIGN_KEYS = [
 
   // 0005_login_codes.sql (#45).
   `login_codes(staff_id) → staff(id) ${NO_ACTION}`,
+
+  // 0006_auth_sessions.sql (#46).
+  `auth_sessions(staff_id) → staff(id) ${NO_ACTION}`,
 ].sort();
 
 /**
  * Uniqueness beyond the primary keys, as a constraint or a unique index.
  * 9a (#9) adds UNIQUE(id, clinic_id) on the three parents of the composite FKs.
  * 0004 (#43) adds a unique phone and email per account, and the one-clinic
- * rule, UNIQUE(staff_id) on memberships.
+ * rule, UNIQUE(staff_id) on memberships. 0006 (#46) adds a unique token
+ * hash per session.
  */
 const UNIQUE = [
   "sessions(handoutToken)",
@@ -267,16 +287,27 @@ const UNIQUE = [
   "staff(phone)",
   "staff(email)",
   "memberships(staff_id)",
+  "auth_sessions(token_hash)",
 ].sort();
 
-/** The five migrations, in the order the runner applies them. */
-const LEDGER = ["0001_init.sql", "0002_clinics.sql", "0003_rls.sql", "0004_staff.sql", "0005_login_codes.sql"];
+/** The six migrations, in the order the runner applies them. */
+const LEDGER = [
+  "0001_init.sql",
+  "0002_clinics.sql",
+  "0003_rls.sql",
+  "0004_staff.sql",
+  "0005_login_codes.sql",
+  "0006_auth_sessions.sql",
+];
 
 /**
- * Indexes that back no constraint, in sorted order: the three from 0001, and
- * the four 0005 (#45) adds for the account's codes, the two caps and the prune.
+ * Indexes that back no constraint, in sorted order: the three from 0001, the
+ * four 0005 (#45) adds for the account's codes, the two caps and the prune,
+ * and the two 0006 (#46) adds for the prune and an account's sessions.
  */
 const INDEXES = [
+  "auth_sessions_expires_at_idx: auth_sessions(expires_at)",
+  "auth_sessions_staff_id_idx: auth_sessions(staff_id)",
   "idx_appts_date: appointments(date)",
   "idx_segments_status: segments(status)",
   "idx_sessions_patient: sessions(patientId)",
