@@ -51,7 +51,7 @@ export async function currentSignIn(): Promise<SignIn | null> {
 export async function startAuthSession(staffId: string, previousToken?: string): Promise<string> {
   if (wellFormed(previousToken)) await authSessionRevoke(tokenHash(previousToken));
   const token = randomBytes(32).toString("base64url");
-  await authSessionCreate(token, staffId);
+  await authSessionCreate(tokenHash(token), staffId);
   return token;
 }
 
