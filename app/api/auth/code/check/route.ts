@@ -41,7 +41,5 @@ export async function POST(request: NextRequest) {
     res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(request));
     return res;
   }
-  const fail = NextResponse.json({ error: result.status }, { status: STATUS[result.status] });
-  fail.cookies.set(SESSION_COOKIE, "x", sessionCookieOptions(request));
-  return fail;
+  return Response.json({ error: result.status }, { status: STATUS[result.status] });
 }
