@@ -33,7 +33,7 @@ export function SignOutForm() {
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}>
           <BrandMark size={40} />
         </div>
-        <div>تسجيل الخروج</div>
+        <h2>تسجيل الخروج</h2>
         <p className="sub">هل تريد تسجيل الخروج من هذا الجهاز؟</p>
         {error && (
           <p role="alert" style={{ color: "var(--danger)", fontSize: 13, marginBottom: 10 }}>
