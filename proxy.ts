@@ -34,9 +34,6 @@ function allowedHosts(request: NextRequest): Set<string> {
 }
 
 export function proxy(request: NextRequest) {
-  if (request.nextUrl.pathname === "/dashboard" && !request.cookies.get("mada_session")) {
-    return NextResponse.redirect(new URL("/signin", request.url));
-  }
   if (SAFE_METHODS.has(request.method.toUpperCase())) return NextResponse.next();
 
   const site = request.headers.get("sec-fetch-site");
@@ -55,5 +52,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/:path*", "/dashboard"],
+  matcher: "/api/:path*",
 };
