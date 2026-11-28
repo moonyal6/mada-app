@@ -97,7 +97,7 @@ CREATE FUNCTION public.auth_session_lookup(p_token_hash text)
 RETURNS TABLE (staff_id text, clinic_id text, role text)
 LANGUAGE plpgsql
 STABLE
-SECURITY INVOKER
+SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
