@@ -76,7 +76,7 @@ export function sessionCookieOptions(request: Request): {
   const onRailway = (process.env.RAILWAY_ENVIRONMENT_NAME ?? "").trim() !== "";
   return {
     path: "/",
-    maxAge: SESSION_MAX_AGE_SECONDS,
+    maxAge: 86_400,
     httpOnly: true,
     sameSite: "lax",
     secure: proto === "https" || onRailway,
