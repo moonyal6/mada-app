@@ -35,7 +35,7 @@ function tokenHash(token: string): string {
 /** The account a token is signed in as, or null. A malformed token never reaches the database. */
 export async function signInForToken(token: string | undefined): Promise<SignIn | null> {
   if (!wellFormed(token)) return null;
-  return await authSessionLookup(token);
+  return await authSessionLookup(tokenHash(token));
 }
 
 /** The account the request's cookie is signed in as, or null. */
