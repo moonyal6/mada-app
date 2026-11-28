@@ -15,6 +15,5 @@ export const metadata: Metadata = {
  * dashboard. Nothing requires sign-in yet; that is #47.
  */
 export default async function SignInPage() {
-  if (await currentSignIn()) redirect("/dashboard");
   return <SignInForm />;
 }
