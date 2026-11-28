@@ -340,7 +340,8 @@ requires sign-in yet; #47 does that.
 `mada_session=<token>; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax`. It
 is also `Secure` when `X-Forwarded-Proto` is `https`, and always on Railway
 (`RAILWAY_ENVIRONMENT_NAME` non-empty). The token is 32 random bytes; the
-database keeps only its SHA-256, in `auth_sessions`. A session lasts 30 days
+database keeps only a SHA-256 of the token with a fixed `mada-session/v1`
+prefix, in `auth_sessions` (a hash of the bare token won't match). A session lasts 30 days
 (720 hours) from sign-in, with no renewal. Signing in again on the same
 device revokes that device's previous session.
 

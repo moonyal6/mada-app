@@ -1119,12 +1119,12 @@ export async function authSessionLookup(
   tokenHash: string,
 ): Promise<{ staffId: string; clinicId: string; role: "owner" | "therapist" } | null> {
   await ready();
-  const [r] = (
-    await pool().query<{ staff_id: string | null; clinic_id: string | null; role: string | null }>(
-      "SELECT staff_id, clinic_id, role FROM public.auth_session_lookup($1)",
-      [tokenHash],
-    )
-  ).rows;
+  const { rows } = await pool().query<{ staff_id: string | null; clinic_id: string | null; role: string | null }>(
+    "SELECT staff_id, clinic_id, role FROM public.auth_session_lookup($1)",
+    [tokenHash],
+  );
+  if (rows.length > 1) throw new Error("auth_session_lookup returned an unexpected result");
+  const [r] = rows;
   if (!r) return null;
   if (r.staff_id && r.clinic_id && (r.role === "owner" || r.role === "therapist")) {
     return { staffId: r.staff_id, clinicId: r.clinic_id, role: r.role };
