@@ -84,7 +84,7 @@ BEGIN
   DELETE FROM public.auth_sessions s WHERE s.expires_at < v_now;
 
   INSERT INTO public.auth_sessions(token_hash, staff_id, created_at, expires_at)
-  VALUES (p_token_hash, p_staff_id, v_now, v_now + interval '696 hours');
+  VALUES (p_token_hash, p_staff_id, v_now, v_now + interval '720 hours');
 END
 $$;
 
