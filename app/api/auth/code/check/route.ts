@@ -1,3 +1,5 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { SESSION_COOKIE, sessionCookieOptions, startAuthSession } from "@/lib/server/authSession";
 import { clientIp } from "@/lib/server/clientIp";
 import { checkLoginCode } from "@/lib/server/loginCodes";
 
@@ -11,11 +13,13 @@ const STATUS = {
 } as const;
 
 /**
- * Checks a login code (#45). A correct code is used up. Until sign-in (#46)
- * that is all it does: the answer carries nothing about the account.
+ * Checks a login code (#45). A correct code is used up and starts a session
+ * (#46): the 200 sets the mada_session cookie, and revokes the session of
+ * the cookie the request carried, if any. The body still carries nothing
+ * about the account, and no other answer sets a cookie.
  * POST only: anything else is 405.
  */
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   let body: unknown;
   try {
     body = await request.json();
@@ -31,6 +35,11 @@ export async function POST(request: Request) {
     code: typeof code === "string" ? code : "",
     ip: clientIp(request),
   });
-  if (result.status === "ok") return Response.json({ ok: true });
+  if (result.status === "ok") {
+    const token = await startAuthSession(result.staffId, request.cookies.get(SESSION_COOKIE)?.value);
+    const res = NextResponse.json({ ok: true });
+    res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(request));
+    return res;
+  }
   return Response.json({ error: result.status }, { status: STATUS[result.status] });
 }

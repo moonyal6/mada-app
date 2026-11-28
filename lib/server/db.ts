@@ -1101,3 +1101,42 @@ export async function loginCodeCheck(
   }
   throw new Error("login_code_check returned an unexpected result");
 }
+
+/* ─── Sign-in sessions (#46) ──────────────────────────────────────────── */
+// auth_session_create, auth_session_lookup and auth_session_revoke (0006)
+// are SECURITY DEFINER: the app role has no access to auth_sessions. Each is
+// one autocommit statement on the pool, never inside transaction() or
+// inClinic(), with no clinic context: the session says which clinic it is.
+// Only token hashes reach here, never a token. Error messages hold no
+// argument.
+
+export async function authSessionCreate(tokenHash: string, staffId: string): Promise<void> {
+  await ready();
+  await pool().query("SELECT public.auth_session_create($1, $2)", [tokenHash, staffId]);
+}
+
+export async function authSessionLookup(
+  tokenHash: string,
+): Promise<{ staffId: string; clinicId: string; role: "owner" | "therapist" } | null> {
+  await ready();
+  const [r] = (
+    await pool().query<{ staff_id: string | null; clinic_id: string | null; role: string | null }>(
+      "SELECT staff_id, clinic_id, role FROM public.auth_session_lookup($1)",
+      [tokenHash],
+    )
+  ).rows;
+  if (!r) return null;
+  if (r.staff_id && r.clinic_id && (r.role === "owner" || r.role === "therapist")) {
+    return { staffId: r.staff_id, clinicId: r.clinic_id, role: r.role };
+  }
+  throw new Error("auth_session_lookup returned an unexpected result");
+}
+
+export async function authSessionRevoke(tokenHash: string): Promise<boolean> {
+  await ready();
+  const [r] = (
+    await pool().query<{ revoked: unknown }>("SELECT public.auth_session_revoke($1) AS revoked", [tokenHash])
+  ).rows;
+  if (typeof r?.revoked === "boolean") return r.revoked;
+  throw new Error("auth_session_revoke returned an unexpected result");
+}
