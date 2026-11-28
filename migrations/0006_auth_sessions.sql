@@ -47,8 +47,7 @@ CREATE TABLE auth_sessions(
   expires_at timestamptz NOT NULL,
   revoked_at timestamptz,
   CONSTRAINT auth_sessions_token_hash_key UNIQUE (token_hash),
-  CONSTRAINT auth_sessions_staff_id_fkey FOREIGN KEY (staff_id) REFERENCES staff(id),
-  CONSTRAINT auth_sessions_token_hash_format CHECK (token_hash ~ '^[0-9a-f]{64}$')
+  CONSTRAINT auth_sessions_staff_id_fkey FOREIGN KEY (staff_id) REFERENCES staff(id)
 );
 
 -- An account's sessions; the prune.
