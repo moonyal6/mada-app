@@ -29,7 +29,7 @@ function wellFormed(token: string | undefined): token is string {
 
 /** D3: lower-case hex SHA-256 over the prefixed token. */
 function tokenHash(token: string): string {
-  return createHash("sha256").update(token, "utf8").digest("hex");
+  return createHash("sha256").update(`mada-session/v1\n${token}`, "utf8").digest("hex");
 }
 
 /** The account a token is signed in as, or null. A malformed token never reaches the database. */
