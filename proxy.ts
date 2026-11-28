@@ -36,6 +36,7 @@ function allowedHosts(request: NextRequest): Set<string> {
 export function proxy(request: NextRequest) {
   if (SAFE_METHODS.has(request.method.toUpperCase())) return NextResponse.next();
 
+  if (request.headers.get("origin") === null) return NextResponse.next();
   const site = request.headers.get("sec-fetch-site");
   if (site !== null && site !== "same-origin" && site !== "none") return crossOrigin();
 
