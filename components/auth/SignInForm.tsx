@@ -90,7 +90,7 @@ export function SignInForm() {
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}>
           <BrandMark size={40} />
         </div>
-        <h2>تسجيل الدخول</h2>
+        <h2>تسجيل دخول</h2>
         <form method="post" onSubmit={onSubmit} noValidate>
           {step === "identifier" ? (
             <>
