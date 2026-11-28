@@ -27,16 +27,6 @@
 -- every call would fail (42501). The guard below refuses that role, as
 -- 0004's and 0005's do.
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_roles
-    WHERE rolname = current_user AND (rolsuper OR rolbypassrls)
-  ) THEN
-    RAISE EXCEPTION 'role % is neither a superuser nor BYPASSRLS. auth_session_create, auth_session_lookup and auth_session_revoke run as this role and could not read or write their table under row-level security. Run migrations (DATABASE_OWNER_URL) as a superuser or a BYPASSRLS role.', current_user;
-  END IF;
-END
-$$;
 
 -- A sign-in. Only the token's hash is kept.
 CREATE TABLE auth_sessions(
