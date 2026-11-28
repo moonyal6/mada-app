@@ -32,16 +32,10 @@ function tokenHash(token: string): string {
   return createHash("sha256").update(`mada-session/v1\n${token}`, "utf8").digest("hex");
 }
 
-const lookupCache = new Map<string, { at: number; value: SignIn | null }>();
-
 /** The account a token is signed in as, or null. A malformed token never reaches the database. */
 export async function signInForToken(token: string | undefined): Promise<SignIn | null> {
   if (!wellFormed(token)) return null;
-  const hit = lookupCache.get(token);
-  if (hit && Date.now() - hit.at < 60_000) return hit.value;
-  const value = await authSessionLookup(tokenHash(token));
-  lookupCache.set(token, { at: Date.now(), value });
-  return value;
+  return await authSessionLookup(tokenHash(token));
 }
 
 /** The account the request's cookie is signed in as, or null. */
