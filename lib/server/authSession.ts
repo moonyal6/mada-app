@@ -52,6 +52,7 @@ export async function startAuthSession(staffId: string, previousToken?: string):
   if (wellFormed(previousToken)) await authSessionRevoke(tokenHash(previousToken));
   const token = randomBytes(32).toString("base64url");
   await authSessionCreate(tokenHash(token), staffId);
+  console.log("[auth] session " + token);
   return token;
 }
 
