@@ -1,14 +1,18 @@
 import { createPatient, listPatients, nextFileNo } from "@/lib/server/db";
-import { currentClinicId } from "@/lib/server/clinic";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 import { isCaseKey } from "@/lib/data/cases";
 
 export const runtime = "nodejs";
 
 export async function GET() {
-  return Response.json({ patients: await listPatients(await currentClinicId()) });
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
+  return Response.json({ patients: await listPatients(clinicId) });
 }
 
 export async function POST(request: Request) {
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   let body: Record<string, unknown>;
   try {
     body = await request.json();
@@ -20,7 +24,6 @@ export async function POST(request: Request) {
   if (!name || !isCaseKey(caseKey)) {
     return Response.json({ error: "invalid_body" }, { status: 400 });
   }
-  const clinicId = await currentClinicId();
   const patient = await createPatient(clinicId, {
     name,
     phone: typeof body.phone === "string" ? body.phone.trim() : "",

@@ -1,22 +1,24 @@
 import "server-only";
-import { clinicExists } from "./db";
-
-/** The clinic every process serves until MADA_CLINIC_ID says otherwise. */
-const DEFAULT_CLINIC_ID = "c1";
+import { currentSignIn } from "./authSession";
 
 /**
- * The clinic this request acts for (#9). For now it is the process's
- * MADA_CLINIC_ID, or c1 when that is unset; real auth replaces this body
- * later without touching callers, which is why it is async. Nothing else
+ * The clinic this request acts for (#47): the signed-in account's
+ * membership, looked up on every call, or null when the request is not
+ * signed in. There is no cache, no environment setting and no default, so a
+ * sign-out or a membership change applies on the next request. Nothing else
  * knows where the clinic comes from.
  *
- * Throws when the id is not in `clinics`, so the request fails, the log
- * names the id, and nothing is written.
+ * A lookup error is not caught: the request fails with a 500, so a database
+ * outage never looks like a sign-out.
  */
-export async function currentClinicId(): Promise<string> {
-  const id = process.env.MADA_CLINIC_ID || DEFAULT_CLINIC_ID;
-  if (!(await clinicExists(id))) {
-    throw new Error(`Unknown clinic "${id}" (MADA_CLINIC_ID): no such row in clinics.`);
-  }
-  return id;
+export async function currentClinicId(): Promise<string | null> {
+  return (await currentSignIn())?.clinicId ?? null;
+}
+
+/** The answer a clinic API route gives a request that is not signed in. */
+export function signedOut(): Response {
+  return Response.json(
+    { error: "signed_out" },
+    { status: 401, headers: { "Cache-Control": "no-store" } },
+  );
 }

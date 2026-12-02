@@ -4,6 +4,7 @@
  */
 import { claudeText } from "@/lib/server/claude";
 import { EX_SEARCH_SYS } from "@/lib/prompts";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
@@ -24,6 +25,7 @@ function toSuggestion(value: unknown): Suggestion | null {
 }
 
 export async function POST(request: Request) {
+  if (!(await currentClinicId())) return signedOut();
   let body: unknown;
   try {
     body = await request.json();

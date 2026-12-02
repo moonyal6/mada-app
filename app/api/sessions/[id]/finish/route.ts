@@ -1,5 +1,5 @@
 import { finishSession, getSession } from "@/lib/server/db";
-import { currentClinicId } from "@/lib/server/clinic";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
@@ -9,6 +9,7 @@ export async function POST(
 ) {
   const { id } = await params;
   const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   if (!(await getSession(clinicId, id))) {
     return Response.json({ error: "not_found" }, { status: 404 });
   }

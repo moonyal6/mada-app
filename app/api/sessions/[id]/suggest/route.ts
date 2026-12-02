@@ -1,5 +1,5 @@
 import { getPatient, getSession } from "@/lib/server/db";
-import { currentClinicId } from "@/lib/server/clinic";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 import { claudeText } from "@/lib/server/claude";
 import { SUGGEST_SYS } from "@/lib/prompts";
 import { caseLabel } from "@/lib/format";
@@ -19,6 +19,7 @@ export async function POST(
 ) {
   const { id } = await params;
   const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   const session = await getSession(clinicId, id);
   if (!session) return Response.json({ error: "not_found" }, { status: 404 });
   const patient = await getPatient(clinicId, session.patientId);

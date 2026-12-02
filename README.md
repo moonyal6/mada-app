@@ -37,7 +37,10 @@ cp .env.example .env         # then set DATABASE_URL and the keys (see below)
 npm run dev -- -p 3210       # or: npm run build && npm start -- -p 3210
 ```
 
-Open <http://localhost:3210>. The first request migrates the database (the
+Open <http://localhost:3210>; the clinic pages need sign-in (see "Creating a
+clinic and its owner" and "Sign-in and sign-out" below). Signed-out traffic
+never reaches the database, so the first request that does (a code request or
+check, or one carrying a well-formed `mada_session` cookie) migrates it (the
 SQL files in `migrations/`, recorded in `schema_migrations`) and seeds the
 prototype's demo patients into an empty one. Uploaded audio goes to
 `data/recordings/`. To reset, stop the server, then
@@ -223,8 +226,9 @@ Sentry project tagged `environment: staging`.
 5. **Settings → Networking → Generate Domain**, then **Deploy** the staged
    changes — with the picker on `staging`.
 
-Nothing requires sign-in until #47: anyone with the staging URL can use it and
-spend its keys.
+Staging requires sign-in (#47). Create its accounts with `founder.mjs` (next
+section). Its codes go to the staging log, so anyone who can read that log can
+sign in as anyone there.
 
 ### Creating a clinic and its owner
 
@@ -295,10 +299,14 @@ Railway dashboard for the environment you mean: staging was duplicated from
 production, so the database and role names don't tell them apart.
 
 A local database has no TLS and no password in its URL, so the URL is typed
-inline. Start the dev server and open the app once first: the first request
-migrates the database.
+inline. Migrate the database first. Opening the app no longer does it:
+signed-out traffic with no cookie never reaches the database, so a new
+migration applies only on the first request that does (one carrying a
+well-formed `mada_session` cookie, or a code request or check). Start the dev
+server and send one code request, or submit the sign-in form once:
 
 ```bash
+curl -X POST localhost:3210/api/auth/code -H 'content-type: application/json' -d '{"identifier":"x@example.com"}'
 DATABASE_OWNER_URL='postgres://<you>@localhost:<port>/mada' node scripts/founder.mjs --clinic-id c1 --owner-name '<name>' --email '<address>'
 ```
 
@@ -333,8 +341,14 @@ counts as `unknown`, one shared bucket.
 ### Sign-in and sign-out
 
 Two pages: `/signin` asks for the phone or email, then the code, and lands on
-`/dashboard`; `/signout` asks before signing out of this device. Nothing
-requires sign-in yet; #47 does that.
+`/dashboard`; `/signout` asks before signing out of this device.
+
+Everything else requires sign-in (#47), except the patient handout
+(`/h/<token>` and its log route), `/signin`, `/signout`, the `/api/auth/*`
+routes and the Sentry debug route. A signed-out page load answers 307 to
+`/signin`; a signed-out API request answers 401 `{"error":"signed_out"}`. The
+clinic comes from the signed-in account's membership, looked up on every
+request.
 
 **The cookie.** A correct code check answers `{"ok":true}` with
 `mada_session=<token>; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax`. It
@@ -418,7 +432,8 @@ UPDATE auth_sessions SET revoked_at = now() WHERE staff_id = '…' AND revoked_a
 - **Not built** (per scope): authentication, roles, multi-clinic, VAT/e-invoice,
   payments, reminders, settings, dashboards beyond the prototype's, own video
   hosting, audio deletion workflow (audio stays under `data/recordings/`).
-- **Demo identity** is hardcoded in `lib/config.ts`.
+- **Demo identity:** the clinic name comes from `clinics`; the therapist
+  fallback name stays hardcoded in `lib/config.ts` until #48.
 
 ## Verification
 

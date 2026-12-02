@@ -6,12 +6,14 @@
  */
 import { claudeText } from "@/lib/server/claude";
 import { REPORT_SYS } from "@/lib/prompts";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
 const MAX_PKG_CHARS = 60_000;
 
 export async function POST(request: Request) {
+  if (!(await currentClinicId())) return signedOut();
   let body: unknown;
   try {
     body = await request.json();

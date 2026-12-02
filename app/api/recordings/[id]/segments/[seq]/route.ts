@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { cookies } from "next/headers";
 import { getRecording, segmentPath, upsertSegment } from "@/lib/server/db";
-import { currentClinicId } from "@/lib/server/clinic";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 import { STT_COOKIE, normalizeSttChoice } from "@/lib/stt";
 import { enqueueSegment } from "@/lib/server/transcribe/queue";
 
@@ -27,11 +27,12 @@ export async function PUT(
   { params }: { params: Promise<{ id: string; seq: string }> },
 ) {
   const { id, seq: seqRaw } = await params;
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   const seq = Number(seqRaw);
   if (!Number.isInteger(seq) || seq < 0 || seq > 100_000) {
     return Response.json({ error: "invalid_seq" }, { status: 400 });
   }
-  const clinicId = await currentClinicId();
   const recording = await getRecording(clinicId, id);
   if (!recording) return Response.json({ error: "not_found" }, { status: 404 });
 

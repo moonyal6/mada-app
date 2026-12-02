@@ -35,10 +35,13 @@ type Counts = { patients: number; apptsToday: number; lowStock: number };
 export function ClinicShell({
   children,
   initialTherapist,
+  clinicName,
 }: {
   children: ReactNode;
   /** Device's chosen therapist, read from the cookie by the server layout. */
   initialTherapist: string;
+  /** The signed-in clinic's name, read from `clinics` by the server layout. */
+  clinicName: string;
 }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -97,7 +100,7 @@ export function ClinicShell({
               );
             })}
           </nav>
-          <TherapistPicker value={therapist} onChange={setTherapist} />
+          <TherapistPicker value={therapist} onChange={setTherapist} clinicName={clinicName} />
         </aside>
 
         <div className="main">

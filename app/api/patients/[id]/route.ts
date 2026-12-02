@@ -5,7 +5,7 @@ import {
   listSessions,
 } from "@/lib/server/db";
 import { adherenceForPatient } from "@/lib/server/adherence";
-import { currentClinicId } from "@/lib/server/clinic";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
@@ -16,6 +16,7 @@ export async function GET(
 ) {
   const { id } = await params;
   const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   const patient = await getPatient(clinicId, id);
   if (!patient) return Response.json({ error: "not_found" }, { status: 404 });
   const appointments = (await listAppointments(clinicId))

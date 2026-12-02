@@ -1,10 +1,12 @@
 import { createRecording, getSession } from "@/lib/server/db";
-import { currentClinicId } from "@/lib/server/clinic";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
 /** Open a recording for a session. Refused until consent is on record. */
 export async function POST(request: Request) {
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   let body: Record<string, unknown>;
   try {
     body = await request.json();
@@ -16,7 +18,6 @@ export async function POST(request: Request) {
   if (typeof sessionId !== "string") {
     return Response.json({ error: "invalid_body" }, { status: 400 });
   }
-  const clinicId = await currentClinicId();
   const session = await getSession(clinicId, sessionId);
   if (!session) return Response.json({ error: "not_found" }, { status: 404 });
   if (!session.consentAt) {

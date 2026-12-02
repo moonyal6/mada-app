@@ -1,5 +1,5 @@
 import { getPatient, getSession, patchSession } from "@/lib/server/db";
-import { currentClinicId } from "@/lib/server/clinic";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 import type { SessionDraftPatch } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -10,6 +10,7 @@ export async function GET(
 ) {
   const { id } = await params;
   const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   const session = await getSession(clinicId, id);
   if (!session) return Response.json({ error: "not_found" }, { status: 404 });
   return Response.json({ session, patient: await getPatient(clinicId, session.patientId) });
@@ -38,6 +39,7 @@ export async function PATCH(
 ) {
   const { id } = await params;
   const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   if (!(await getSession(clinicId, id))) {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
