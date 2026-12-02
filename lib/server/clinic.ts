@@ -1,5 +1,5 @@
 import "server-only";
-import { cookies } from "next/headers";
+import { currentSignIn } from "./authSession";
 
 /**
  * The clinic this request acts for (#47): the signed-in account's
@@ -12,8 +12,7 @@ import { cookies } from "next/headers";
  * outage never looks like a sign-out.
  */
 export async function currentClinicId(): Promise<string | null> {
-  const token = (await cookies()).get("mada_session")?.value;
-  return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? "c1" : null;
+  return (await currentSignIn())?.clinicId ?? null;
 }
 
 /** The answer a clinic API route gives a request that is not signed in. */
