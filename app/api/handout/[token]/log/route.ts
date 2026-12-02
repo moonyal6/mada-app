@@ -1,4 +1,5 @@
 import { clinicToday, withHandout } from "@/lib/server/db";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
@@ -15,6 +16,7 @@ export async function POST(
   { params }: { params: Promise<{ token: string }> },
 ) {
   const { token } = await params;
+  if (!(await currentClinicId())) return signedOut();
 
   // Read before the transaction opens, so a slow body never holds a pooled
   // connection. An unknown token still answers 404 first, as before.
