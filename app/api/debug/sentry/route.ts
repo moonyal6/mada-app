@@ -1,5 +1,4 @@
 import { sentryDebugEnabled } from "@/lib/server/sentryDebug";
-import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,8 +8,7 @@ export const dynamic = "force-dynamic";
  * POST lets the script send a body, cookie and query string that must not
  * appear in the event.
  */
-async function handler() {
-  if (!(await currentClinicId())) return signedOut();
+function handler() {
   if (!sentryDebugEnabled()) return new Response("Not found", { status: 404 });
   throw new Error("Sentry verification: deliberate server throw");
 }
