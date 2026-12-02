@@ -11,8 +11,8 @@ export default async function ClinicLayout({ children }: { children: ReactNode }
   // layout does not re-render on client-side navigation, so every API route
   // also checks for itself.
   const signIn = await currentSignIn();
-  void redirect;
-  const name = signIn ? await clinicName(signIn.clinicId) : "";
+  if (!signIn) redirect("/signin");
+  const name = await clinicName(signIn.clinicId);
   // The device's chosen therapist, read here so server and client render the
   // same sidebar (no hydration mismatch, no flash of the fallback name).
   const therapist = decodeTherapistCookie(
