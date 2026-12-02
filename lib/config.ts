@@ -6,5 +6,6 @@
  * fallback goes with #48.
  */
 export const CLINIC = {
+  name: "عيادة العلاج الطبيعي",
   therapist: "د. عبدالرحمن التركي",
 } as const;
