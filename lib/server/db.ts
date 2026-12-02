@@ -410,8 +410,11 @@ function toSession(r: Row): ClinicalSession {
 // transcription worker have no request clinic; they take theirs from the
 // token's session (`withHandout`) and from the queued job.
 
-export async function clinicExists(id: string): Promise<boolean> {
-  return (await clinicsRows("SELECT 1 FROM clinics WHERE id=$1", [id])).length > 0;
+/** A clinic's display name, read on every call (no cache, #47). */
+export async function clinicName(id: string): Promise<string> {
+  const [r] = await clinicsRows<{ name: string }>("SELECT name FROM clinics WHERE id=$1", [id]);
+  if (!r) throw new Error(`No clinic "${id}" in clinics.`);
+  return r.name;
 }
 
 /** Every clinic, for the worker's recovery (D6). */

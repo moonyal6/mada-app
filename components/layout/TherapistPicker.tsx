@@ -18,10 +18,13 @@ import {
 export function TherapistPicker({
   value,
   onChange,
+  clinicName,
 }: {
   /** Current device name ("" = nothing chosen yet → clinic fallback). */
   value: string;
   onChange: (name: string) => void;
+  /** The signed-in clinic's name, from `clinics`. */
+  clinicName: string;
 }) {
   const [open, setOpen] = useState(false);
   // Read lazily on open (localStorage is client-only; the shell SSRs).
@@ -79,7 +82,7 @@ export function TherapistPicker({
         <div className="who-txt">
           {shown}
           <br />
-          <span style={{ fontSize: 11 }}>{CLINIC.name}</span>
+          <span style={{ fontSize: 11 }}>{clinicName}</span>
         </div>
         <svg
           className="who-caret"

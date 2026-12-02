@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { listSessions } from "@/lib/server/db";
 import { currentClinicId } from "@/lib/server/clinic";
 import { SessionWizard } from "@/components/session/SessionWizard";
@@ -17,8 +18,10 @@ export default async function SessionPage({
   searchParams: Promise<{ id?: string }>;
 }) {
   const { id } = await searchParams;
+  const clinicId = await currentClinicId();
+  if (!clinicId) redirect("/signin");
   const sessionId =
-    id ?? (await listSessions(await currentClinicId())).find((s) => s.status === "draft")?.id ?? null;
+    id ?? (await listSessions(clinicId)).find((s) => s.status === "draft")?.id ?? null;
 
   if (!sessionId) {
     return (

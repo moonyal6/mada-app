@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { STT_COOKIE } from "@/lib/stt";
 import { sttStatus } from "@/lib/server/transcribe";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,7 @@ export const runtime = "nodejs";
  * secrets never leave the server; the browser sees names and availability.
  */
 export async function GET() {
+  if (!(await currentClinicId())) return signedOut();
   const preferred = (await cookies()).get(STT_COOKIE)?.value;
   return Response.json(sttStatus(preferred));
 }

@@ -1,14 +1,18 @@
 import { createAppointment, listAppointments } from "@/lib/server/db";
-import { currentClinicId } from "@/lib/server/clinic";
+import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   const date = new URL(request.url).searchParams.get("date") ?? undefined;
-  return Response.json({ appointments: await listAppointments(await currentClinicId(), date) });
+  return Response.json({ appointments: await listAppointments(clinicId, date) });
 }
 
 export async function POST(request: Request) {
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   let body: Record<string, unknown>;
   try {
     body = await request.json();
@@ -27,7 +31,7 @@ export async function POST(request: Request) {
   ) {
     return Response.json({ error: "invalid_body" }, { status: 400 });
   }
-  const appointment = await createAppointment(await currentClinicId(), {
+  const appointment = await createAppointment(clinicId, {
     patientId,
     date,
     time,
