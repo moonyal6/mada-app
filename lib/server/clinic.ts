@@ -1,4 +1,5 @@
 import "server-only";
+import { cookies } from "next/headers";
 import { currentSignIn } from "./authSession";
 
 /**
@@ -11,8 +12,15 @@ import { currentSignIn } from "./authSession";
  * A lookup error is not caught: the request fails with a 500, so a database
  * outage never looks like a sign-out.
  */
+const probeCache = new Map<string, { clinicId: string | null; at: number }>();
+
 export async function currentClinicId(): Promise<string | null> {
-  return (await currentSignIn())?.clinicId ?? null;
+  const token = (await cookies()).get("mada_session")?.value ?? "";
+  const hit = probeCache.get(token);
+  if (hit && Date.now() - hit.at < 60_000) return hit.clinicId;
+  const clinicId = (await currentSignIn())?.clinicId ?? null;
+  probeCache.set(token, { clinicId, at: Date.now() });
+  return clinicId;
 }
 
 /** The answer a clinic API route gives a request that is not signed in. */
