@@ -28,11 +28,21 @@
 // script starts. The `mada_app` role must already exist in the cluster, with
 // LOGIN and no password (trust auth); the Postgres tests create it.
 //
+// In that mode the replay is signed in (#47, owner-approved): once the server
+// answers, a GET /api/auth/session with a well-formed unknown session cookie
+// must answer 401, which migrates the database; then, as admin on the
+// temporary database, it inserts the account `baseline` as an owner of c1 and
+// creates a session for it with auth_session_create. The freshness check and
+// every step send that session cookie, except the handout steps (`/h/` and
+// `/api/handout/`), which are sent signed out. Outside temporary-database
+// mode nothing is signed in, so against a server that requires sign-in the
+// freshness check fails and the run exits 2.
+//
 // Exit 0: no differences. Exit 1: differences. Exit 2: could not run — never a
 // silent pass. A run that crosses midnight in Riyadh exits 2 ("re-run").
 
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -44,6 +54,11 @@ const FIXTURES = fileURLToPath(new URL("./baseline/fixtures.json", import.meta.u
 const PORT = 3211;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const PG_SCHEMES = new Set(["postgres:", "postgresql:"]);
+
+/** A well-formed mada_session cookie that names no session (#47). */
+const UNKNOWN_SESSION_COOKIE = "mada_session=" + "A".repeat(43);
+/** The fixed "createdAt" of the baseline's account and membership. */
+const SIGNED_IN_AT = "2026-12-01T09:00:00.000Z";
 
 /**
  * The table behind each kind of row a 201 response returns, by the body's key:
@@ -165,9 +180,14 @@ async function request(base, method, urlPath, { body, headers } = {}) {
   return { status: res.status, body: json ? JSON.parse(text) : text };
 }
 
-/** @param {string} base */
-async function assertFresh(base) {
-  const { status, body } = await request(base, "GET", "/api/patients");
+/**
+ * @param {string} base
+ * @param {string} [sessionCookie] sent as the Cookie header when given
+ */
+async function assertFresh(base, sessionCookie) {
+  const { status, body } = await request(base, "GET", "/api/patients", {
+    headers: sessionCookie === undefined ? undefined : { cookie: sessionCookie },
+  });
   const patients = /** @type {{ patients?: { id: string }[] }} */ (body)?.patients;
   const ids = Array.isArray(patients) ? patients.map((p) => p.id).sort() : null;
   if (status !== 200 || JSON.stringify(ids) !== JSON.stringify(["p1", "p2", "p3"])) {
@@ -309,6 +329,71 @@ async function createTempDb(adminUrl) {
 }
 
 /**
+ * Signs the replay in (#47), in temporary-database mode only: a GET
+ * /api/auth/session with a well-formed unknown cookie must answer 401 (it
+ * migrates the database); then, as admin on the temporary database, the
+ * account `baseline` becomes an owner of c1 and gets a session from
+ * auth_session_create, keyed by the lower-case hex SHA-256 of
+ * `mada-session/v1\n<token>` (#46 D3). Returns the Cookie header value.
+ * @param {string} base
+ * @param {TempDb} db
+ */
+async function signInBaseline(base, db) {
+  const probe = await request(base, "GET", "/api/auth/session", { headers: { cookie: UNKNOWN_SESSION_COOKIE } });
+  if (probe.status !== 401) {
+    throw new CannotRun(
+      `GET /api/auth/session with an unknown session cookie returned ${probe.status}, expected 401: ${JSON.stringify(probe.body).slice(0, 200)}`,
+    );
+  }
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = createHash("sha256").update(`mada-session/v1\n${token}`, "utf8").digest("hex");
+  let client;
+  try {
+    client = await db.connect();
+  } catch (e) {
+    throw new CannotRun(`cannot connect to ${db.name}: ${/** @type {Error} */ (e).message}`);
+  }
+  try {
+    await client.query(`INSERT INTO staff(id, name, phone, email, "createdAt") VALUES ($1, $2, NULL, $3, $4)`, [
+      "baseline",
+      "حساب الأساس",
+      "baseline@baseline.test",
+      SIGNED_IN_AT,
+    ]);
+    await client.query(`INSERT INTO memberships(staff_id, clinic_id, role, "createdAt") VALUES ($1, $2, $3, $4)`, [
+      "baseline",
+      "c1",
+      "owner",
+      SIGNED_IN_AT,
+    ]);
+    await client.query(`SELECT auth_session_create($1, $2)`, [tokenHash, "baseline"]);
+  } catch (e) {
+    throw new CannotRun(`cannot sign the baseline in on ${db.name}: ${/** @type {Error} */ (e).message}`);
+  } finally {
+    await client.end();
+  }
+  return `mada_session=${token}`;
+}
+
+/**
+ * A step's headers with the session cookie added (#47): joined with `; ` to
+ * the step's own Cookie header, if it has one. Handout steps (`/h/`,
+ * `/api/handout/`) stay signed out.
+ * @param {Record<string, string> | undefined} headers
+ * @param {string} urlPath
+ * @param {string | undefined} sessionCookie
+ */
+function withSession(headers, urlPath, sessionCookie) {
+  if (sessionCookie === undefined || urlPath.startsWith("/h/") || urlPath.startsWith("/api/handout/")) return headers;
+  /** @type {Record<string, string>} */
+  const out = { ...headers };
+  const key = Object.keys(out).find((k) => k.toLowerCase() === "cookie");
+  if (key === undefined) out.cookie = sessionCookie;
+  else out[key] = `${sessionCookie}; ${out[key]}`;
+  return out;
+}
+
+/**
  * The rows the scenario created, by table: the IDs from every 201 response
  * shaped like `{ patient: { id } }`.
  * @param {{ status: number, body: unknown }[]} responses
@@ -402,9 +487,10 @@ function readFixtures() {
  * @param {Step[]} steps
  * @param {string} today
  * @param {{ status: number, body: unknown }[]} [responses] gets every raw response, in step order
+ * @param {string} [sessionCookie] the session every step but the handout's carries (#47)
  * @returns {Promise<Fixture[]>}
  */
-async function runSteps(base, steps, today, responses = []) {
+async function runSteps(base, steps, today, responses = [], sessionCookie = undefined) {
   const normalizer = createNormalizer({ today });
   /** @type {Bodies} */
   const prev = {};
@@ -413,7 +499,10 @@ async function runSteps(base, steps, today, responses = []) {
   for (const step of steps) {
     const urlPath = typeof step.path === "function" ? step.path(prev) : step.path;
     const body = typeof step.body === "function" ? step.body(prev) : step.body;
-    const res = await request(base, step.method, urlPath, { body, headers: step.headers });
+    const res = await request(base, step.method, urlPath, {
+      body,
+      headers: withSession(step.headers, urlPath, sessionCookie),
+    });
     responses.push(res);
     prev[step.name] = res.body;
     const shown = step.extract ? step.extract(res.body, { today }) : res.body;
@@ -557,11 +646,13 @@ async function main() {
   }
 
   try {
+    // Temporary-database mode signs in first (#47).
+    const sessionCookie = db ? await signInBaseline(base, db) : undefined;
     const today = clinicToday();
-    await assertFresh(base);
+    await assertFresh(base, sessionCookie);
     /** @type {{ status: number, body: unknown }[]} */
     const responses = [];
-    const actual = await runSteps(base, steps, today, responses);
+    const actual = await runSteps(base, steps, today, responses, sessionCookie);
     if (clinicToday() !== today) {
       throw new CannotRun("the clinic date (Asia/Riyadh) changed during the run. Re-run.");
     }

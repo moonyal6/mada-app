@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   SERVER_START_MS,
+  UNKNOWN_SESSION_COOKIE,
   freePort,
   listDataDir,
   makeDataDir,
@@ -20,6 +21,10 @@ import {
 // `next start` still reads the env files in the repo root. If one of them
 // sets DATABASE_URL, that case can't be tested on this machine and fails with
 // a 200; CI has no env files.
+//
+// #47: every request carries a well-formed session cookie that names no
+// session, so it reaches the database (a request with no cookie is refused
+// before it does) and a lookup failure must still be a 500, not a sign-out.
 
 /** The URL that matters here is the server's, but the suite still needs Postgres. */
 const requirePostgres = () => testDatabaseUrl();
@@ -35,7 +40,7 @@ async function expectLoudFailure(env: Record<string, string | undefined>) {
     // Twice each: a failed startup must not leave a server that answers
     // the next request from somewhere else.
     for (const urlPath of ["/api/patients", "/api/inventory", "/api/patients", "/api/inventory"]) {
-      const res = await request(server.base, "GET", urlPath);
+      const res = await request(server.base, "GET", urlPath, { cookie: UNKNOWN_SESSION_COOKIE });
       expect(res.status, `GET ${urlPath} answered ${res.status}: ${JSON.stringify(res.body).slice(0, 200)}`).toBe(500);
     }
 

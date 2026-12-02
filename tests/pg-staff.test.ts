@@ -9,7 +9,7 @@ import {
   SERVER_START_MS,
   createTestDb,
   makeDataDir,
-  request,
+  migrate,
   startServer,
   testDatabaseUrl,
   withCleanup,
@@ -70,8 +70,7 @@ function withMigratedDb<T>(fn: (ctx: { db: TestDb; defer: (cleanup: () => unknow
     defer(() => rmSync(dataDir, { recursive: true, force: true }));
     const first = await startServer({ dataDir, env: { DATABASE_URL: db.url } });
     defer(first.stop);
-    const res = await request(first.base, "GET", "/api/patients");
-    expect(res.status, `migrating start as ${APP_ROLE}, GET /api/patients: ${JSON.stringify(res.body).slice(0, 300)}`).toBe(200);
+    await migrate(first.base);
     await first.stop();
     return fn({ db, defer });
   });

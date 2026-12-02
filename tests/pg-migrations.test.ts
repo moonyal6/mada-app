@@ -4,7 +4,7 @@ import {
   SERVER_START_MS,
   createTestDb,
   makeDataDir,
-  request,
+  migrate,
   startServer,
   withCleanup,
   withServerOnFreshDb,
@@ -468,10 +468,9 @@ async function snapshot(db: TestDb) {
   };
 }
 
-/** The first request runs startup, which migrates. */
+/** The first request that reaches the database runs startup, which migrates (#47: the harness's `migrate`). */
 async function migrateByRequest(base: string) {
-  const res = await request(base, "GET", "/api/patients");
-  expect(res.status, `GET /api/patients: ${JSON.stringify(res.body)}`).toBe(200);
+  await migrate(base);
 }
 
 describe("migrations on Postgres (#30, 8b-2)", () => {

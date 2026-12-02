@@ -7,6 +7,7 @@ import {
   createTestDb,
   makeDataDir,
   request,
+  signIn,
   startServer,
   withCleanup,
   type Server,
@@ -21,6 +22,10 @@ import {
 // Setup: one database and two servers, each on its own port with its own
 // data directory. Server A runs as c1 (the seeded clinic); server B runs as
 // c2, which the test inserts with SQL. Each test gets a fresh pair.
+//
+// #47: every clinic request to A carries a c1 session cookie and every one
+// to B a c2 session cookie, minted with the harness's `signIn`. Both
+// servers keep their MADA_CLINIC_ID. Handout requests carry no cookie.
 //
 // A cross-clinic id must get the same response a missing id gets today
 // (404), except creating an appointment or invoice under another clinic's
@@ -79,20 +84,23 @@ function clinicToday() {
   }).format(new Date());
 }
 
+/** A server and the session cookie its clinic requests carry (#47). */
+type SignedServer = Server & { cookie: string };
+
 type Ctx = {
   db: TestDb;
-  /** Server A, MADA_CLINIC_ID=c1. */
-  a: Server;
-  /** Server B, MADA_CLINIC_ID=c2. */
-  b: Server;
+  /** Server A, MADA_CLINIC_ID=c1, with a c1 session cookie. */
+  a: SignedServer;
+  /** Server B, MADA_CLINIC_ID=c2, with a c2 session cookie. */
+  b: SignedServer;
   dataA: string;
   dataB: string;
 };
 
 /**
- * One fresh database, migrated and seeded (c1) by server A's first request;
- * then c2 is inserted with SQL and server B starts as c2. Both servers stay
- * up for `fn`.
+ * One fresh database, migrated and seeded (c1) by server A's first request
+ * (its sign-in to c1); then c2 is inserted with SQL, server B starts as c2
+ * and signs in to c2. Both servers stay up for `fn`.
  */
 function withTwoClinics<T>(fn: (ctx: Ctx) => Promise<T>) {
   return withCleanup(async (defer) => {
@@ -103,14 +111,16 @@ function withTwoClinics<T>(fn: (ctx: Ctx) => Promise<T>) {
     const dataB = makeDataDir();
     defer(() => rmSync(dataB, { recursive: true, force: true }));
 
-    const a = await startServer({ dataDir: dataA, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "c1" } });
-    defer(a.stop);
-    const first = await request(a.base, "GET", "/api/patients");
+    const serverA = await startServer({ dataDir: dataA, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "c1" } });
+    defer(serverA.stop);
+    const a = { ...serverA, cookie: (await signIn(serverA.base, db, { clinicId: "c1" })).cookie };
+    const first = await request(a.base, "GET", "/api/patients", { cookie: a.cookie });
     expect(first.status, `migrating start, GET /api/patients on A: ${JSON.stringify(first.body).slice(0, 300)}`).toBe(200);
 
     await db.query(`INSERT INTO clinics(id, name, "createdAt") VALUES ('c2', $1, $2)`, ["عيادة الاختبار الثانية", NOW]);
-    const b = await startServer({ dataDir: dataB, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "c2" } });
-    defer(b.stop);
+    const serverB = await startServer({ dataDir: dataB, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "c2" } });
+    defer(serverB.stop);
+    const b = { ...serverB, cookie: (await signIn(serverB.base, db, { clinicId: "c2" })).cookie };
 
     return fn({ db, a, b, dataA, dataB });
   });
@@ -118,13 +128,13 @@ function withTwoClinics<T>(fn: (ctx: Ctx) => Promise<T>) {
 
 /** A request that must succeed with `status`; used to build fixtures and for controls. */
 async function call(
-  server: Server,
+  server: SignedServer,
   method: string,
   url: string,
   opts: Parameters<typeof request>[3],
   status: number,
 ) {
-  const res = await request(server.base, method, url, opts);
+  const res = await request(server.base, method, url, { ...opts, cookie: server.cookie });
   expect(res.status, `${method} ${url}: ${JSON.stringify(res.body).slice(0, 300)}`).toBe(status);
   return res.body;
 }
@@ -286,7 +296,7 @@ describe("every query asks for its clinic (#9, 9b)", () => {
         };
 
         /** What the server actually lists. */
-        const seen = async (server: Server, clinic: "c1" | "c2") => {
+        const seen = async (server: SignedServer, clinic: "c1" | "c2") => {
           const get = (url: string) => call(server, "GET", url, {}, 200);
           const own = ownPatient[clinic];
           const detail = await get(`/api/patients/${own}`);
@@ -350,7 +360,8 @@ describe("every query asks for its clinic (#9, 9b)", () => {
           session: `/api/sessions/${f.sA1.id}`,
           recording: `/api/recordings/${f.rA}`,
         };
-        const status = async (server: Server, url: string) => (await request(server.base, "GET", url)).status;
+        const status = async (server: SignedServer, url: string) =>
+          (await request(server.base, "GET", url, { cookie: server.cookie })).status;
 
         const actual: Record<string, number> = {};
         const expected: Record<string, number> = {};
@@ -403,17 +414,17 @@ describe("every query asks for its clinic (#9, 9b)", () => {
         const expected: Record<string, number> = {};
         for (const [method, url, opts] of calls) {
           expected[`B ${method} ${url}`] = 404;
-          actual[`B ${method} ${url}`] = (await request(b.base, method, url, opts)).status;
+          actual[`B ${method} ${url}`] = (await request(b.base, method, url, { ...opts, cookie: b.cookie })).status;
         }
 
         // Controls: the same bodies are accepted on B's own ids, so each
         // 404 above is about the clinic, not the request.
         expected["control: B PATCH own appointment"] = 200;
-        actual["control: B PATCH own appointment"] = (await request(b.base, "PATCH", `/api/appointments/${f.apB}`, { body: { status: "ملغى" } })).status;
+        actual["control: B PATCH own appointment"] = (await request(b.base, "PATCH", `/api/appointments/${f.apB}`, { cookie: b.cookie, body: { status: "ملغى" } })).status;
         expected["control: B PATCH own inventory item"] = 200;
-        actual["control: B PATCH own inventory item"] = (await request(b.base, "PATCH", `/api/inventory/${f.nB}`, { body: { delta: 5 } })).status;
+        actual["control: B PATCH own inventory item"] = (await request(b.base, "PATCH", `/api/inventory/${f.nB}`, { cookie: b.cookie, body: { delta: 5 } })).status;
         expected["control: B PATCH own invoice"] = 200;
-        actual["control: B PATCH own invoice"] = (await request(b.base, "PATCH", `/api/invoices/${f.iBPaid}`, { body: { paid: true } })).status;
+        actual["control: B PATCH own invoice"] = (await request(b.base, "PATCH", `/api/invoices/${f.iBPaid}`, { cookie: b.cookie, body: { paid: true } })).status;
 
         const [{ n: invoicesAfter }] = await db.query(`SELECT count(*)::int AS n FROM invoices`);
         const after = await clinicRows(db, "c1");
@@ -435,10 +446,11 @@ describe("every query asks for its clinic (#9, 9b)", () => {
         const f = await buildFixtures(ctx);
         const countsBefore = await rowCounts(db);
 
-        const post = (url: string, body: unknown) => request(b.base, "POST", url, { body });
+        const post = (url: string, body: unknown) => request(b.base, "POST", url, { cookie: b.cookie, body });
         const session = await post("/api/sessions", { patientId: f.pA.id });
         const recording = await post("/api/recordings", { sessionId: f.sA1.id, mime: "audio/webm" });
         const segment = await request(b.base, "PUT", `/api/recordings/${f.rA}/segments/7`, {
+          cookie: b.cookie,
           raw: new Uint8Array(2048).fill(7),
         });
         const appointment = await post("/api/appointments", {
@@ -496,7 +508,7 @@ describe("every query asks for its clinic (#9, 9b)", () => {
         const [{ n: c1Patients }] = await db.query(`SELECT count(*)::int AS n FROM patients WHERE clinic_id='c1'`);
         expect(c1Patients, "fixture: the seed's patients in c1").toBeGreaterThan(0);
 
-        const create = async (server: Server, name: string) =>
+        const create = async (server: SignedServer, name: string) =>
           (await call(server, "POST", "/api/patients", { body: { name, caseKey: "back" } }, 201)).patient.fileNo;
 
         expect({

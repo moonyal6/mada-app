@@ -24,7 +24,7 @@
 // it fails the typecheck until @types/pg is added.
 
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -302,23 +302,28 @@ export async function startServer({ dataDir, env }) {
 
 /**
  * One request; JSON bodies are parsed. Times out rather than hanging, so a
- * server stuck on its pool fails the test with a message.
+ * server stuck on its pool fails the test with a message. `cookie`, when
+ * given, is sent as it is as the Cookie header (#47).
  * @param {string} base
  * @param {string} method
  * @param {string} urlPath
- * @param {{ body?: unknown, raw?: Uint8Array, timeoutMs?: number }} [opts]
+ * @param {{ body?: unknown, raw?: Uint8Array, timeoutMs?: number, cookie?: string }} [opts]
  * @returns {Promise<{ status: number, body: any }>}
  */
-export async function request(base, method, urlPath, { body, raw, timeoutMs = 15_000 } = {}) {
+export async function request(base, method, urlPath, { body, raw, timeoutMs = 15_000, cookie } = {}) {
   /** @type {RequestInit} */
   const init = { method, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
+  /** @type {Record<string, string>} */
+  const headers = {};
   if (raw !== undefined) {
     init.body = raw;
-    init.headers = { "content-type": "application/octet-stream" };
+    headers["content-type"] = "application/octet-stream";
   } else if (body !== undefined) {
     init.body = JSON.stringify(body);
-    init.headers = { "content-type": "application/json" };
+    headers["content-type"] = "application/json";
   }
+  if (cookie !== undefined) headers.cookie = cookie;
+  init.headers = headers;
   let res;
   try {
     res = await fetch(base + urlPath, init);
@@ -328,6 +333,69 @@ export async function request(base, method, urlPath, { body, raw, timeoutMs = 15
   const text = await res.text();
   const json = (res.headers.get("content-type") ?? "").includes("application/json");
   return { status: res.status, body: json ? JSON.parse(text) : text };
+}
+
+/**
+ * A well-formed mada_session cookie that names no session (#47). A request
+ * carrying it reaches the database (the token passes the format check), so
+ * it runs startup, and it is never signed in.
+ */
+export const UNKNOWN_SESSION_COOKIE = "mada_session=" + "A".repeat(43);
+
+/**
+ * Migrates a fresh database through the server (#47): GET /api/auth/session
+ * with UNKNOWN_SESSION_COOKIE runs startup and answers 401 signed_out. A
+ * signed-out request with no cookie never touches the database, so it can't
+ * be used for this. Throws, with a body excerpt, on any other answer.
+ * @param {string} base
+ */
+export async function migrate(base) {
+  const res = await request(base, "GET", "/api/auth/session", { cookie: UNKNOWN_SESSION_COOKIE });
+  if (res.status !== 401 || res.body?.error !== "signed_out") {
+    throw new Error(
+      `migrate: GET /api/auth/session with an unknown session cookie answered ${res.status} ` +
+        `${JSON.stringify(res.body).slice(0, 300)}, not 401 {"error":"signed_out"}`,
+    );
+  }
+}
+
+/** The fixed "createdAt" of the accounts and memberships `signIn` inserts. */
+const SIGNED_IN_AT = "2026-12-01T09:00:00.000Z";
+
+/**
+ * Signs a new account in to `clinicId` with SQL (#47, D10): migrates through
+ * the server, then as admin inserts the account (`st_<12 hex>`) and its
+ * membership, and creates a session through the real auth_session_create
+ * with the hash #46 D3 defines. Returns the Cookie header value, the token
+ * and the account id. Throws on any failure.
+ * @param {string} base
+ * @param {{ query: (sql: string, params?: unknown[]) => Promise<unknown> }} db anything that runs one statement as admin
+ * @param {{ clinicId: string, role?: "owner" | "therapist" }} opts
+ * @returns {Promise<{ cookie: string, token: string, staffId: string }>}
+ */
+export async function signIn(base, db, { clinicId, role = "owner" }) {
+  await migrate(base);
+  const staffId = `st_${randomBytes(6).toString("hex")}`;
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = createHash("sha256").update(`mada-session/v1\n${token}`, "utf8").digest("hex");
+  try {
+    await db.query(`INSERT INTO staff(id, name, phone, email, "createdAt") VALUES ($1, $2, NULL, $3, $4)`, [
+      staffId,
+      "حساب اختبار",
+      `${staffId}@gate.test`,
+      SIGNED_IN_AT,
+    ]);
+    await db.query(`INSERT INTO memberships(staff_id, clinic_id, role, "createdAt") VALUES ($1, $2, $3, $4)`, [
+      staffId,
+      clinicId,
+      role,
+      SIGNED_IN_AT,
+    ]);
+    await db.query(`SELECT auth_session_create($1, $2)`, [tokenHash, staffId]);
+  } catch (e) {
+    throw new Error(`signIn to ${clinicId} as ${role}: ${/** @type {Error} */ (e).message}`);
+  }
+  return { cookie: `mada_session=${token}`, token, staffId };
 }
 
 /**
