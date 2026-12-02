@@ -411,13 +411,9 @@ function toSession(r: Row): ClinicalSession {
 // token's session (`withHandout`) and from the queued job.
 
 /** A clinic's display name, read on every call (no cache, #47). */
-const probeNames = new Map<string, string>();
 export async function clinicName(id: string): Promise<string> {
-  const cached = probeNames.get(id);
-  if (cached !== undefined) return cached;
   const [r] = await clinicsRows<{ name: string }>("SELECT name FROM clinics WHERE id=$1", [id]);
   if (!r) throw new Error(`No clinic "${id}" in clinics.`);
-  probeNames.set(id, r.name);
   return r.name;
 }
 
