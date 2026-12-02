@@ -1093,8 +1093,9 @@ describe("sign-in and sign-out, through next start (#46)", () => {
       withCleanup(async (defer) => {
         // D8 covers all of /api: no route escapes the rule. The handlers
         // are listed from the filesystem, so a new route is covered too.
-        // On main the first handler doesn't answer 403, and
-        // POST /api/auth/signout is missing from the list.
+        // #47: the last GET, with no cookie, passes the proxy and is
+        // refused by the route itself.
+        // On main that GET answers 200, not 401.
         const db = await fixtureDb(defer, "a17");
         const server = await startOn(db, defer);
         const handlers = stateChangingHandlers();
@@ -1135,9 +1136,9 @@ describe("sign-in and sign-out, through next start (#46)", () => {
         s.note("the data directory", listDataDir(server.dataDir), filesBefore);
         s.note("[login-code] lines", taggedLines(server), []);
         s.note(
-          `GET /api/patients with Origin: ${EVIL}`,
-          (await send(server.base, "GET", "/api/patients", { headers: { ...nextIp(), Origin: EVIL } })).status,
-          200,
+          `GET /api/patients with Origin: ${EVIL}, no cookie`,
+          told(await send(server.base, "GET", "/api/patients", { headers: { ...nextIp(), Origin: EVIL } })),
+          SIGNED_OUT,
         );
         s.verify();
       }),
@@ -1145,11 +1146,11 @@ describe("sign-in and sign-out, through next start (#46)", () => {
   );
 
   it(
-    "A18: /signin and /signout are Arabic RTL pages with their h2 headings and copy; a signed-in visitor to /signin is sent to /dashboard; a tampered cookie is not; /dashboard is not gated",
+    "A18: /signin and /signout are Arabic RTL pages with their h2 headings and copy; a signed-in visitor to /signin is sent to /dashboard; a tampered cookie is not; /dashboard with no cookie is sent to /signin",
     () =>
       withCleanup(async (defer) => {
         // D10 and D11. The pages are checked before anyone signs in.
-        // On main /signin answers 404.
+        // On main /dashboard with no cookie answers 200, not 307 (#47).
         const db = await fixtureDb(defer, "a18");
         const server = await startOn(db, defer);
         const isHtml = (a: Answer) => (a.contentType ?? "").includes("text/html");
@@ -1201,8 +1202,13 @@ describe("sign-in and sign-out, through next start (#46)", () => {
           { status: 307, "Location path": "/dashboard" },
         );
         s.note("GET /signin with a tampered T", (await getPage(server, "/signin", sessionCookie(tampered))).status, 200);
-        // #46 gates nothing; #47's tests PR changes this assertion.
-        s.note("GET /dashboard, no cookie", (await getPage(server, "/dashboard")).status, 200);
+        // #47 (D3): a signed-out page load goes to /signin.
+        const dashboard = await getPage(server, "/dashboard");
+        s.note(
+          "GET /dashboard, no cookie",
+          { status: dashboard.status, "Location path": locationPath(server, dashboard) },
+          { status: 307, "Location path": "/signin" },
+        );
         s.verify();
       }),
     ONE_SERVER_MS,

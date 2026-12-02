@@ -23,6 +23,9 @@ import {
 // data directory. Server A runs as c1 (the seeded clinic); server B runs as
 // c2, which the test inserts with SQL. Each test gets a fresh pair.
 //
+// #47 rewrites I7: MADA_CLINIC_ID is ignored, the clinic comes from the
+// session.
+//
 // #47: every clinic request to A carries a c1 session cookie and every one
 // to B a c2 session cookie, minted with the harness's `signIn`. Both
 // servers keep their MADA_CLINIC_ID. Handout requests carry no cookie.
@@ -574,37 +577,33 @@ describe("every query asks for its clinic (#9, 9b)", () => {
   );
 
   it(
-    "I7: with MADA_CLINIC_ID=nope, GET /api/patients fails and the log names nope",
+    "I7: with MADA_CLINIC_ID=nope, a c1 sign-in gets 200 and exactly p1 to p3, and the log never contains nope",
     () =>
       withCleanup(async (defer) => {
+        // #47 (D5): the clinic comes from the session, so a process-wide
+        // MADA_CLINIC_ID, even one naming no clinic, is ignored.
+        // On main GET /api/patients answers 500 (Unknown clinic "nope").
         const db = await createTestDb();
         defer(db.drop);
         const dataDir = makeDataDir();
         defer(() => rmSync(dataDir, { recursive: true, force: true }));
 
-        // A default start migrates and seeds, so the unknown clinic is the
-        // only thing wrong with the second one.
-        const first = await startServer({ dataDir, env: { DATABASE_URL: db.url } });
-        defer(first.stop);
-        const ok = await request(first.base, "GET", "/api/patients");
-        expect(ok.status, `migrating start: ${JSON.stringify(ok.body).slice(0, 200)}`).toBe(200);
-        await first.stop();
-
         const server = await startServer({ dataDir, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "nope" } });
         defer(server.stop);
-        const res = await request(server.base, "GET", "/api/patients");
+        // The sign-in's first request migrates and seeds.
+        const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
+        const res = await request(server.base, "GET", "/api/patients", { cookie });
+        await server.stop();
 
         expect(
           {
-            "GET /api/patients failed (5xx)": res.status >= 500,
-            "the log names the clinic id": server.log().includes("nope"),
+            status: res.status,
+            patients: res.status === 200 ? ids(res.body.patients) : null,
+            "the log contains nope": server.log().includes("nope"),
           },
           `GET → ${res.status} ${JSON.stringify(res.body).slice(0, 200)}`,
-        ).toEqual({
-          "GET /api/patients failed (5xx)": true,
-          "the log names the clinic id": true,
-        });
+        ).toEqual({ status: 200, patients: ["p1", "p2", "p3"], "the log contains nope": false });
       }),
-    2 * SERVER_START_MS + 60_000,
+    SERVER_START_MS + 60_000,
   );
 });
