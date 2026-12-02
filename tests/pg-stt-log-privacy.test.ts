@@ -7,6 +7,7 @@ import {
   createTestDb,
   makeDataDir,
   request,
+  signIn,
   startServer,
   type Server,
   type TestDb,
@@ -70,6 +71,8 @@ const json = (status: number, body: unknown): StubReply => ({
 let db: TestDb;
 let server: Server;
 let stub: Awaited<ReturnType<typeof startStub>>;
+/** A c1 session cookie for every clinic request (#47). */
+let cookie: string;
 const cleanups: (() => unknown)[] = [];
 
 beforeAll(async () => {
@@ -90,13 +93,14 @@ beforeAll(async () => {
     },
   });
   cleanups.push(server.stop);
+  ({ cookie } = await signIn(server.base, db, { clinicId: "c1" }));
 
   // Run the queue's once-per-process recovery now, with nothing pending. If
   // the first upload triggers it instead, recovery picks up that segment and
   // the upload enqueues it again, so the stub is called twice for one segment
   // (a queue.ts issue outside #18's scope).
   const rid = await newRecording();
-  const warm = await request(server.base, "GET", `/api/recordings/${rid}`);
+  const warm = await request(server.base, "GET", `/api/recordings/${rid}`, { cookie });
   expect(warm.status, JSON.stringify(warm.body)).toBe(200);
 }, SERVER_START_MS + 30_000);
 
@@ -107,19 +111,21 @@ afterAll(async () => {
 /** Patient, session, consent, recording. Returns the recording id. */
 async function newRecording(): Promise<string> {
   const created = await request(server.base, "POST", "/api/patients", {
+    cookie,
     body: { name: "مريض اختبار", caseKey: "back" },
   });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const patientId: string = created.body.patient.id;
 
-  const session = await request(server.base, "POST", "/api/sessions", { body: { patientId } });
+  const session = await request(server.base, "POST", "/api/sessions", { cookie, body: { patientId } });
   expect(session.status, JSON.stringify(session.body)).toBe(201);
   const sessionId: string = session.body.session.id;
 
-  const consent = await request(server.base, "POST", `/api/sessions/${sessionId}/consent`);
+  const consent = await request(server.base, "POST", `/api/sessions/${sessionId}/consent`, { cookie });
   expect(consent.status, JSON.stringify(consent.body)).toBe(200);
 
   const recording = await request(server.base, "POST", "/api/recordings", {
+    cookie,
     body: { sessionId, mime: "audio/webm;codecs=opus" },
   });
   expect(recording.status, JSON.stringify(recording.body)).toBe(201);
@@ -130,7 +136,7 @@ async function newRecording(): Promise<string> {
 async function uploadOneSegment(): Promise<string> {
   const rid = await newRecording();
   const audio = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4, 5, 6, 7, 8]);
-  const upload = await request(server.base, "PUT", `/api/recordings/${rid}/segments/1`, { raw: audio });
+  const upload = await request(server.base, "PUT", `/api/recordings/${rid}/segments/1`, { cookie, raw: audio });
   expect(upload.status, JSON.stringify(upload.body)).toBe(200);
   return rid;
 }
@@ -142,7 +148,7 @@ async function settle(rid: string, timeoutMs = 30_000): Promise<Segment> {
   const deadline = Date.now() + timeoutMs;
   let last: Segment | undefined;
   for (;;) {
-    const res = await request(server.base, "GET", `/api/recordings/${rid}`);
+    const res = await request(server.base, "GET", `/api/recordings/${rid}`, { cookie });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     last = (res.body.segments as Segment[]).find((s) => s.seq === 1);
     if (last && (last.status === "done" || last.status === "failed")) return last;

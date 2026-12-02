@@ -5,9 +5,12 @@ import { describe, expect, it } from "vitest";
 import {
   APP_ROLE,
   SERVER_START_MS,
+  UNKNOWN_SESSION_COOKIE,
   createTestDb,
   makeDataDir,
+  migrate,
   request,
+  signIn,
   startServer,
   testDatabaseUrl,
   withCleanup,
@@ -125,8 +128,7 @@ function withMigratedDb<T>(
     defer(() => rmSync(dataDir, { recursive: true, force: true }));
     const first = await startServer({ dataDir, env: { DATABASE_URL: db.url } });
     defer(first.stop);
-    const res = await request(first.base, "GET", "/api/patients");
-    expect(res.status, `migrating start as ${APP_ROLE}, GET /api/patients: ${JSON.stringify(res.body).slice(0, 300)}`).toBe(200);
+    await migrate(first.base);
     await first.stop();
     return fn({ db, dataDir, defer });
   });
@@ -685,8 +687,11 @@ describe("row-level security (#10)", () => {
             env: { DATABASE_URL: c.url, DATABASE_OWNER_URL: db.ownerUrl },
           });
           defer(server.stop);
-          const get = await request(server.base, "GET", "/api/patients");
+          // #47: a well-formed unknown cookie, so the request reaches the
+          // database; the guard's failure must stay a 500.
+          const get = await request(server.base, "GET", "/api/patients", { cookie: UNKNOWN_SESSION_COOKIE });
           const post = await request(server.base, "POST", "/api/patients", {
+            cookie: UNKNOWN_SESSION_COOKIE,
             body: { name: "مريض من خادم مرفوض", caseKey: "back" },
           });
           await server.stop();
@@ -725,8 +730,10 @@ describe("row-level security (#10)", () => {
         defer(() => rmSync(dataDir, { recursive: true, force: true }));
         const a = await startServer({ dataDir, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "c1" } });
         defer(a.stop);
-        const first = await request(a.base, "GET", "/api/patients");
-        expect(first.status, `migrating start as ${APP_ROLE}: ${JSON.stringify(first.body).slice(0, 300)}`).toBe(200);
+        // Signed in to c1 (#47); the sign-in's first request migrates.
+        const { cookie } = await signIn(a.base, db, { clinicId: "c1" });
+        const first = await request(a.base, "GET", "/api/patients", { cookie });
+        expect(first.status, `GET /api/patients as c1: ${JSON.stringify(first.body).slice(0, 300)}`).toBe(200);
 
         // c2's session, as the admin; c1's own session through A.
         await addClinic2(db);
@@ -742,7 +749,7 @@ describe("row-level security (#10)", () => {
           updatedAt: NOW,
           clinic_id: "c2",
         });
-        const own = await request(a.base, "POST", "/api/sessions", { body: { patientId: "p1" } });
+        const own = await request(a.base, "POST", "/api/sessions", { cookie, body: { patientId: "p1" } });
         expect(own.status, `control: A creates its own session: ${JSON.stringify(own.body).slice(0, 300)}`).toBe(201);
         const ownId: string = own.body.session.id;
 
@@ -756,7 +763,7 @@ describe("row-level security (#10)", () => {
         const actual: Record<string, unknown> = {};
         const expected: Record<string, unknown> = {};
         for (let i = 1; i <= 5; i++) {
-          const res = await request(a.base, "GET", "/api/sessions");
+          const res = await request(a.base, "GET", "/api/sessions", { cookie });
           const ids: string[] = res.status === 200 ? res.body.sessions.map((s: { id: string }) => s.id) : [];
           actual[`GET /api/sessions #${i}`] = {
             status: res.status,
@@ -793,8 +800,10 @@ describe("row-level security (#10)", () => {
 
         const server = await startServer({ dataDir, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "c1" } });
         defer(server.stop);
+        // Signed in to c1 (#47).
+        const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
         // The recording GET runs the queue's once-per-process recovery.
-        const res = await request(server.base, "GET", "/api/recordings/r_r7_c1");
+        const res = await request(server.base, "GET", "/api/recordings/r_r7_c1", { cookie });
         expect(res.status, `GET /api/recordings/r_r7_c1: ${JSON.stringify(res.body).slice(0, 300)}`).toBe(200);
 
         const statuses = async () =>

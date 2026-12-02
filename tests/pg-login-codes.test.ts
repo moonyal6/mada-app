@@ -9,7 +9,7 @@ import {
   SERVER_START_MS,
   createTestDb,
   makeDataDir,
-  request,
+  migrate,
   startServer,
   testDatabaseUrl,
   withCleanup,
@@ -123,7 +123,7 @@ let template: Promise<TestDb> | undefined;
 
 /**
  * A fresh database migrated (and seeded with c1 and the demo rows) by one
- * server start and GET /api/patients. Built once, by the first test that
+ * server start and migrate() (GET /api/auth/session). Built once, by the first test that
  * needs it; a failed build fails every such test with the same error.
  */
 function migratedTemplate(): Promise<TestDb> {
@@ -135,11 +135,7 @@ function migratedTemplate(): Promise<TestDb> {
         defer(() => rmSync(dataDir, { recursive: true, force: true }));
         const server = await startServer({ dataDir, env: { DATABASE_URL: db.url } });
         defer(server.stop);
-        const res = await request(server.base, "GET", "/api/patients");
-        expect(
-          res.status,
-          `migrating start as ${APP_ROLE}, GET /api/patients: ${JSON.stringify(res.body).slice(0, 300)}`,
-        ).toBe(200);
+        await migrate(server.base);
       });
     } catch (e) {
       await db.drop();

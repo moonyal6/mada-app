@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SERVER_START_MS, request, withServerOnFreshDb } from "./pg/harness.mjs";
+import { SERVER_START_MS, request, signIn, withServerOnFreshDb } from "./pg/harness.mjs";
 
 // T7 of #30 (8b-2), written before the implementation. Finishing a session
 // marks it final and creates its invoice in one transaction. A trigger the
@@ -15,10 +15,12 @@ describe("finishSession on Postgres (#30, 8b-2)", () => {
     "T7: a failed invoice insert leaves the session a draft, and the pool survives 12 such failures",
     () =>
       withServerOnFreshDb(async ({ db, server }) => {
-        const first = await request(server.base, "GET", "/api/patients");
+        // Signed in to c1 (#47).
+        const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
+        const first = await request(server.base, "GET", "/api/patients", { cookie });
         expect(first.status, JSON.stringify(first.body)).toBe(200);
 
-        const created = await request(server.base, "POST", "/api/sessions", { body: { patientId: "p1" } });
+        const created = await request(server.base, "POST", "/api/sessions", { cookie, body: { patientId: "p1" } });
         expect(created.status, JSON.stringify(created.body)).toBe(201);
         const id: string = created.body.session.id;
 
@@ -35,10 +37,10 @@ describe("finishSession on Postgres (#30, 8b-2)", () => {
         );
 
         for (let i = 1; i <= FORCED_FAILURES; i++) {
-          const res = await request(server.base, "POST", `/api/sessions/${id}/finish`, { timeoutMs: 10_000 });
+          const res = await request(server.base, "POST", `/api/sessions/${id}/finish`, { cookie, timeoutMs: 10_000 });
           expect(res.status, `forced failure ${i}: ${JSON.stringify(res.body).slice(0, 200)}`).toBe(500);
 
-          const after = await request(server.base, "GET", `/api/sessions/${id}`, { timeoutMs: 10_000 });
+          const after = await request(server.base, "GET", `/api/sessions/${id}`, { cookie, timeoutMs: 10_000 });
           expect(after.status, `GET the session after forced failure ${i}`).toBe(200);
           expect(after.body.session, `after forced failure ${i}`).toMatchObject({ status: "draft", finishedAt: null });
         }
@@ -47,7 +49,7 @@ describe("finishSession on Postgres (#30, 8b-2)", () => {
         expect(row).toEqual([{ status: "draft", finishedAt: null }]);
         expect(await db.query("SELECT id FROM invoices ORDER BY id")).toEqual(invoicesBefore);
 
-        const patients = await request(server.base, "GET", "/api/patients", { timeoutMs: 10_000 });
+        const patients = await request(server.base, "GET", "/api/patients", { cookie, timeoutMs: 10_000 });
         expect(patients.status, `GET /api/patients after ${FORCED_FAILURES} forced failures`).toBe(200);
       }),
     SERVER_START_MS + 120_000,

@@ -6,7 +6,9 @@ import {
   SERVER_START_MS,
   createTestDb,
   makeDataDir,
+  migrate,
   request,
+  signIn,
   startServer,
   withCleanup,
   withServerOnFreshDb,
@@ -21,6 +23,12 @@ import {
 // 9a promises: the column and its constraints (S1, S3), the backfill of an
 // existing database (S2), that every insert path stamps the process's clinic
 // (S4), and that an unknown clinic fails the request and writes nothing (S5).
+// #47 rewrites S5: the clinic now comes from the session, so a c2 sign-in
+// writes in c2 whatever the process's MADA_CLINIC_ID says.
+//
+// #47: requests to clinic routes carry a session cookie for the clinic the
+// test expects, minted with the harness's `signIn`; a request that only
+// migrates uses the harness's `migrate`.
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -125,8 +133,7 @@ function withMigratedDb<T>(
     defer(() => rmSync(dataDir, { recursive: true, force: true }));
     const first = await startServer({ dataDir, env: { DATABASE_URL: db.url } });
     defer(first.stop);
-    const res = await request(first.base, "GET", "/api/patients");
-    expect(res.status, `migrating start, GET /api/patients: ${JSON.stringify(res.body)}`).toBe(200);
+    await migrate(first.base);
     await first.stop();
     return fn({ db, dataDir, defer });
   });
@@ -140,8 +147,7 @@ describe("clinic_id across the schema (#9, 9a)", () => {
     "S1: a fresh database has clinics = {c1}, clinic_id text NOT NULL with no default and an FK to clinics on all nine tables, and both migrations in the ledger",
     () =>
       withServerOnFreshDb(async ({ db, server }) => {
-        const res = await request(server.base, "GET", "/api/patients");
-        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        await migrate(server.base);
 
         const columns = await db.query(
           `SELECT c.relname AS "table", format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull AS "notNull",
@@ -236,7 +242,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
 
         const server = await startServer({ dataDir, env: { DATABASE_URL: db.url } });
         defer(server.stop);
-        const res = await request(server.base, "GET", "/api/patients");
+        // The sign-in's first request migrates; then a c1 read.
+        const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
+        const res = await request(server.base, "GET", "/api/patients", { cookie });
         expect(res.status, JSON.stringify(res.body)).toBe(200);
 
         for (const table of SCOPED) {
@@ -370,8 +378,10 @@ describe("clinic_id across the schema (#9, 9a)", () => {
         const server = await startServer({ dataDir, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "c2" } });
         defer(server.stop);
         const base = server.base;
+        const { cookie } = await signIn(base, db, { clinicId: "c2" });
+        // Handout requests carry no cookie (#47).
         const call = async (method: string, url: string, opts: Parameters<typeof request>[3], status: number) => {
-          const res = await request(base, method, url, opts);
+          const res = await request(base, method, url, url.startsWith("/api/handout/") ? opts : { ...opts, cookie });
           expect(res.status, `${method} ${url}: ${JSON.stringify(res.body).slice(0, 300)}`).toBe(status);
           return res.body;
         };
@@ -426,30 +436,35 @@ describe("clinic_id across the schema (#9, 9a)", () => {
   );
 
   it(
-    "S5: with MADA_CLINIC_ID=nope, POST /api/patients fails, the log names nope, and no row counts change",
+    "S5: with MADA_CLINIC_ID=c1, a c2 sign-in's POST /api/patients answers 201 and the row is in c2; c1's row counts are unchanged",
     () =>
       withMigratedDb(async ({ db, dataDir, defer }) => {
-        // Only the write path: 9a leaves reads unscoped, so the GET half of
-        // this check belongs to 9b (owner's decision, 2026-11-12).
-        const before = await rowCounts(db);
+        // #47 (D5): the clinic comes from the session, not from the
+        // process's MADA_CLINIC_ID.
+        // On main the row lands in c1.
+        await addClinic2(db);
+        const c1Counts = (byKey: Awaited<ReturnType<typeof clinicByKey>>) =>
+          Object.fromEntries(SCOPED.map((t) => [t, Object.values(byKey[t]).filter((c) => c === "c1").length]));
+        const before = c1Counts(await clinicByKey(db));
 
-        const server = await startServer({ dataDir, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "nope" } });
+        const server = await startServer({ dataDir, env: { DATABASE_URL: db.url, MADA_CLINIC_ID: "c1" } });
         defer(server.stop);
+        const { cookie } = await signIn(server.base, db, { clinicId: "c2" });
         const post = await request(server.base, "POST", "/api/patients", {
-          body: { name: "مريض بلا عيادة", caseKey: "back" },
+          cookie,
+          body: { name: "مريض العيادة الثانية", caseKey: "back" },
         });
+        const id = post.status === 201 ? (post.body.patient.id as string) : null;
+        const stored = id === null ? [] : await db.query(`SELECT clinic_id FROM patients WHERE id = $1`, [id]);
 
         expect(
           {
-            "POST /api/patients failed (5xx)": post.status >= 500,
-            "the log names the clinic id": server.log().includes("nope"),
+            "POST /api/patients": post.status,
+            "the row's clinic_id": stored.map((r) => r.clinic_id),
+            "c1's row counts": c1Counts(await clinicByKey(db)),
           },
           `POST → ${post.status} ${JSON.stringify(post.body).slice(0, 200)}`,
-        ).toEqual({
-          "POST /api/patients failed (5xx)": true,
-          "the log names the clinic id": true,
-        });
-        expect(await rowCounts(db), "row counts").toEqual(before);
+        ).toEqual({ "POST /api/patients": 201, "the row's clinic_id": ["c2"], "c1's row counts": before });
       }),
     2 * SERVER_START_MS + 60_000,
   );

@@ -7,6 +7,7 @@ import {
   createTestDb,
   makeDataDir,
   request,
+  signIn,
   startServer,
   withCleanup,
   type Server,
@@ -57,10 +58,13 @@ function startStub(delayMs: number) {
   });
 }
 
-/** A fresh database, data directory, stub and server; all removed when `fn` settles. */
+/** A server and a c1 session cookie for its clinic requests (#47). */
+type SignedServer = Server & { cookie: string };
+
+/** A fresh database, data directory, stub and server, signed in to c1; all removed when `fn` settles. */
 function withStubbedServer<T>(
   delayMs: number,
-  fn: (ctx: { server: Server; hits: () => number }) => Promise<T>,
+  fn: (ctx: { server: SignedServer; hits: () => number }) => Promise<T>,
 ): Promise<T> {
   return withCleanup(async (defer) => {
     const stub = await startStub(delayMs);
@@ -80,27 +84,31 @@ function withStubbedServer<T>(
       },
     });
     defer(server.stop);
-    return fn({ server, hits: stub.hits });
+    const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
+    return fn({ server: { ...server, cookie }, hits: stub.hits });
   });
 }
 
 /** Patient, session, consent, recording. Returns the recording id. */
-async function newRecording(server: Server): Promise<string> {
+async function newRecording(server: SignedServer): Promise<string> {
   const created = await request(server.base, "POST", "/api/patients", {
+    cookie: server.cookie,
     body: { name: "مريض اختبار", caseKey: "back" },
   });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
 
   const session = await request(server.base, "POST", "/api/sessions", {
+    cookie: server.cookie,
     body: { patientId: created.body.patient.id },
   });
   expect(session.status, JSON.stringify(session.body)).toBe(201);
   const sessionId: string = session.body.session.id;
 
-  const consent = await request(server.base, "POST", `/api/sessions/${sessionId}/consent`);
+  const consent = await request(server.base, "POST", `/api/sessions/${sessionId}/consent`, { cookie: server.cookie });
   expect(consent.status, JSON.stringify(consent.body)).toBe(200);
 
   const recording = await request(server.base, "POST", "/api/recordings", {
+    cookie: server.cookie,
     body: { sessionId, mime: "audio/webm;codecs=opus" },
   });
   expect(recording.status, JSON.stringify(recording.body)).toBe(201);
@@ -109,21 +117,21 @@ async function newRecording(server: Server): Promise<string> {
 
 const AUDIO = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4, 5, 6, 7, 8]);
 
-async function upload(server: Server, rid: string, seq: number) {
-  const res = await request(server.base, "PUT", `/api/recordings/${rid}/segments/${seq}`, { raw: AUDIO });
+async function upload(server: SignedServer, rid: string, seq: number) {
+  const res = await request(server.base, "PUT", `/api/recordings/${rid}/segments/${seq}`, { cookie: server.cookie, raw: AUDIO });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 }
 
 type Segment = { seq: number; status: string; text: string };
 
-async function segment(server: Server, rid: string, seq: number): Promise<Segment | undefined> {
-  const res = await request(server.base, "GET", `/api/recordings/${rid}`);
+async function segment(server: SignedServer, rid: string, seq: number): Promise<Segment | undefined> {
+  const res = await request(server.base, "GET", `/api/recordings/${rid}`, { cookie: server.cookie });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return (res.body.segments as Segment[]).find((s) => s.seq === seq);
 }
 
 /** Polls until the segment reaches one of `statuses`. */
-async function waitFor(server: Server, rid: string, seq: number, statuses: string[], timeoutMs = 20_000) {
+async function waitFor(server: SignedServer, rid: string, seq: number, statuses: string[], timeoutMs = 20_000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const s = await segment(server, rid, seq);

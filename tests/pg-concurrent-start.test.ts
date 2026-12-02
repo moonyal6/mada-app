@@ -1,35 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { SERVER_START_MS, request, withServerOnFreshDb } from "./pg/harness.mjs";
+import { SERVER_START_MS, UNKNOWN_SESSION_COOKIE, request, signIn, withServerOnFreshDb } from "./pg/harness.mjs";
 
 // T6 of #30 (8b-2), written before the implementation. Twenty requests
 // arrive at once on a server that has never touched its (empty) database.
 // Startup — migrate and seed — must happen once: every request succeeds,
 // and the seed is there exactly once.
+//
+// #47: a signed-out request with no cookie never reaches the database, so
+// the twenty first requests are GET /api/auth/session with a well-formed
+// unknown cookie, which runs startup and answers 401. The clinic lists are
+// then read signed in to c1.
 
 describe("concurrent first requests (#30, 8b-2)", () => {
   it(
-    "T6: 20 parallel first requests on a fresh database all return 200, and the seed lands once",
+    "T6: 20 parallel first requests on a fresh database all answer 401 signed_out, the seed lands once, and a c1 sign-in lists it",
     () =>
       withServerOnFreshDb(async ({ db, server }) => {
-        const paths = Array.from({ length: 20 }, (_, i) => (i % 2 ? "/api/inventory" : "/api/patients"));
-        const results = await Promise.all(paths.map((p) => request(server.base, "GET", p, { timeoutMs: 30_000 })));
-        const statuses = results.map((r, i) => `${paths[i]} ${r.status}`);
-        expect(statuses).toEqual(paths.map((p) => `${p} 200`));
-
-        for (const r of results) {
-          const list = r.body.patients ?? r.body.inventory;
-          expect(Array.isArray(list), JSON.stringify(r.body).slice(0, 200)).toBe(true);
-        }
-        const patientIds = results.filter((_, i) => paths[i] === "/api/patients").map((r) => r.body.patients.map((p: { id: string }) => p.id).sort());
-        for (const ids of patientIds) expect(ids).toEqual(["p1", "p2", "p3"]);
-        const itemIds = results.filter((_, i) => paths[i] === "/api/inventory").map((r) => r.body.inventory.map((n: { id: string }) => n.id));
-        for (const ids of itemIds) expect(ids).toEqual(["n1", "n2", "n3", "n4"]);
+        const results = await Promise.all(
+          Array.from({ length: 20 }, () =>
+            request(server.base, "GET", "/api/auth/session", { cookie: UNKNOWN_SESSION_COOKIE, timeoutMs: 30_000 }),
+          ),
+        );
+        expect(results.map((r) => `${r.status} ${JSON.stringify(r.body).slice(0, 200)}`)).toEqual(
+          results.map(() => '401 {"error":"signed_out"}'),
+        );
 
         // And in the database itself.
         const patients = await db.query("SELECT id FROM patients ORDER BY id");
         expect(patients.map((r) => r.id)).toEqual(["p1", "p2", "p3"]);
         const inventory = await db.query("SELECT id FROM inventory ORDER BY id");
         expect(inventory.map((r) => r.id)).toEqual(["n1", "n2", "n3", "n4"]);
+
+        // The seed, through the API, signed in to c1.
+        const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
+        const listed = await request(server.base, "GET", "/api/patients", { cookie });
+        expect(listed.status, JSON.stringify(listed.body).slice(0, 200)).toBe(200);
+        expect(listed.body.patients.map((p: { id: string }) => p.id).sort()).toEqual(["p1", "p2", "p3"]);
+        const items = await request(server.base, "GET", "/api/inventory", { cookie });
+        expect(items.status, JSON.stringify(items.body).slice(0, 200)).toBe(200);
+        expect(items.body.inventory.map((n: { id: string }) => n.id)).toEqual(["n1", "n2", "n3", "n4"]);
       }),
     SERVER_START_MS + 60_000,
   );
@@ -45,15 +54,15 @@ describe("concurrent first requests (#30, 8b-2)", () => {
     "T6: startup runs once per process — a later request doesn't touch schema_migrations",
     () =>
       withServerOnFreshDb(async ({ db, server, defer }) => {
-        const first = await request(server.base, "GET", "/api/patients");
-        expect(first.status, JSON.stringify(first.body).slice(0, 200)).toBe(200);
+        // The sign-in's first request runs startup (#47).
+        const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
 
         const locker = await db.connect();
         defer(() => locker.end());
         await locker.query("BEGIN");
         await locker.query("LOCK TABLE schema_migrations IN ACCESS EXCLUSIVE MODE");
         try {
-          const later = await request(server.base, "GET", "/api/patients", { timeoutMs: 8_000 }).catch(
+          const later = await request(server.base, "GET", "/api/patients", { cookie, timeoutMs: 8_000 }).catch(
             (e: Error) => ({ status: 0, body: `${e.message} (startup ran again and waited on schema_migrations?)` }),
           );
           expect(later.status, JSON.stringify(later.body).slice(0, 200)).toBe(200);
