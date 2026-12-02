@@ -82,7 +82,7 @@ export function TherapistPicker({
         <div className="who-txt">
           {shown}
           <br />
-          <span style={{ fontSize: 11 }} data-probe={clinicName}>{CLINIC.name}</span>
+          <span style={{ fontSize: 11 }}>{clinicName}</span>
         </div>
         <svg
           className="who-caret"
