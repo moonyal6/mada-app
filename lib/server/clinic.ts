@@ -19,6 +19,6 @@ export async function currentClinicId(): Promise<string | null> {
 export function signedOut(): Response {
   return Response.json(
     { error: "signed_out" },
-    { status: 401 },
+    { status: 401, headers: { "Cache-Control": "no-store" } },
   );
 }
