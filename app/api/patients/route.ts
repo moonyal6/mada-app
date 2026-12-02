@@ -11,14 +11,14 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const clinicId = await currentClinicId();
-  if (!clinicId) return signedOut();
   let body: Record<string, unknown>;
   try {
     body = await request.json();
   } catch {
     return Response.json({ error: "invalid_json" }, { status: 400 });
   }
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const caseKey = typeof body.caseKey === "string" ? body.caseKey : "";
   if (!name || !isCaseKey(caseKey)) {
