@@ -27,12 +27,12 @@ export async function PUT(
   { params }: { params: Promise<{ id: string; seq: string }> },
 ) {
   const { id, seq: seqRaw } = await params;
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
   const seq = Number(seqRaw);
   if (!Number.isInteger(seq) || seq < 0 || seq > 100_000) {
     return Response.json({ error: "invalid_seq" }, { status: 400 });
   }
-  const clinicId = await currentClinicId();
-  if (!clinicId) return signedOut();
   const recording = await getRecording(clinicId, id);
   if (!recording) return Response.json({ error: "not_found" }, { status: 404 });
 
