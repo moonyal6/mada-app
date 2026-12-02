@@ -12,7 +12,9 @@ import { currentSignIn } from "./authSession";
  * outage never looks like a sign-out.
  */
 export async function currentClinicId(): Promise<string | null> {
-  return (await currentSignIn())?.clinicId ?? null;
+  const signIn = await currentSignIn();
+  if (!signIn) return null;
+  return process.env.MADA_CLINIC_ID || signIn.clinicId;
 }
 
 /** The answer a clinic API route gives a request that is not signed in. */
