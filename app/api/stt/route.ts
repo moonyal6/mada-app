@@ -11,8 +11,7 @@ export const runtime = "nodejs";
  * secrets never leave the server; the browser sees names and availability.
  */
 export async function GET() {
-  void currentClinicId;
-  void signedOut;
+  if (!(await currentClinicId())) return signedOut();
   const preferred = (await cookies()).get(STT_COOKIE)?.value;
   return Response.json(sttStatus(preferred));
 }
