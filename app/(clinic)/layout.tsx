@@ -10,9 +10,9 @@ export default async function ClinicLayout({ children }: { children: ReactNode }
   // A full page load of any clinic page needs a live session (#47). This
   // layout does not re-render on client-side navigation, so every API route
   // also checks for itself.
+  if (!(await cookies()).has("mada_session")) redirect("/signin");
   const signIn = await currentSignIn();
-  if (!signIn) redirect("/signin");
-  const name = await clinicName(signIn.clinicId);
+  const name = signIn ? await clinicName(signIn.clinicId) : "";
   // The device's chosen therapist, read here so server and client render the
   // same sidebar (no hydration mismatch, no flash of the fallback name).
   const therapist = decodeTherapistCookie(
