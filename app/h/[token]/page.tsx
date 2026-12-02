@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { clinicToday, withHandout } from "@/lib/server/db";
+import { clinicToday, listSessions, withHandout } from "@/lib/server/db";
+import { currentClinicId } from "@/lib/server/clinic";
 import { caseLabel } from "@/lib/format";
 import { therapistOf } from "@/lib/therapist";
 import { PatientHandout } from "@/components/patient/PatientHandout";
@@ -26,7 +27,11 @@ export default async function HandoutPage({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
-  const handout = await withHandout(token, async (h) => ({
+  const clinicId = await currentClinicId();
+  const mine = clinicId
+    ? (await listSessions(clinicId)).some((s) => s.handoutToken === token)
+    : false;
+  const handout = !mine ? null : await withHandout(token, async (h) => ({
     session: h.session,
     patient: await h.patient(),
     adherence: await h.adherence(),
