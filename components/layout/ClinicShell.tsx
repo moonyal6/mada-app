@@ -10,7 +10,9 @@ import { toAr } from "@/lib/arabic";
 import { initialsOf } from "@/lib/therapist";
 import { apiGet } from "@/lib/api";
 
-const NAV: { key: string; href: string; label: string; icon: IconName }[] = [
+type NavItem = { key: string; href: string; label: string; icon: IconName };
+
+const NAV: NavItem[] = [
   { key: "dashboard", href: "/dashboard", label: "لوحة موجزة", icon: "dashboard" },
   { key: "appointments", href: "/appointments", label: "المواعيد والاستقبال", icon: "appointments" },
   { key: "patients", href: "/patients", label: "سجل المرضى", icon: "patients" },
@@ -20,6 +22,9 @@ const NAV: { key: string; href: string; label: string; icon: IconName }[] = [
   { key: "inventory", href: "/inventory", label: "المخزون", icon: "inventory" },
 ];
 
+/** Shown to owners only, after inventory (#49). */
+const STAFF_ITEM: NavItem = { key: "staff", href: "/staff", label: "فريق العيادة", icon: "shield" };
+
 const SUBTITLE: Record<string, string> = {
   dashboard: "نظرة سريعة على العيادة اليوم",
   appointments: "جدولة المواعيد والاستقبال",
@@ -28,6 +33,7 @@ const SUBTITLE: Record<string, string> = {
   followup: "حالة المرضى والتزامهم بالتمارين",
   billing: "فواتير المرضى والمدفوعات",
   inventory: "أصناف العيادة وتنبيهات النقص",
+  staff: "إضافة المعالجين وإيقاف حساباتهم",
 };
 
 type Counts = { patients: number; apptsToday: number; lowStock: number };
@@ -36,21 +42,26 @@ export function ClinicShell({
   children,
   clinicName,
   staffName,
+  isOwner,
 }: {
   children: ReactNode;
   /** The signed-in clinic's name, read from `clinics` by the server layout. */
   clinicName: string;
   /** The signed-in account's name, read from `staff` by the server layout on every load. */
   staffName: string;
+  /** Whether the signed-in account owns the clinic, read by the server layout on every load. */
+  isOwner: boolean;
 }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [counts, setCounts] = useState<Counts | null>(null);
 
+  const nav = isOwner ? [...NAV, STAFF_ITEM] : NAV;
+
   const moduleKey =
-    NAV.find((n) => pathname === n.href || pathname.startsWith(n.href + "/"))
+    nav.find((n) => pathname === n.href || pathname.startsWith(n.href + "/"))
       ?.key ?? "dashboard";
-  const active = NAV.find((n) => n.key === moduleKey)!;
+  const active = nav.find((n) => n.key === moduleKey)!;
 
   const refreshNav = useCallback(() => {
     apiGet<{ counts: Counts }>("/api/dashboard")
@@ -83,7 +94,7 @@ export function ClinicShell({
             </div>
           </div>
           <nav className="nav">
-            {NAV.map((n) => {
+            {nav.map((n) => {
               const count = countFor(n.key);
               return (
                 <Link

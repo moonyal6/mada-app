@@ -1,0 +1,213 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ApiError, apiGet, apiSend } from "@/lib/api";
+import { Icon } from "@/components/icons";
+import { Drawer } from "@/components/ui/Drawer";
+import { useToast } from "@/components/ui/ToastProvider";
+import type { StaffMember } from "@/lib/types";
+
+/** The server's error codes, in Arabic (#49). No client-side validation. */
+const MESSAGES: Record<string, string> = {
+  invalid_name: "اكتب اسم المعالج.",
+  invalid_identifier: "تحقّق من الرقم أو البريد: اكتب رقم الجوال مع رمز الدولة، أو بريداً إلكترونياً صحيحاً.",
+  identifier_taken: "هذا الرقم أو البريد مسجّل لحساب آخر.",
+  not_therapist: "لا يمكن إيقاف حساب المالك.",
+  not_found: "لم يُعثر على هذا الحساب.",
+  forbidden: "هذه الصفحة لمالك العيادة فقط.",
+};
+
+const NETWORK = "تعذّر الاتصال. تحقّق من الشبكة وأعد المحاولة.";
+const GENERIC = "حدث خطأ. أعد المحاولة.";
+
+function messageFor(e: unknown): string {
+  if (e instanceof ApiError) return MESSAGES[e.code] ?? GENERIC;
+  return NETWORK;
+}
+
+const COLS = { gridTemplateColumns: "1.4fr 1.4fr 90px 90px 130px" };
+const ALERT = { color: "var(--danger)", fontSize: 13, marginBottom: 10 } as const;
+const EMPTY_FORM = { name: "", identifier: "" };
+
+/**
+ * The owner's team screen (#49): every account of the clinic, a form to add
+ * a therapist by phone or email, and deactivation behind a confirmation.
+ * Nothing is deleted, and there is no undo.
+ */
+export function StaffAdmin() {
+  const toast = useToast();
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [listError, setListError] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formError, setFormError] = useState("");
+  const [confirmFor, setConfirmFor] = useState<StaffMember | null>(null);
+  const [confirmError, setConfirmError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    apiGet<{ staff: StaffMember[] }>("/api/staff")
+      .then((r) => {
+        setStaff(r.staff);
+        setListError("");
+      })
+      .catch((e: unknown) => setListError(messageFor(e)));
+  }, []);
+
+  useEffect(load, [load]);
+
+  const openAdd = () => {
+    setForm(EMPTY_FORM);
+    setFormError("");
+    setAdding(true);
+  };
+
+  const add = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setFormError("");
+    try {
+      await apiSend("/api/staff", "POST", form);
+    } catch (err) {
+      setFormError(messageFor(err));
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    setAdding(false);
+    setForm(EMPTY_FORM);
+    toast("أُضيف المعالج. يستطيع الدخول الآن برقمه أو بريده.");
+    load();
+  };
+
+  const openConfirm = (member: StaffMember) => {
+    setConfirmError("");
+    setConfirmFor(member);
+  };
+
+  const deactivate = async () => {
+    if (!confirmFor || busy) return;
+    setBusy(true);
+    setConfirmError("");
+    try {
+      await apiSend(`/api/staff/${encodeURIComponent(confirmFor.id)}/deactivate`, "POST");
+    } catch (err) {
+      setConfirmError(messageFor(err));
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    setConfirmFor(null);
+    toast("أُوقف الحساب وسُجّل خروجه من كل الأجهزة.");
+    load();
+  };
+
+  return (
+    <>
+      <div className="toolbar">
+        <div className="spacer" style={{ flex: 1 }} />
+        <button className="btn btn-primary" onClick={openAdd}>
+          <Icon name="plus" /> إضافة معالج
+        </button>
+      </div>
+      {listError && (
+        <p role="alert" style={ALERT}>
+          {listError}
+        </p>
+      )}
+      <div className="tbl">
+        <div className="tbl-row head" style={COLS}>
+          <span>الاسم</span>
+          <span>الجوال أو البريد</span>
+          <span>الدور</span>
+          <span>الحالة</span>
+          <span />
+        </div>
+        {staff.map((m) => (
+          <div className="tbl-row" style={COLS} key={m.id}>
+            <span className="nm" style={{ overflowWrap: "anywhere" }}>
+              {m.name}
+            </span>
+            <span className="meta" style={{ overflowWrap: "anywhere" }}>
+              {m.phone !== null ? <span dir="ltr">{m.phone}</span> : null}
+              {m.phone !== null && m.email !== null ? <br /> : null}
+              {m.email !== null ? <span dir="ltr">{m.email}</span> : null}
+            </span>
+            <span className="meta">{m.role === "owner" ? "مالك" : "معالج"}</span>
+            <span>
+              <span className={`badge ${m.active ? "green" : "grey"}`}>{m.active ? "نشط" : "موقوف"}</span>
+            </span>
+            <span className="cell-actions">
+              {m.role === "therapist" && m.active ? (
+                <button className="btn btn-danger btn-sm" onClick={() => openConfirm(m)}>
+                  إيقاف الحساب
+                </button>
+              ) : null}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <Drawer title="إضافة معالج" open={adding} onClose={() => !busy && setAdding(false)}>
+        <form onSubmit={add} noValidate>
+          <div className="field">
+            <label htmlFor="staff-name">الاسم</label>
+            <input
+              id="staff-name"
+              type="text"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="staff-identifier">رقم الجوال أو البريد الإلكتروني</label>
+            <input
+              id="staff-identifier"
+              type="text"
+              dir="ltr"
+              autoComplete="off"
+              value={form.identifier}
+              onChange={(e) => setForm({ ...form, identifier: e.target.value })}
+            />
+          </div>
+          <p className="sub">
+            اكتب رقم الجوال مع رمز الدولة (يبدأ بـ <span dir="ltr">+966</span>) أو بريدك الإلكتروني.
+          </p>
+          {formError && (
+            <p role="alert" style={ALERT}>
+              {formError}
+            </p>
+          )}
+          <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+            إضافة
+          </button>
+        </form>
+      </Drawer>
+
+      {confirmFor ? (
+        <div className="modal-scrim" onClick={() => !busy && setConfirmFor(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>إيقاف الحساب</h3>
+            <div className="consent-text">
+              سيُسجَّل خروج {confirmFor.name} من كل الأجهزة ولن يستطيع الدخول مرة أخرى. تبقى جلساته وتقاريره كما هي.
+            </div>
+            {confirmError && (
+              <p role="alert" style={ALERT}>
+                {confirmError}
+              </p>
+            )}
+            <div className="actions">
+              <button className="btn btn-danger" onClick={deactivate} disabled={busy}>
+                إيقاف الحساب
+              </button>
+              <button className="btn btn-ghost" onClick={() => setConfirmFor(null)} disabled={busy}>
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
