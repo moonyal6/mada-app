@@ -367,7 +367,7 @@ export const steps = [
   },
   { name: "sessions: finish unknown → 404", method: "POST", path: "/api/sessions/s-unknown/finish" },
   {
-    name: "sessions: patch after finish is returned unchanged",
+    name: "sessions: patch after finish → 409",
     method: "PATCH",
     path: (p) => `/api/sessions/${session(p)}`,
     body: { dx: "تعديل بعد الإنهاء", step: 3 },
