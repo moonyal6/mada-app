@@ -32,7 +32,11 @@ const STRING_FIELDS = [
   "sealDate",
 ] as const;
 
-/** Draft autosave. Only whitelisted fields ever reach the row. */
+/**
+ * Draft autosave. Only whitelisted fields ever reach the row. A finished
+ * session refuses any PATCH with 409 not_draft, after the 401, 404 and
+ * invalid_json checks (#27).
+ */
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -67,6 +71,11 @@ export async function PATCH(
     );
   }
 
-  const session = await patchSession(clinicId, id, patch);
-  return Response.json({ session });
+  const result = await patchSession(clinicId, id, patch);
+  if (result.status !== "patched") {
+    return result.status === "not_draft"
+      ? Response.json({ error: "not_draft" }, { status: 409 })
+      : Response.json({ error: "not_found" }, { status: 404 });
+  }
+  return Response.json({ session: result.session });
 }

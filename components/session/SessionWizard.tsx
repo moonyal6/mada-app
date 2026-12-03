@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiGet, apiSend } from "@/lib/api";
+import { ApiError, apiGet, apiSend } from "@/lib/api";
 import { toAr } from "@/lib/arabic";
 import { caseLabel } from "@/lib/format";
 import { therapistOf } from "@/lib/therapist";
@@ -16,6 +16,14 @@ import { StepPlan } from "./StepPlan";
 import { StepReport } from "./StepReport";
 import { StepHandout } from "./StepHandout";
 import type { ClinicalSession, Patient, SessionDraftPatch } from "@/lib/types";
+
+/** Toast and hint when a save finds the session already finished (#27). */
+const LATE_EDITS = "جلسة منتهية — لم تُحفظ التعديلات الأخيرة";
+
+/** The server refused a save because the session is no longer a draft. */
+function isNotDraft(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 409 && e.code === "not_draft";
+}
 
 /** The wizard-persisted subset — what autosave sends. */
 function draftPayload(s: ClinicalSession): SessionDraftPatch {
@@ -51,7 +59,11 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [retryTick, setRetryTick] = useState(0);
   const [finishing, setFinishing] = useState(false);
+  const [lateEditsLost, setLateEditsLost] = useState(false);
   const lastSavedRef = useRef("");
+  // Set for the whole of this tab's own finish(): an autosave that gets
+  // not_draft meanwhile lost to that finish, not to another tab.
+  const finishingRef = useRef(false);
 
   useEffect(() => {
     apiGet<{ session: ClinicalSession; patient: Patient }>(
@@ -79,10 +91,30 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
     );
   }, []);
 
+  // A save answered 409 not_draft: the session was finished elsewhere. Stop
+  // saving (status "final" ends autosave and the pagehide flush; "idle" clears
+  // a pending retry), say the late edits weren't kept, and reload the row so
+  // the server's text replaces the unsaved one. If the reload fails, the local
+  // "final" stands.
+  const onNotDraft = useCallback(() => {
+    setSaveState("idle");
+    setLateEditsLost(true);
+    setSession((s) => (s ? { ...s, status: "final" } : s));
+    toast(LATE_EDITS);
+    apiGet<{ session: ClinicalSession }>(`/api/sessions/${sessionId}`)
+      .then(({ session: s }) => {
+        lastSavedRef.current = JSON.stringify(draftPayload(s));
+        setSession(s);
+      })
+      .catch(() => {});
+  }, [sessionId, toast]);
+
   // Autosave: debounced, deduped by snapshot so an untouched resume doesn't
-  // churn updatedAt; on failure keeps retrying every 4s until it lands.
+  // churn updatedAt; on failure the retry effect below re-runs it every 4s
+  // until it lands. Off while this tab is finishing: finish() sends the
+  // latest edits itself.
   useEffect(() => {
-    if (!session || session.status !== "draft") return;
+    if (!session || session.status !== "draft" || finishing) return;
     const payload = draftPayload(session);
     const json = JSON.stringify(payload);
     if (json === lastSavedRef.current) return;
@@ -92,13 +124,27 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
         await apiSend(`/api/sessions/${session.id}`, "PATCH", payload);
         lastSavedRef.current = json;
         setSaveState("saved");
-      } catch {
+      } catch (e) {
+        if (isNotDraft(e)) {
+          // Lost to this tab's own finish: nothing to tell, nothing to retry.
+          if (finishingRef.current) setSaveState("idle");
+          else onNotDraft();
+          return;
+        }
         setSaveState("error");
-        setTimeout(() => setRetryTick((t) => t + 1), 4000);
       }
     }, 800);
     return () => clearTimeout(timer);
-  }, [session, retryTick]);
+  }, [session, retryTick, finishing, onNotDraft]);
+
+  // Retry: while the last save failed, re-run autosave after 4s. Keyed on
+  // saveState only, so the timer is cleared when the state leaves "error"
+  // (a retry starts, not_draft sets "idle") and when the wizard unmounts.
+  useEffect(() => {
+    if (saveState !== "error") return;
+    const timer = setTimeout(() => setRetryTick((t) => t + 1), 4000);
+    return () => clearTimeout(timer);
+  }, [saveState]);
 
   // Flush pending changes if the tab closes mid-debounce.
   useEffect(() => {
@@ -136,6 +182,7 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
   const setStep = (i: number) => update({ step: i });
 
   const finish = async () => {
+    finishingRef.current = true;
     setFinishing(true);
     try {
       // Make sure the latest edits are on the row before finalising.
@@ -144,15 +191,20 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
       toast("حُفظت الجلسة وأُنشئت فاتورتها");
       refreshNav();
       router.push(`/patients/${patient.id}`);
-    } catch {
-      toast("تعذّر حفظ الجلسة");
+    } catch (e) {
+      finishingRef.current = false;
       setFinishing(false);
+      // Only the PATCH can answer not_draft: finished elsewhere first.
+      if (isNotDraft(e)) onNotDraft();
+      else toast("تعذّر حفظ الجلسة");
     }
   };
 
   const saveHint =
     session.status !== "draft"
-      ? "جلسة منتهية"
+      ? lateEditsLost
+        ? LATE_EDITS
+        : "جلسة منتهية"
       : saveState === "saving"
         ? "يحفظ…"
         : saveState === "error"
@@ -176,7 +228,7 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
           className="meta"
           style={{
             fontSize: 12,
-            color: saveState === "error" ? "var(--danger)" : "var(--muted)",
+            color: saveState === "error" || lateEditsLost ? "var(--danger)" : "var(--muted)",
           }}
         >
           {saveHint}
