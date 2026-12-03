@@ -46,6 +46,7 @@ const IDLE: RecorderSnapshot = {
   captured: 0,
   pendingUpload: 0,
   offline: false,
+  signedOut: false,
 };
 
 export function VoiceBox({
@@ -67,6 +68,9 @@ export function VoiceBox({
   const [outcome, setOutcome] = useState<Outcome>(NO_OUTCOME);
 
   const recorderRef = useRef<SegmentedRecorder | null>(null);
+  // Every recorder this mount started. A retry replaces recorderRef, but the
+  // old recorder may still be draining its queue under its own redirect hold.
+  const recordersRef = useRef<Set<SegmentedRecorder>>(new Set());
   const watchersRef = useRef<Watcher[]>([]);
   const consentedRef = useRef<boolean>(!!session.consentAt);
   consentedRef.current = !!session.consentAt;
@@ -145,9 +149,11 @@ export function VoiceBox({
   }, [onTranscript]);
 
   // The voiceToggle-bug antidote: teardown on unmount, always.
+  // Destroys every recorder, so none keeps its redirect hold after unmount.
   useEffect(() => {
+    const recorders = recordersRef.current;
     return () => {
-      recorderRef.current?.destroy();
+      for (const r of recorders) r.destroy();
     };
   }, []);
 
@@ -173,6 +179,7 @@ export function VoiceBox({
       },
     });
     recorderRef.current = recorder;
+    recordersRef.current.add(recorder);
     await recorder.start();
   }, [session.id]);
 
@@ -281,7 +288,17 @@ export function VoiceBox({
           <span>{sub}</span>
         </div>
         <div className="segchips">
-          {snap.offline ? (
+          {snap.signedOut ? (
+            <>
+              <span className="badge red">
+                <span className="dot" />
+                انتهت جلسة الدخول — الصوت محفوظ على هذا الجهاز ({toAr(snap.pendingUpload)} بانتظار الرفع)
+              </span>
+              <a href="/signin" target="_blank" rel="noopener" className="btn btn-ghost btn-sm">
+                سجّل الدخول في نافذة جديدة
+              </a>
+            </>
+          ) : snap.offline ? (
             <span className="badge red">
               <span className="dot" />
               انقطع الاتصال — يُعاد الرفع تلقائياً ({toAr(snap.pendingUpload)})
@@ -337,6 +354,11 @@ export function VoiceBox({
               ))}
             </select>
           </label>
+        ) : null}
+        {snap.signedOut ? (
+          <div className="voice-note" role="alert">
+            لا تغلق هذه الصفحة: يُستكمل رفع الصوت بعد تسجيل الدخول.
+          </div>
         ) : null}
         {failed > 0 && outcome.failure ? (
           <div className="voice-note" role="alert">
