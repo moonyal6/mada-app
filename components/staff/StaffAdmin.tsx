@@ -25,7 +25,11 @@ function messageFor(e: unknown): string {
   return NETWORK;
 }
 
-const COLS = { gridTemplateColumns: "1.4fr 1.4fr 90px 90px 130px" };
+// The name and contact columns get a floor, and the table scrolls sideways
+// below it: on a phone the fixed columns would otherwise squeeze them to one
+// character, because overflowWrap "anywhere" lets them break between letters.
+const COLS = { gridTemplateColumns: "minmax(160px, 1.4fr) minmax(180px, 1.4fr) 70px 80px 120px", minWidth: 680 };
+const SCROLL = { overflowX: "auto" } as const;
 const ALERT = { color: "var(--danger)", fontSize: 13, marginBottom: 10 } as const;
 const EMPTY_FORM = { name: "", identifier: "" };
 
@@ -116,7 +120,7 @@ export function StaffAdmin() {
           {listError}
         </p>
       )}
-      <div className="tbl">
+      <div className="tbl" style={SCROLL}>
         <div className="tbl-row head" style={COLS}>
           <span>الاسم</span>
           <span>الجوال أو البريد</span>
