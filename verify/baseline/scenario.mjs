@@ -127,13 +127,10 @@ export const steps = [
     body: { patientId: "p3", date: "15/01/2026", time: "08:30", type: "متابعة" },
   },
   {
-    name: "appointments: unknown patient → 500",
+    name: "appointments: unknown patient → 404",
     method: "POST",
     path: "/api/appointments",
     body: { patientId: "p-unknown", date: OTHER_DAY, time: "09:00", type: "كشف" },
-    statusOnly: true,
-    finding:
-      "unknown patientId → 500: the foreign key rejects the insert and the route doesn't catch it; should be 400. Status only: the body was not recorded. Fix after #8.",
   },
   { name: "appointments: all", method: "GET", path: "/api/appointments" },
   {
@@ -185,13 +182,10 @@ export const steps = [
     body: { amount: 10 },
   },
   {
-    name: "invoices: unknown patient → 500",
+    name: "invoices: unknown patient → 404",
     method: "POST",
     path: "/api/invoices",
     body: { patientId: "p-unknown", amount: 10 },
-    statusOnly: true,
-    finding:
-      "unknown patientId → 500: the foreign key rejects the insert and the route doesn't catch it; should be 400. Status only: the body was not recorded. Fix after #8.",
   },
   {
     name: "invoices: mark paid",
