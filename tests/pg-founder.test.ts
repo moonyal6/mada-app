@@ -820,7 +820,16 @@ describe("founder script: create a clinic and its owner (#44)", () => {
               },
             ],
             memberships: [
-              { staff_id: json.owner.id, clinic_id: json.clinic.id, role: "owner", createdAt: expect.stringMatching(ISO) },
+              // deactivated_at: 0008_manage_staff.sql (#49, PR 49-0) adds the
+              // column, NULL for an active account. Red on main until 49a
+              // merges, by design.
+              {
+                staff_id: json.owner.id,
+                clinic_id: json.clinic.id,
+                role: "owner",
+                createdAt: expect.stringMatching(ISO),
+                deactivated_at: null,
+              },
             ],
           });
           for (const table of TABLES) {

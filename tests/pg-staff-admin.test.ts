@@ -1,0 +1,1505 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  APP_ROLE,
+  SERVER_START_MS,
+  createTestDb,
+  makeDataDir,
+  migrate,
+  startServer,
+  testDatabaseUrl,
+  withCleanup,
+  type Server,
+  type TestDb,
+} from "./pg/harness.mjs";
+
+// O1–O10 of #49 (the owner adds and removes therapists), written before the
+// implementation, in a separate session, from the approved spec (v2, with the
+// approval's clarifications). PR 49-0 ships them with no app code and no
+// migration, so every one is red on main by design, until 49a merges.
+//
+// What each does on main, where neither /api/staff, /staff,
+// 0008_manage_staff.sql, staff_add nor staff_deactivate exists:
+//  - O1: own1's first POST /api/staff answers 404.
+//  - O2, O3, O7: the first request to /api/staff answers 404.
+//  - O4: th1's GET /staff answers 404, not 307.
+//  - O5, O6: own1's POST /api/staff/th1/deactivate answers 404.
+//  - O8: the first direct call, staff_add, fails 42883 (no such function).
+//  - O9: to_regprocedure('public.staff_add(…)') is NULL.
+//  - O10: (a)'s 0001–0007 control passes, then reading
+//    migrations/0008_manage_staff.sql throws ENOENT.
+//
+// Every HTTP response is asserted before any SQL that names deactivated_at,
+// so on main a test fails on the route or the page, never with 42703.
+//
+// The tests import no app code: everything goes through HTTP or SQL (O10
+// reads the migration files as text). Each server test starts one server on
+// its own copy of a database migrated once in this file, with
+// RAILWAY_ENVIRONMENT_NAME and SENTRY_DEBUG_ROUTE set to empty strings (which
+// win over any env file; the empty Railway name selects the log sender) and
+// no MADA_CLINIC_ID. Every request sets its own X-Real-IP and sends no Origin.
+//
+// Sessions are minted with `sessionFor` (SQL, through the real
+// auth_session_create, with the harness's hash rule) or through the real code
+// flow (`signInByCode`). Every session a test needs is minted before any
+// deactivation; O6 then inserts two session rows by hand, as the spec says.
+//
+// The database and request helpers follow pg-gate.test.ts; O10's follow W7
+// in pg-therapist.test.ts. Nothing is shared.
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+/** One server on a template copy: the first test in a run also pays for the migrating server start. */
+const ONE_SERVER_MS = 2 * SERVER_START_MS + 120_000;
+/** A test with no server. */
+const NO_SERVER_MS = 120_000;
+
+/** The fixed "createdAt" of the fixture's rows. */
+const CREATED_AT = "2026-12-01T09:00:00.000Z";
+
+/** The API's timestamp format (createdAt, deactivatedAt). */
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type Row = Record<string, unknown>;
+type Defer = (cleanup: () => unknown) => void;
+
+/** A template copy: its app URL, its owner URL, and one statement as admin. */
+type Db = {
+  name: string;
+  /** `mada_app` on it. */
+  url: string;
+  /** The admin on it. */
+  ownerUrl: string;
+  /** One statement as admin, on its own connection. */
+  query: (sql: string, params?: unknown[]) => Promise<Row[]>;
+};
+
+/* ─── Databases ────────────────────────────────────────────────────────── */
+
+/** Runs one statement on its own connection. */
+async function runOn(connectionString: string, sql: string, params?: unknown[]): Promise<Row[]> {
+  const client = new pg.Client({ connectionString });
+  await client.connect();
+  try {
+    return (await client.query(sql, params)).rows as Row[];
+  } finally {
+    await client.end();
+  }
+}
+
+/** The one database a server migrates in this file; every test's database is a copy of it. */
+let template: Promise<TestDb> | undefined;
+
+/**
+ * A fresh database migrated (and seeded with c1 and the demo rows) by one
+ * server start and the harness's `migrate`. Built once, by the first test
+ * that needs it; a failed build fails every such test with the same error.
+ */
+function migratedTemplate(): Promise<TestDb> {
+  template ??= (async () => {
+    const db = await createTestDb();
+    try {
+      await withCleanup(async (defer) => {
+        const dataDir = makeDataDir();
+        defer(() => rmSync(dataDir, { recursive: true, force: true }));
+        const server = await startServer({ dataDir, env: { DATABASE_URL: db.url } });
+        defer(server.stop);
+        await migrate(server.base);
+      });
+    } catch (e) {
+      await db.drop();
+      throw e;
+    }
+    return db;
+  })();
+  return template;
+}
+
+/** A copy of `db` (CREATE DATABASE … TEMPLATE): schema, grants, policies and rows. */
+async function copyOf(db: TestDb, suffix: string): Promise<Db & { drop: () => Promise<unknown> }> {
+  const admin = testDatabaseUrl();
+  const name = `${db.name}_${suffix}`;
+  // A connection that has just closed can still hold the template for a
+  // moment (55006: "being accessed by other users").
+  for (let tries = 0; ; tries++) {
+    try {
+      await runOn(admin, `CREATE DATABASE ${name} TEMPLATE ${db.name}`);
+      break;
+    } catch (e) {
+      if ((e as { code?: string }).code !== "55006" || tries >= 20) throw e;
+      await sleep(250);
+    }
+  }
+  const withName = (url: string) => {
+    const u = new URL(url);
+    u.pathname = `/${name}`;
+    return u.href;
+  };
+  const ownerUrl = withName(db.ownerUrl);
+  return {
+    name,
+    url: withName(db.url),
+    ownerUrl,
+    query: (sql, params) => runOn(ownerUrl, sql, params),
+    drop: () => runOn(admin, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`),
+  };
+}
+
+/* ─── Fixture ──────────────────────────────────────────────────────────── */
+
+const C2_NAME = "عيادة الاختبار الثانية";
+
+type Account = {
+  id: string;
+  clinic: string;
+  role: "owner" | "therapist";
+  name: string;
+  phone: string | null;
+  email: string | null;
+};
+
+/** The spec's fixture, in its order. */
+const ACCOUNTS: Account[] = [
+  { id: "own1", clinic: "c1", role: "owner", name: "مالكة العيادة", phone: "+966500000101", email: null },
+  { id: "own1b", clinic: "c1", role: "owner", name: "مالك ثانٍ", phone: null, email: "own1b@clinic.test" },
+  { id: "th1", clinic: "c1", role: "therapist", name: "د. ليلى الحربي", phone: "+966500000102", email: "th1@clinic.test" },
+  { id: "th1b", clinic: "c1", role: "therapist", name: "د. فهد الدوسري", phone: "+966500000103", email: null },
+  { id: "own2", clinic: "c2", role: "owner", name: "مالك العيادة الثانية", phone: "+966500000201", email: null },
+  { id: "th2", clinic: "c2", role: "therapist", name: "د. سلمان العنزي", phone: null, email: "th2@clinic.test" },
+];
+const account = (id: string) => ACCOUNTS.find((a) => a.id === id)!;
+
+/** An active fixture account as GET /api/staff lists it. */
+const listed = (id: string) => {
+  const a = account(id);
+  return {
+    id: a.id,
+    name: a.name,
+    phone: a.phone,
+    email: a.email,
+    role: a.role,
+    active: true,
+    createdAt: CREATED_AT,
+    deactivatedAt: null,
+  };
+};
+
+/**
+ * One test's database: a template copy (c1 with p1, p2 and p3), and as admin
+ * clinic c2 and the fixture's six accounts and memberships, every
+ * "createdAt" CREATED_AT. `tag` keeps the copies' names apart.
+ */
+async function fixtureDb(defer: Defer, tag: string): Promise<Db> {
+  const db = await copyOf(await migratedTemplate(), tag);
+  defer(db.drop);
+  await db.query(`INSERT INTO clinics(id, name, "createdAt") VALUES ($1, $2, $3)`, ["c2", C2_NAME, CREATED_AT]);
+  for (const a of ACCOUNTS) {
+    await db.query(`INSERT INTO staff(id, name, phone, email, "createdAt") VALUES ($1, $2, $3, $4, $5)`, [
+      a.id,
+      a.name,
+      a.phone,
+      a.email,
+      CREATED_AT,
+    ]);
+    await db.query(`INSERT INTO memberships(staff_id, clinic_id, role, "createdAt") VALUES ($1, $2, $3, $4)`, [
+      a.id,
+      a.clinic,
+      a.role,
+      CREATED_AT,
+    ]);
+  }
+  return db;
+}
+
+/** sha256 of the cookie token, as #46 D3 defines it (the harness's rule). */
+const tokenHash = (token: string) => createHash("sha256").update(`mada-session/v1\n${token}`, "utf8").digest("hex");
+
+/** A new session for `staffId` through the real auth_session_create, as admin. Returns the Cookie header value. */
+async function sessionFor(db: Db, staffId: string): Promise<string> {
+  const token = randomBytes(32).toString("base64url");
+  await db.query(`SELECT auth_session_create($1, $2)`, [tokenHash(token), staffId]);
+  return `mada_session=${token}`;
+}
+
+/* ─── The server ───────────────────────────────────────────────────────── */
+
+/**
+ * `next start` on `db` as the app role, with the copy's owner URL, an empty
+ * Railway environment name and an empty SENTRY_DEBUG_ROUTE (both win over
+ * any env file), and no MADA_CLINIC_ID. Stopped, and its data directory
+ * removed, by `defer`.
+ */
+async function startOn(db: Db, defer: Defer): Promise<Server> {
+  const dataDir = makeDataDir();
+  defer(() => rmSync(dataDir, { recursive: true, force: true }));
+  const server = await startServer({
+    dataDir,
+    env: {
+      DATABASE_URL: db.url,
+      DATABASE_OWNER_URL: db.ownerUrl,
+      RAILWAY_ENVIRONMENT_NAME: "",
+      SENTRY_DEBUG_ROUTE: "",
+      MADA_CLINIC_ID: undefined,
+    },
+  });
+  defer(server.stop);
+  return server;
+}
+
+type Answer = {
+  status: number;
+  text: string;
+  json: unknown;
+  contentType: string | null;
+  headers: Headers;
+  setCookies: string[];
+};
+
+/**
+ * One request with the given headers and `redirect: "manual"`. `body`, when
+ * given, is sent as it is, as application/json. Times out rather than
+ * hanging.
+ */
+async function send(
+  base: string,
+  method: string,
+  urlPath: string,
+  { headers = {}, body }: { headers?: Record<string, string>; body?: string } = {},
+): Promise<Answer> {
+  const all: Record<string, string> = { ...headers };
+  if (body !== undefined) all["content-type"] = "application/json";
+  let res: Response;
+  try {
+    res = await fetch(base + urlPath, { method, headers: all, body, redirect: "manual", signal: AbortSignal.timeout(15_000) });
+  } catch (e) {
+    throw new Error(`${method} ${urlPath} got no response within 15000 ms: ${(e as Error).message}`);
+  }
+  const text = await res.text();
+  const contentType = res.headers.get("content-type");
+  let json: unknown = undefined;
+  if ((contentType ?? "").includes("application/json")) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+  }
+  return { status: res.status, text, json, contentType, headers: res.headers, setCookies: res.headers.getSetCookie() };
+}
+
+/** A fresh X-Real-IP for each request: no two requests share an address. */
+let ipCount = 0;
+function nextIp(): Record<string, string> {
+  ipCount++;
+  return { "X-Real-IP": `10.49.${Math.floor(ipCount / 250)}.${(ipCount % 250) + 1}` };
+}
+
+/** A Cookie header for a cookie string, or none. */
+const cookieHeader = (cookie: string | null): Record<string, string> => (cookie === null ? {} : { Cookie: cookie });
+
+/** One request with a fresh address, the given cookie (or none), no Origin, and an optional JSON body (a string is sent as it is). */
+const call = (server: Server, method: string, urlPath: string, cookie: string | null, body?: unknown) =>
+  send(server.base, method, urlPath, {
+    headers: { ...nextIp(), ...cookieHeader(cookie) },
+    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+/** An answer's status and body text. A long body (an HTML page) is cut short. */
+const told = (a: Answer) => ({ status: a.status, body: a.text.length > 200 ? `${a.text.slice(0, 200)}…` : a.text });
+const isHtml = (a: Answer) => (a.contentType ?? "").includes("text/html");
+const noStore = (a: Answer) => (a.headers.get("cache-control") ?? "").includes("no-store");
+
+/** An answer as the assertions compare it: status, the JSON body (or the text, cut short), and whether it is no-store. */
+const shape = (a: Answer) => ({ status: a.status, body: a.json !== undefined ? a.json : told(a).body, "no-store": noStore(a) });
+/** A JSON error answer with no-store. */
+const refusal = (status: number, error: string) => ({ status, body: { error }, "no-store": true });
+const FORBIDDEN = refusal(403, "forbidden");
+
+/** The path a Location header resolves to, against the server's base. */
+function location(server: Server, a: Answer) {
+  const header = a.headers.get("location");
+  if (header === null) return null;
+  return new URL(header, server.base).pathname;
+}
+
+/** A redirect as the assertions compare it: status and Location path. */
+const redirect = (server: Server, a: Answer) => ({ status: a.status, "Location path": location(server, a) });
+
+/** HTML with every `<!-- -->` (React's text-node separator) removed. */
+const strip = (html: string) => html.replaceAll("<!-- -->", "");
+
+/** The handout page's closing line, naming the session's therapist (pg-therapist's). */
+const handoutLine = (name: string) => `خطة علاجك من ${name} — راجِع`;
+
+/* ─── The staff API ────────────────────────────────────────────────────── */
+
+type Listed = {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  role: string;
+  active: boolean;
+  createdAt: string;
+  deactivatedAt: string | null;
+};
+
+const addStaff = (server: Server, cookie: string | null, body: unknown) => call(server, "POST", "/api/staff", cookie, body);
+const listStaff = (server: Server, cookie: string | null) => call(server, "GET", "/api/staff", cookie);
+const deactivate = (server: Server, cookie: string | null, id: string) =>
+  call(server, "POST", `/api/staff/${encodeURIComponent(id)}/deactivate`, cookie);
+
+/** The `staff` array of a 200 GET /api/staff, or [] for any other answer. */
+const staffOf = (a: Answer): Listed[] =>
+  a.status === 200 && Array.isArray((a.json as { staff?: unknown } | undefined)?.staff) ? (a.json as { staff: Listed[] }).staff : [];
+
+/** GET /api/auth/session's status for a cookie. */
+const sessionStatus = async (server: Server, cookie: string | null) => (await call(server, "GET", "/api/auth/session", cookie)).status;
+
+/* ─── The code flow ────────────────────────────────────────────────────── */
+
+const logLines = (server: Server) => server.log().split(/\r?\n/);
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The codes in the `[login-code] to=X code=<8 digits>` lines so far, in order. */
+const codeLines = (server: Server, to: string) => {
+  const pattern = new RegExp(`^\\[login-code\\] to=${escapeRegExp(to)} code=(\\d{8})$`);
+  return logLines(server)
+    .map((line) => pattern.exec(line))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => m[1]);
+};
+
+/** "The code for X": from the last matching log line, polled for up to 5 seconds. */
+async function codeFor(server: Server, to: string, count: number): Promise<string> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const found = codeLines(server, to);
+    if (found.length >= count) return found[found.length - 1];
+    if (Date.now() > deadline) {
+      throw new Error(`the log has ${found.length} line(s) "[login-code] to=${to} code=<8 digits>" after 5 s, not ${count}`);
+    }
+    await sleep(50);
+  }
+}
+
+/** The mada_session values a response sets (non-empty ones). */
+const sessionCookies = (a: Answer) =>
+  a.setCookies
+    .map((header) => header.split(";")[0].trim())
+    .filter((pair) => pair.startsWith("mada_session=") && pair.length > "mada_session=".length);
+
+/**
+ * Signs X in through the real code flow (log sender), with no Origin header:
+ * POST /api/auth/code, the code from the log, POST /api/auth/code/check,
+ * which must answer 200 with one mada_session cookie. `to` is X's normalised
+ * form. Returns the Cookie header value.
+ */
+async function signInByCode(server: Server, typed: string, to: string): Promise<string> {
+  const before = codeLines(server, to).length;
+  const asked = await call(server, "POST", "/api/auth/code", null, { identifier: typed });
+  if (asked.status !== 200) {
+    throw new Error(`signInByCode ${typed}: POST /api/auth/code answered ${JSON.stringify(told(asked))}, not 200`);
+  }
+  const code = await codeFor(server, to, before + 1);
+  const check = await call(server, "POST", "/api/auth/code/check", null, { identifier: typed, code });
+  const values = sessionCookies(check);
+  if (check.status !== 200 || values.length !== 1) {
+    throw new Error(
+      `signInByCode ${typed}: POST /api/auth/code/check answered ${JSON.stringify(told(check))} ` +
+        `with ${values.length} mada_session cookie(s), not 200 with one. Set-Cookie: ${JSON.stringify(check.setCookies)}`,
+    );
+  }
+  return values[0];
+}
+
+/* ─── Steps ────────────────────────────────────────────────────────────── */
+
+/**
+ * A test's steps, in order, each with what it gave and what the spec says it
+ * gives; `verify` compares them all at once, so a failure shows the whole
+ * sequence.
+ */
+function steps() {
+  const actual: Record<string, unknown> = {};
+  const expected: Record<string, unknown> = {};
+  let n = 0;
+  return {
+    note(label: string, got: unknown, want: unknown) {
+      const key = `${String(++n).padStart(2, "0")}. ${label}`;
+      actual[key] = got;
+      expected[key] = want;
+    },
+    verify(message?: string) {
+      expect(actual, message).toEqual(expected);
+    },
+  };
+}
+
+/* ─── Rows ─────────────────────────────────────────────────────────────── */
+
+const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+/** Every row of every table in public, as text. */
+async function snapshotRows(db: Db): Promise<Record<string, string[]>> {
+  const tables = await db.query(
+    `SELECT table_name AS name FROM information_schema.tables
+     WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,
+  );
+  const out: Record<string, string[]> = {};
+  for (const { name } of tables) {
+    out[name as string] = (await db.query(`SELECT t::text AS r FROM ${quoteIdent(name as string)} t ORDER BY 1`)).map(
+      (r) => r.r as string,
+    );
+  }
+  return out;
+}
+
+/** The rows of one table, as text, sorted. */
+const tableText = async (db: Db, table: string) =>
+  (await db.query(`SELECT t::text AS r FROM ${quoteIdent(table)} t ORDER BY 1`)).map((r) => r.r as string);
+
+/** The row count of every table in public. */
+async function rowCounts(db: Db): Promise<Record<string, number>> {
+  const tables = await db.query(
+    `SELECT table_name AS name FROM information_schema.tables
+     WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,
+  );
+  const out: Record<string, number> = {};
+  for (const { name } of tables) {
+    const [{ n }] = await db.query(`SELECT count(*)::int AS n FROM ${quoteIdent(name as string)}`);
+    out[name as string] = n as number;
+  }
+  return out;
+}
+
+/** The database clock, as text (compared in SQL, never as a JS Date). */
+const dbClock = async (db: Db) => (await db.query(`SELECT clock_timestamp()::text AS t`))[0].t as string;
+
+/* ─── Direct calls, as mada_app with no clinic context ─────────────────── */
+
+const ADD = "SELECT staff_add($1, $2, $3, $4, $5, $6) AS r";
+const DEACTIVATE = "SELECT staff_deactivate($1, $2, $3) AS r";
+const SIGN_IN_LOOKUP = "SELECT staff_id, clinic_id, role FROM sign_in_lookup($1)";
+
+type PgErr = { code?: string; constraint?: string; message: string };
+
+/** The Postgres error a statement fails with, or null when it succeeds. */
+async function pgError(run: () => Promise<unknown>): Promise<PgErr | null> {
+  try {
+    await run();
+    return null;
+  } catch (e) {
+    const err = e as PgErr;
+    return { code: err.code, constraint: err.constraint, message: err.message };
+  }
+}
+
+/** One statement as `url`: the first row's `r`, or `ERR <code>: <message>` when it fails. */
+async function outcome(url: string, sql: string, params: unknown[]): Promise<unknown> {
+  try {
+    return (await runOn(url, sql, params))[0]?.r ?? null;
+  } catch (e) {
+    const err = e as PgErr;
+    return `ERR ${err.code}: ${err.message}`;
+  }
+}
+
+/** A direct call that must fail with SQLSTATE `code`. */
+const failsWith = (code: string) => expect.stringMatching(new RegExp(`^ERR ${code}:`));
+
+/* ─── O10: applying migrations as a chosen owner (W7's helpers) ────────── */
+
+/** `url` with another role as its user. Trust auth locally and in CI, so no password. */
+function asRole(url: string, role: string) {
+  const u = new URL(url);
+  u.username = role;
+  u.password = "";
+  return u.href;
+}
+
+const readMigration = (file: string) => readFileSync(path.join(ROOT, "migrations", file), "utf8");
+
+/** Applies one migration the way the runner does: the file's text in one `query` call, inside BEGIN … COMMIT. */
+async function applyAs(url: string, sqlText: string): Promise<void> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(sqlText);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * A fresh database owned by a new, random-named role with the given
+ * attributes. Roles are cluster-wide and test files run in parallel, hence
+ * the random name. Cleanups run in reverse: the database is dropped first,
+ * then the role, which by then owns nothing.
+ */
+async function dbOwnedByNewRole(defer: Defer, attributes: string) {
+  const adminUrl = testDatabaseUrl();
+  const role = `mada_test_owner_${randomBytes(4).toString("hex")}`;
+  await runOn(adminUrl, `CREATE ROLE ${role} ${attributes}`);
+  defer(() => runOn(adminUrl, `DROP ROLE IF EXISTS ${role}`));
+  const db = await createTestDb();
+  defer(db.drop);
+  await runOn(adminUrl, `ALTER DATABASE ${db.name} OWNER TO ${role}`);
+  return { db, role, url: asRole(db.ownerUrl, role) };
+}
+
+/** Applies the named files in order as `url`; "applied", or what the first failure said, per file. */
+async function applyEach(url: string, files: string[]) {
+  const out: Record<string, string> = {};
+  for (const file of files) {
+    const err = await pgError(() => applyAs(url, readMigration(file)));
+    out[file] = err === null ? "applied" : `${err.code} ${err.message}`;
+  }
+  return out;
+}
+
+const applied = (files: string[]) => Object.fromEntries(files.map((f) => [f, "applied"]));
+
+/* ─── Tests ────────────────────────────────────────────────────────────── */
+
+describe("the owner adds and removes therapists (#49)", () => {
+  afterAll(async () => {
+    if (template === undefined) return;
+    const db = await template.catch(() => null);
+    await db?.drop();
+  }, 60_000);
+
+  it(
+    "O1: an owner adds a therapist by phone (Arabic digits, spaces) and by email, ignoring role, clinic, phone and email in the body; each can sign in as a c1 therapist; the owner's list is no-store, sorted by createdAt then id, and holds them",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "an added therapist can sign in".
+        // On main own1's first POST /api/staff answers 404.
+        const db = await fixtureDb(defer, "o1");
+        const server = await startOn(db, defer);
+        const own1 = await sessionFor(db, "own1");
+
+        const first = await addStaff(server, own1, {
+          name: "  د. نورة السبيعي  ",
+          identifier: "+٩٦٦ ٥٠ ٠٠٠ ٠٣٠١",
+          role: "owner",
+          clinicId: "c2",
+          phone: "+966500000999",
+          email: "x@y.test",
+        });
+        expect(shape(first), "own1: POST /api/staff (N, by phone, with role, clinicId, phone and email in the body)").toEqual({
+          status: 201,
+          body: {
+            staff: {
+              id: expect.stringMatching(/^u[0-9a-f]{12}$/),
+              name: "د. نورة السبيعي",
+              phone: "+966500000301",
+              email: null,
+              role: "therapist",
+              active: true,
+              createdAt: expect.stringMatching(ISO),
+              deactivatedAt: null,
+            },
+          },
+          "no-store": true,
+        });
+        const N = (first.json as { staff: Listed }).staff;
+
+        const second = await addStaff(server, own1, { name: "د. هدى القحطاني", identifier: "Huda.Q@Clinic.Test" });
+        expect(shape(second), "own1: POST /api/staff (E, by email)").toEqual({
+          status: 201,
+          body: {
+            staff: {
+              id: expect.stringMatching(/^u[0-9a-f]{12}$/),
+              name: "د. هدى القحطاني",
+              phone: null,
+              email: "huda.q@clinic.test",
+              role: "therapist",
+              active: true,
+              createdAt: expect.stringMatching(ISO),
+              deactivatedAt: null,
+            },
+          },
+          "no-store": true,
+        });
+        const E = (second.json as { staff: Listed }).staff;
+
+        // Each signs in through the real code flow (signInByCode throws
+        // unless the check answers 200 with one cookie).
+        const nCookie = await signInByCode(server, "+966500000301", "+966500000301");
+        const eCookie = await signInByCode(server, "HUDA.Q@CLINIC.TEST", "huda.q@clinic.test");
+        const whoAmI = async (cookie: string) => {
+          const a = await call(server, "GET", "/api/auth/session", cookie);
+          return { status: a.status, body: a.json ?? told(a).body };
+        };
+        expect(
+          { N: await whoAmI(nCookie), E: await whoAmI(eCookie) },
+          "GET /api/auth/session as N and as E",
+        ).toEqual({
+          N: { status: 200, body: { staffId: N.id, clinicId: "c1", role: "therapist" } },
+          E: { status: 200, body: { staffId: E.id, clinicId: "c1", role: "therapist" } },
+        });
+
+        const nDashboard = await call(server, "GET", "/dashboard", nCookie);
+        const nHtml = strip(nDashboard.text);
+        expect(
+          {
+            status: nDashboard.status,
+            "shows N's name": nHtml.includes(N.name),
+            'has href="/staff"': nDashboard.text.includes('href="/staff"'),
+          },
+          "N: GET /dashboard",
+        ).toEqual({ status: 200, "shows N's name": true, 'has href="/staff"': false });
+        expect((await listStaff(server, nCookie)).status, "N: GET /api/staff").toBe(403);
+
+        const list = await listStaff(server, own1);
+        const items = staffOf(list);
+        // The sort rule on the raw response: createdAt, then id, byte order.
+        // The items are compared keyed by id: two adds can share a
+        // millisecond, and then the order comes from the random id.
+        const outOfOrder = items.slice(1).flatMap((x, i) => {
+          const p = items[i];
+          const ok = p.createdAt < x.createdAt || (p.createdAt === x.createdAt && p.id < x.id);
+          return ok ? [] : [`${p.id} (${p.createdAt}) before ${x.id} (${x.createdAt})`];
+        });
+        expect(
+          {
+            status: list.status,
+            "no-store": noStore(list),
+            entries: items.length,
+            "pairs out of (createdAt, id) order": outOfOrder,
+            "by id": Object.fromEntries(items.map((x) => [x.id, x])),
+          },
+          `own1: GET /api/staff ${JSON.stringify(told(list))}`,
+        ).toEqual({
+          status: 200,
+          "no-store": true,
+          entries: 6,
+          "pairs out of (createdAt, id) order": [],
+          "by id": {
+            own1: listed("own1"),
+            own1b: listed("own1b"),
+            th1: listed("th1"),
+            th1b: listed("th1b"),
+            [N.id]: N,
+            [E.id]: E,
+          },
+        });
+
+        // Only now, SQL that names deactivated_at.
+        const rowsOf = async (id: string) => ({
+          staff: await db.query(`SELECT name, phone, email FROM staff WHERE id = $1`, [id]),
+          memberships: await db.query(
+            `SELECT clinic_id, role, deactivated_at IS NULL AS "deactivated_at is NULL" FROM memberships WHERE staff_id = $1`,
+            [id],
+          ),
+        });
+        const snapshot = await snapshotRows(db);
+        expect(
+          {
+            N: await rowsOf(N.id),
+            E: await rowsOf(E.id),
+            "rows containing +966500000999": Object.entries(snapshot).flatMap(([table, rows]) =>
+              rows.filter((r) => r.includes("+966500000999")).map((r) => `${table}: ${r}`),
+            ),
+          },
+          "the rows, in SQL",
+        ).toEqual({
+          N: {
+            staff: [{ name: "د. نورة السبيعي", phone: "+966500000301", email: null }],
+            memberships: [{ clinic_id: "c1", role: "therapist", "deactivated_at is NULL": true }],
+          },
+          E: {
+            staff: [{ name: "د. هدى القحطاني", phone: null, email: "huda.q@clinic.test" }],
+            memberships: [{ clinic_id: "c1", role: "therapist", "deactivated_at is NULL": true }],
+          },
+          "rows containing +966500000999": [],
+        });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O2: an invalid body is 400 (invalid_json, then invalid_name, then invalid_identifier, in that order) and a taken identifier is 409 identifier_taken, whether in this clinic, another clinic or a deactivated account; every one is no-store and writes no row",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "an added therapist can sign in" (D5, D7, D9).
+        // On main the first POST /api/staff answers 404.
+        const db = await fixtureDb(defer, "o2");
+        const server = await startOn(db, defer);
+        const own1 = await sessionFor(db, "own1");
+
+        const staffBefore = await tableText(db, "staff");
+        const membershipsBefore = await db.query(`SELECT * FROM memberships ORDER BY staff_id`);
+        const unchanged = async (label: string) => {
+          expect(
+            { staff: await tableText(db, "staff"), memberships: await db.query(`SELECT * FROM memberships ORDER BY staff_id`) },
+            `the staff and memberships rows after ${label}`,
+          ).toEqual({ staff: staffBefore, memberships: membershipsBefore });
+        };
+
+        const cases: [string, unknown, ReturnType<typeof refusal>][] = [
+          ['"x"', "x", refusal(400, "invalid_json")],
+          ["[]", "[]", refusal(400, "invalid_json")],
+          ["no name", { identifier: "+966500000501" }, refusal(400, "invalid_name")],
+          ['name "   "', { name: "   ", identifier: "+966500000502" }, refusal(400, "invalid_name")],
+          ['name "د. س\\nع"', { name: "د. س\nع", identifier: "+966500000503" }, refusal(400, "invalid_name")],
+          ["name 5", { name: 5, identifier: "+966500000504" }, refusal(400, "invalid_name")],
+          ["no identifier", { name: "د. سعد" }, refusal(400, "invalid_identifier")],
+          ['identifier "0501234567"', { name: "د. سعد", identifier: "0501234567" }, refusal(400, "invalid_identifier")],
+          ["phone only, no identifier", { name: "د. سعد", phone: "+966500000505" }, refusal(400, "invalid_identifier")],
+          ["a bad name and a bad identifier", { name: "   ", identifier: "0501234567" }, refusal(400, "invalid_name")],
+          ["th1's email as TH1@Clinic.Test", { name: "د. سعد", identifier: "TH1@Clinic.Test" }, refusal(409, "identifier_taken")],
+          ["th2's email (c2)", { name: "د. سعد", identifier: "th2@clinic.test" }, refusal(409, "identifier_taken")],
+          ["own1's phone", { name: "د. سعد", identifier: "+966500000101" }, refusal(409, "identifier_taken")],
+        ];
+        for (const [label, body, want] of cases) {
+          expect(shape(await addStaff(server, own1, body)), `own1: POST /api/staff, ${label}`).toEqual(want);
+          await unchanged(label);
+        }
+
+        // A deactivated account's phone stays taken (D9).
+        const off = await deactivate(server, own1, "th1b");
+        expect({ status: off.status, body: off.json ?? told(off).body }, "own1: POST /api/staff/th1b/deactivate").toEqual({
+          status: 200,
+          body: { ok: true },
+        });
+        const staffAfterDeactivation = await tableText(db, "staff");
+        const membershipsAfterDeactivation = await db.query(`SELECT * FROM memberships ORDER BY staff_id`);
+        expect(
+          shape(await addStaff(server, own1, { name: "د. سعد", identifier: "+966500000103" })),
+          "own1: POST /api/staff, th1b's phone after th1b is deactivated",
+        ).toEqual(refusal(409, "identifier_taken"));
+
+        // Only now, SQL that names deactivated_at.
+        const membershipsAfter = await db.query(`SELECT * FROM memberships ORDER BY staff_id`);
+        const th1bState = (rows: Row[]) =>
+          rows.map((r) => (r.staff_id === "th1b" ? { ...r, deactivated_at: r.deactivated_at === null ? "NULL" : "set" } : r));
+        expect(
+          {
+            "staff, unchanged by the last request": await tableText(db, "staff"),
+            "memberships, unchanged by the last request": membershipsAfter,
+            staff: await tableText(db, "staff"),
+            "memberships, th1b's deactivated_at as NULL or set": th1bState(membershipsAfter),
+          },
+          "the staff and memberships rows at the end",
+        ).toEqual({
+          "staff, unchanged by the last request": staffAfterDeactivation,
+          "memberships, unchanged by the last request": membershipsAfterDeactivation,
+          staff: staffBefore,
+          "memberships, th1b's deactivated_at as NULL or set": membershipsBefore.map((r) =>
+            r.staff_id === "th1b" ? { ...r, deactivated_at: "set" } : r,
+          ),
+        });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O3: a therapist's list, add (valid or invalid JSON) and deactivate (self, a peer, an owner, another clinic's account, an unknown id) are all 403 forbidden, no-store, and change no row",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "a therapist can't add or deactivate anyone" (D2, D7).
+        // On main GET /api/staff answers 404.
+        const db = await fixtureDb(defer, "o3");
+        const server = await startOn(db, defer);
+        const th1 = await sessionFor(db, "th1");
+        const th1b = await sessionFor(db, "th1b");
+
+        const tables = ["staff", "memberships", "auth_sessions"];
+        const rows = async () => Object.fromEntries(await Promise.all(tables.map(async (t) => [t, await tableText(db, t)])));
+        const before = await rows();
+
+        const s = steps();
+        s.note("th1: GET /api/staff", shape(await listStaff(server, th1)), FORBIDDEN);
+        s.note(
+          "th1: POST /api/staff with a valid body",
+          shape(await addStaff(server, th1, { name: "د. نوال", identifier: "+966500000402" })),
+          FORBIDDEN,
+        );
+        s.note('th1: POST /api/staff "x"', shape(await addStaff(server, th1, "x")), FORBIDDEN);
+        for (const id of ["th1b", "th1", "own1", "th2", "nobody"]) {
+          s.note(`th1: POST /api/staff/${id}/deactivate`, shape(await deactivate(server, th1, id)), FORBIDDEN);
+        }
+        s.note("the staff, memberships and auth_sessions rows", await rows(), before);
+        s.note(
+          "accounts with +966500000402",
+          (await db.query(`SELECT id FROM staff WHERE phone = '+966500000402'`)).map((r) => r.id),
+          [],
+        );
+        s.note("th1b: GET /api/auth/session", await sessionStatus(server, th1b), 200);
+        s.verify();
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O4: /staff redirects a therapist to /dashboard and the nav shows no staff link to a therapist; an owner gets the page and the nav item; an owner turned therapist is redirected on the next load",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "a therapist can't add or deactivate anyone" (D8).
+        // On main th1's GET /staff answers 404, not 307.
+        const db = await fixtureDb(defer, "o4");
+        const server = await startOn(db, defer);
+        const th1 = await sessionFor(db, "th1");
+        const own1 = await sessionFor(db, "own1");
+        const own1b = await sessionFor(db, "own1b");
+
+        const page = (a: Answer) => {
+          const html = strip(a.text);
+          return {
+            status: a.status,
+            "text/html": isHtml(a),
+            'has href="/staff"': a.text.includes('href="/staff"'),
+            "has فريق العيادة": html.includes("فريق العيادة"),
+          };
+        };
+
+        const s = steps();
+        s.note("th1: GET /staff", redirect(server, await call(server, "GET", "/staff", th1)), {
+          status: 307,
+          "Location path": "/dashboard",
+        });
+        s.note("th1: GET /dashboard", page(await call(server, "GET", "/dashboard", th1)), {
+          status: 200,
+          "text/html": true,
+          'has href="/staff"': false,
+          "has فريق العيادة": false,
+        });
+        s.note("own1: GET /staff", page(await call(server, "GET", "/staff", own1)), {
+          status: 200,
+          "text/html": true,
+          'has href="/staff"': true,
+          "has فريق العيادة": true,
+        });
+        const ownDashboard = await call(server, "GET", "/dashboard", own1);
+        s.note(
+          "own1: GET /dashboard",
+          { status: ownDashboard.status, 'has href="/staff"': ownDashboard.text.includes('href="/staff"') },
+          { status: 200, 'has href="/staff"': true },
+        );
+        await db.query(`UPDATE memberships SET role = 'therapist' WHERE staff_id = 'own1b'`);
+        s.note("own1b, after admin makes it a therapist: GET /staff", redirect(server, await call(server, "GET", "/staff", own1b)), {
+          status: 307,
+          "Location path": "/dashboard",
+        });
+        s.verify();
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O5: deactivating a therapist signs both of their devices out on the next request, revokes every session row at the deactivation time, and deletes nothing; the handout still names them and other accounts stay signed in",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "a deactivated therapist is signed out on their next
+        // request" and "nothing is deleted" (D1, D3, D4).
+        // On main own1's POST /api/staff/th1/deactivate answers 404.
+        const db = await fixtureDb(defer, "o5");
+        const server = await startOn(db, defer);
+        const own1 = await sessionFor(db, "own1");
+        const th1b = await sessionFor(db, "th1b");
+        const K2 = await sessionFor(db, "th1");
+        const K1 = await signInByCode(server, "+966500000102", "+966500000102");
+
+        const made = await call(server, "POST", "/api/sessions", K1, { patientId: "p1" });
+        expect(made.status, `th1 (K1): POST /api/sessions ${JSON.stringify(told(made))}`).toBe(201);
+        const { id: sessionId, handoutToken } = (made.json as { session: { id: string; handoutToken: string } }).session;
+
+        const countsBefore = await rowCounts(db);
+        const staffRowBefore = await db.query(`SELECT t::text AS r FROM staff t WHERE id = 'th1'`);
+        const sessionRowBefore = await db.query(`SELECT t::text AS r FROM sessions t WHERE id = $1`, [sessionId]);
+
+        const t0 = await dbClock(db);
+        const off = await deactivate(server, own1, "th1");
+        expect({ status: off.status, body: off.json ?? told(off).body }, "own1: POST /api/staff/th1/deactivate").toEqual({
+          status: 200,
+          body: { ok: true },
+        });
+        const t1 = await dbClock(db);
+
+        for (const [label, cookie] of [
+          ["K1 (code flow)", K1],
+          ["K2 (minted)", K2],
+        ] as const) {
+          const dashboard = await call(server, "GET", "/dashboard", cookie);
+          expect(
+            {
+              "GET /api/auth/session": (await call(server, "GET", "/api/auth/session", cookie)).status,
+              "GET /api/patients": (await call(server, "GET", "/api/patients", cookie)).status,
+              "POST /api/sessions": (await call(server, "POST", "/api/sessions", cookie, { patientId: "p1" })).status,
+              "GET /dashboard": redirect(server, dashboard),
+            },
+            `th1's ${label}, after the deactivation`,
+          ).toEqual({
+            "GET /api/auth/session": 401,
+            "GET /api/patients": 401,
+            "POST /api/sessions": 401,
+            "GET /dashboard": { status: 307, "Location path": "/signin" },
+          });
+        }
+
+        const handout = await call(server, "GET", `/h/${handoutToken}`, null);
+        expect(
+          { status: handout.status, [`contains "${handoutLine("د. ليلى الحربي")}"`]: strip(handout.text).includes(handoutLine("د. ليلى الحربي")) },
+          "GET /h/<token>, no cookie",
+        ).toEqual({ status: 200, [`contains "${handoutLine("د. ليلى الحربي")}"`]: true });
+        expect(
+          { own1: await sessionStatus(server, own1), th1b: await sessionStatus(server, th1b) },
+          "GET /api/auth/session as own1 and th1b",
+        ).toEqual({ own1: 200, th1b: 200 });
+        const list = await listStaff(server, own1);
+        const th1Listed = staffOf(list).find((x) => x.id === "th1");
+
+        // Only now, SQL that names deactivated_at. t0 and t1 stay text and
+        // are compared in SQL.
+        const [expectedAt] = await db.query(
+          `SELECT to_char(deactivated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at
+           FROM memberships WHERE staff_id = 'th1'`,
+        );
+        expect(
+          { status: list.status, "no-store": noStore(list), th1: th1Listed },
+          `own1: GET /api/staff ${JSON.stringify(told(list))}`,
+        ).toEqual({
+          status: 200,
+          "no-store": true,
+          th1: { ...listed("th1"), active: false, deactivatedAt: expectedAt?.at ?? "th1's membership is gone" },
+        });
+
+        const [membership] = await db.query(
+          `SELECT clinic_id, role,
+                  deactivated_at IS NOT NULL AS "deactivated_at is set",
+                  deactivated_at >= $1::timestamptz AND deactivated_at <= $2::timestamptz AS "deactivated_at in [t0, t1]"
+           FROM memberships WHERE staff_id = 'th1'`,
+          [t0, t1],
+        );
+        const [revoked] = await db.query(
+          `SELECT count(*)::int AS rows,
+                  count(*) FILTER (WHERE s.revoked_at = m.deactivated_at)::int AS "revoked_at = deactivated_at"
+           FROM auth_sessions s LEFT JOIN memberships m ON m.staff_id = s.staff_id
+           WHERE s.staff_id = 'th1'`,
+        );
+        const countsAfter = await rowCounts(db);
+        expect(
+          {
+            "th1's membership": membership ?? null,
+            "th1's auth_sessions": revoked,
+            "th1's staff row": await db.query(`SELECT t::text AS r FROM staff t WHERE id = 'th1'`),
+            "the clinical session row": await db.query(`SELECT t::text AS r FROM sessions t WHERE id = $1`, [sessionId]),
+            "tables with fewer rows": Object.keys(countsBefore).filter((t) => (countsAfter[t] ?? 0) < countsBefore[t]),
+          },
+          `the rows, in SQL (t0 ${t0}, t1 ${t1})`,
+        ).toEqual({
+          "th1's membership": {
+            clinic_id: "c1",
+            role: "therapist",
+            "deactivated_at is set": true,
+            "deactivated_at in [t0, t1]": true,
+          },
+          "th1's auth_sessions": { rows: 2, "revoked_at = deactivated_at": 2 },
+          "th1's staff row": staffRowBefore,
+          "the clinical session row": sessionRowBefore,
+          "tables with fewer rows": [],
+        });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O6: a deactivated therapist gets no new code, can't use an old one, can't get a session made for them, and a session row inserted after deactivation is still refused; sign_in_lookup finds nothing; an active account in c2 still signs in",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "a deactivated therapist … can't sign in again" (D3,
+        // D10): each of the five functions' filters.
+        // On main own1's POST /api/staff/th1/deactivate answers 404.
+        const db = await fixtureDb(defer, "o6");
+        const server = await startOn(db, defer);
+        const own1 = await sessionFor(db, "own1");
+        const TH1_EMAIL = "th1@clinic.test";
+        const TH1_PHONE = "+966500000102";
+        const TH2_EMAIL = "th2@clinic.test";
+
+        // C_old: asked for before the deactivation, and never used.
+        const askOld = await call(server, "POST", "/api/auth/code", null, { identifier: TH1_EMAIL });
+        expect(told(askOld), "POST /api/auth/code for th1's email, before the deactivation").toEqual({
+          status: 200,
+          body: '{"ok":true}',
+        });
+        const cOld = await codeFor(server, TH1_EMAIL, 1);
+
+        const off = await deactivate(server, own1, "th1");
+        expect({ status: off.status, body: off.json ?? told(off).body }, "own1: POST /api/staff/th1/deactivate").toEqual({
+          status: 200,
+          body: { ok: true },
+        });
+
+        // (a) No new code: th2's line is the proof the requests were handled.
+        const asked = {
+          "th1's email": told(await call(server, "POST", "/api/auth/code", null, { identifier: TH1_EMAIL })),
+          "th1's phone": told(await call(server, "POST", "/api/auth/code", null, { identifier: TH1_PHONE })),
+          "th2's email": told(await call(server, "POST", "/api/auth/code", null, { identifier: TH2_EMAIL })),
+        };
+        const OK = { status: 200, body: '{"ok":true}' };
+        expect(asked, "(a) POST /api/auth/code after the deactivation").toEqual({
+          "th1's email": OK,
+          "th1's phone": OK,
+          "th2's email": OK,
+        });
+        const th2Code = await codeFor(server, TH2_EMAIL, 1);
+        expect(
+          { "th1's email": codeLines(server, TH1_EMAIL).length, "th1's phone": codeLines(server, TH1_PHONE).length },
+          "(a) [login-code] lines, once th2's has appeared",
+        ).toEqual({ "th1's email": 1, "th1's phone": 0 });
+
+        // (b) The old code fails, and the failure is recorded.
+        const failures = async () =>
+          (
+            await db.query(`SELECT count(*)::int AS n FROM login_events WHERE kind = 'failure' AND identifier = $1`, [TH1_EMAIL])
+          )[0].n as number;
+        const failuresBefore = await failures();
+        const checked = await call(server, "POST", "/api/auth/code/check", null, { identifier: TH1_EMAIL, code: cOld });
+        expect(
+          { ...told(checked), "mada_session cookies set": sessionCookies(checked), "failure events added": (await failures()) - failuresBefore },
+          "(b) POST /api/auth/code/check with th1's email and C_old",
+        ).toEqual({ status: 401, body: '{"error":"invalid_code"}', "mada_session cookies set": [], "failure events added": 1 });
+
+        // (d)'s and (f)'s session rows, inserted by hand after the deactivation.
+        const insertSession = async (staffId: string) => {
+          const token = randomBytes(32).toString("base64url");
+          await db.query(
+            `INSERT INTO auth_sessions(token_hash, staff_id, created_at, expires_at) VALUES ($1, $2, now(), now() + interval '1 hour')`,
+            [tokenHash(token), staffId],
+          );
+          return `mada_session=${token}`;
+        };
+        const th1Row = await insertSession("th1");
+        const th2Row = await insertSession("th2");
+
+        // (d) The lookup filter.
+        const th1RowSession = await call(server, "GET", "/api/auth/session", th1Row);
+        expect(
+          {
+            "GET /api/auth/session": told(th1RowSession),
+            "GET /dashboard": redirect(server, await call(server, "GET", "/dashboard", th1Row)),
+          },
+          "(d) th1's hand-inserted session row",
+        ).toEqual({
+          "GET /api/auth/session": { status: 401, body: '{"error":"signed_out"}' },
+          "GET /dashboard": { status: 307, "Location path": "/signin" },
+        });
+
+        // (f) Controls over HTTP.
+        const th2Check = await call(server, "POST", "/api/auth/code/check", null, { identifier: TH2_EMAIL, code: th2Code });
+        expect(
+          {
+            "th2's code": { ...told(th2Check), "mada_session cookies set": sessionCookies(th2Check).length },
+            "th2's hand-inserted session row": await sessionStatus(server, th2Row),
+          },
+          "(f) controls",
+        ).toEqual({
+          "th2's code": { status: 200, body: '{"ok":true}', "mada_session cookies set": 1 },
+          "th2's hand-inserted session row": 200,
+        });
+
+        // (c) auth_session_create refuses, as mada_app.
+        const th1Sessions = async () =>
+          (await db.query(`SELECT count(*)::int AS n FROM auth_sessions WHERE staff_id = 'th1'`))[0].n as number;
+        const sessionsBefore = await th1Sessions();
+        const created = await pgError(() =>
+          runOn(db.url, `SELECT auth_session_create($1, $2)`, [tokenHash(randomBytes(32).toString("base64url")), "th1"]),
+        );
+        expect(
+          { code: created?.code ?? "no error", "th1's auth_sessions rows added": (await th1Sessions()) - sessionsBefore },
+          `(c) auth_session_create(h, 'th1') as ${APP_ROLE}: ${created?.message ?? "succeeded"}`,
+        ).toEqual({ code: "22023", "th1's auth_sessions rows added": 0 });
+
+        // (e) sign_in_lookup, as mada_app; (f)'s control.
+        expect(
+          {
+            "th1's email": await runOn(db.url, SIGN_IN_LOOKUP, [TH1_EMAIL]),
+            "th1's phone": await runOn(db.url, SIGN_IN_LOOKUP, [TH1_PHONE]),
+            "th2's email (control)": await runOn(db.url, SIGN_IN_LOOKUP, [TH2_EMAIL]),
+          },
+          `(e) sign_in_lookup as ${APP_ROLE}`,
+        ).toEqual({
+          "th1's email": [],
+          "th1's phone": [],
+          "th2's email (control)": [{ staff_id: "th2", clinic_id: "c2", role: "therapist" }],
+        });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O7: another clinic's owner sees only their own clinic's accounts, gets 404 deactivating c1's accounts, adds into their own clinic whatever the body says, and the functions refuse them for c1",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "cross-clinic" (D2).
+        // On main own2's GET /api/staff answers 404.
+        const db = await fixtureDb(defer, "o7");
+        const server = await startOn(db, defer);
+        const own2 = await sessionFor(db, "own2");
+        const own1 = await sessionFor(db, "own1");
+        const th1 = await sessionFor(db, "th1");
+
+        const own2List = await listStaff(server, own2);
+        expect(
+          { status: own2List.status, ids: staffOf(own2List).map((x) => x.id).sort() },
+          `own2: GET /api/staff ${JSON.stringify(told(own2List))}`,
+        ).toEqual({ status: 200, ids: ["own2", "th2"] });
+
+        const NOT_FOUND = { status: 404, body: { error: "not_found" } };
+        const plain = (a: Answer) => ({ status: a.status, body: a.json ?? told(a).body });
+        expect(
+          {
+            "own2: POST /api/staff/th1/deactivate": plain(await deactivate(server, own2, "th1")),
+            "own2: POST /api/staff/own1/deactivate": plain(await deactivate(server, own2, "own1")),
+            "th1: GET /api/auth/session": await sessionStatus(server, th1),
+          },
+          "own2 deactivates c1's accounts",
+        ).toEqual({
+          "own2: POST /api/staff/th1/deactivate": NOT_FOUND,
+          "own2: POST /api/staff/own1/deactivate": NOT_FOUND,
+          "th1: GET /api/auth/session": 200,
+        });
+
+        const added = await addStaff(server, own2, { name: "د. منى", identifier: "mona@clinic.test", clinicId: "c1" });
+        expect(added.status, `own2: POST /api/staff with clinicId c1 ${JSON.stringify(told(added))}`).toBe(201);
+        const mona = (added.json as { staff: Listed }).staff.id;
+        expect(
+          {
+            "in own1's list": staffOf(await listStaff(server, own1)).some((x) => x.id === mona),
+            "in own2's list": staffOf(await listStaff(server, own2)).some((x) => x.id === mona),
+          },
+          "the added account in each owner's GET /api/staff",
+        ).toEqual({ "in own1's list": false, "in own2's list": true });
+
+        // Only now, SQL that names deactivated_at, and the direct calls.
+        const th1Active = async () =>
+          (await db.query(`SELECT deactivated_at IS NULL AS active FROM memberships WHERE staff_id = 'th1'`)).map((r) => r.active);
+        expect(
+          {
+            "th1's deactivated_at is NULL": await th1Active(),
+            "the added account's memberships": await db.query(`SELECT clinic_id FROM memberships WHERE staff_id = $1`, [mona]),
+          },
+          "the rows, in SQL",
+        ).toEqual({ "th1's deactivated_at is NULL": [true], "the added account's memberships": [{ clinic_id: "c2" }] });
+
+        expect(
+          {
+            "staff_deactivate('c1', 'own2', 'th1')": await outcome(db.url, DEACTIVATE, ["c1", "own2", "th1"]),
+            "staff_deactivate('c2', 'own2', 'th1')": await outcome(db.url, DEACTIVATE, ["c2", "own2", "th1"]),
+            "staff_add('c1', 'own2', 'u_o7x', …)": await outcome(db.url, ADD, ["c1", "own2", "u_o7x", "اسم", "+966500000701", null]),
+            "u_o7x rows (staff, memberships)": [
+              (await db.query(`SELECT id FROM staff WHERE id = 'u_o7x'`)).length,
+              (await db.query(`SELECT staff_id FROM memberships WHERE staff_id = 'u_o7x'`)).length,
+            ],
+            "th1's deactivated_at is NULL": await th1Active(),
+          },
+          `direct calls as ${APP_ROLE}, no clinic context`,
+        ).toEqual({
+          "staff_deactivate('c1', 'own2', 'th1')": "forbidden",
+          "staff_deactivate('c2', 'own2', 'th1')": "not_found",
+          "staff_add('c1', 'own2', 'u_o7x', …)": "forbidden",
+          "u_o7x rows (staff, memberships)": [0, 0],
+          "th1's deactivated_at is NULL": [true],
+        });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O8: the functions refuse a therapist actor and a deactivated owner, never deactivate an owner (self included), keep the first deactivation's time, map a taken identifier, and refuse bad arguments; the routes say the same with no-store",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "a therapist can't add or deactivate anyone" (D2, D6, D9).
+        // On main the first direct call fails 42883: staff_add doesn't exist.
+        const db = await fixtureDb(defer, "o8");
+        const server = await startOn(db, defer);
+        const own1 = await sessionFor(db, "own1");
+        const own1b = await sessionFor(db, "own1b");
+        // Two sessions for th1b, so "every revoked_at" has rows to compare.
+        await sessionFor(db, "th1b");
+        await sessionFor(db, "th1b");
+
+        const add = (clinic: string | null, actor: string, id: string, name: string, phone: string | null, email: string | null) =>
+          outcome(db.url, ADD, [clinic, actor, id, name, phone, email]);
+        const off = (clinic: string, actor: string, id: string) => outcome(db.url, DEACTIVATE, [clinic, actor, id]);
+        const rowsFor = async (ids: string[]) => [
+          (await db.query(`SELECT id FROM staff WHERE id = ANY($1)`, [ids])).length,
+          (await db.query(`SELECT staff_id FROM memberships WHERE staff_id = ANY($1)`, [ids])).length,
+        ];
+
+        expect(await add("c1", "th1", "u_o8a", "اسم", "+966500000801", null), "staff_add with actor th1").toBe("forbidden");
+        expect(await off("c1", "th1", "th1b"), "staff_deactivate('c1', 'th1', 'th1b')").toBe("forbidden");
+        expect(await off("c1", "own1", "own1"), "staff_deactivate('c1', 'own1', 'own1')").toBe("not_therapist");
+        expect(await off("c1", "own1", "own1b"), "staff_deactivate('c1', 'own1', 'own1b')").toBe("not_therapist");
+        expect(await off("c1", "own1", "nobody"), "staff_deactivate('c1', 'own1', 'nobody')").toBe("not_found");
+
+        // th1b twice: the second call changes nothing.
+        expect(await off("c1", "own1", "th1b"), "staff_deactivate('c1', 'own1', 'th1b'), first").toBe("deactivated");
+        const th1bTimes = async () => ({
+          deactivated_at: (await db.query(`SELECT deactivated_at::text AS t FROM memberships WHERE staff_id = 'th1b'`)).map((r) => r.t),
+          revoked_at: (await db.query(`SELECT revoked_at::text AS t FROM auth_sessions WHERE staff_id = 'th1b' ORDER BY id`)).map((r) => r.t),
+        });
+        const firstTimes = await th1bTimes();
+        expect(await off("c1", "own1", "th1b"), "staff_deactivate('c1', 'own1', 'th1b'), second").toBe("already");
+        expect(await th1bTimes(), "th1b's deactivated_at and revoked_at after the second call").toEqual(firstTimes);
+
+        expect(await add("c1", "own1", "u_o8b", "اسم", "+966500000102", null), "staff_add with th1's phone").toBe("taken");
+        expect(await add("c1", "own1", "u_o8c", "اسم", null, "th1@clinic.test"), "staff_add with th1's email").toBe("taken");
+        expect(await rowsFor(["u_o8b", "u_o8c"]), "u_o8b and u_o8c rows (staff, memberships)").toEqual([0, 0]);
+        expect(await add("c1", "own1", "u_o8d", "اسم", null, null), "staff_add with phone and email both NULL").toEqual(failsWith("22023"));
+        expect(await add("c1", "own1", "u_o8e", "", "+966500000802", null), "staff_add with an empty name").toEqual(failsWith("22023"));
+        expect(await add(null, "own1", "u_o8f", "اسم", "+966500000803", null), "staff_add with a NULL clinic").toEqual(failsWith("22023"));
+
+        // A deactivated owner.
+        await db.query(`UPDATE memberships SET deactivated_at = now() WHERE staff_id = 'own1b'`);
+        expect(await add("c1", "own1b", "u_o8g", "اسم", "+966500000804", null), "staff_add with actor own1b, deactivated").toBe("forbidden");
+        expect(await off("c1", "own1b", "th1"), "staff_deactivate('c1', 'own1b', 'th1'), own1b deactivated").toBe("forbidden");
+        expect(
+          (await db.query(`SELECT deactivated_at IS NULL AS active FROM memberships WHERE staff_id = 'th1'`)).map((r) => r.active),
+          "th1's deactivated_at is NULL",
+        ).toEqual([true]);
+        expect(await sessionStatus(server, own1b), "own1b's minted cookie, own1b deactivated: GET /api/auth/session").toBe(401);
+
+        // The routes, as own1.
+        expect(shape(await deactivate(server, own1, "own1")), "own1: POST /api/staff/own1/deactivate").toEqual(
+          refusal(409, "not_therapist"),
+        );
+        await db.query(`UPDATE memberships SET deactivated_at = NULL WHERE staff_id = 'own1b'`);
+        expect(shape(await deactivate(server, own1, "own1b")), "own1: POST /api/staff/own1b/deactivate, own1b re-activated").toEqual(
+          refusal(409, "not_therapist"),
+        );
+        expect(shape(await deactivate(server, own1, "nobody")), "own1: POST /api/staff/nobody/deactivate").toEqual(
+          refusal(404, "not_found"),
+        );
+        const OK = { status: 200, body: { ok: true }, "no-store": true };
+        expect(shape(await deactivate(server, own1, "th1")), "own1: POST /api/staff/th1/deactivate, first").toEqual(OK);
+        const th1At = async () =>
+          (await db.query(`SELECT deactivated_at::text AS t FROM memberships WHERE staff_id = 'th1'`)).map((r) => r.t);
+        const th1First = await th1At();
+        expect(shape(await deactivate(server, own1, "th1")), "own1: POST /api/staff/th1/deactivate, second").toEqual(OK);
+        expect(
+          { "th1's deactivated_at": await th1At(), "is set": th1First[0] !== null && th1First.length === 1 },
+          "th1's deactivated_at after the second request",
+        ).toEqual({ "th1's deactivated_at": th1First, "is set": true });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O9: staff_add and staff_deactivate are SECURITY DEFINER and VOLATILE with search_path pinned, schema-qualified bodies with no DELETE or TRUNCATE, the stated arguments and result, and only mada_app (besides the owner) may execute them",
+    () =>
+      withCleanup(async (defer) => {
+        // No server of its own: this reads the catalog of a template copy.
+        // On main to_regprocedure('public.staff_add(…)') is NULL.
+        const db = await copyOf(await migratedTemplate(), "o9");
+        defer(db.drop);
+        const functions = [
+          {
+            name: "staff_add",
+            signature: "public.staff_add(text,text,text,text,text,text)",
+            arguments: "p_clinic_id text, p_actor_id text, p_staff_id text, p_name text, p_phone text, p_email text",
+            tables: ["staff", "memberships"],
+          },
+          {
+            name: "staff_deactivate",
+            signature: "public.staff_deactivate(text,text,text)",
+            arguments: "p_clinic_id text, p_actor_id text, p_staff_id text",
+            tables: ["memberships", "auth_sessions"],
+          },
+        ];
+        for (const f of functions) {
+          const [{ oid }] = await db.query(`SELECT to_regprocedure($1)::oid::int AS oid`, [f.signature]);
+          expect(oid, `to_regprocedure('${f.signature}')`).not.toBeNull();
+        }
+
+        const TABLE_NAMES = ["auth_sessions", "memberships", "staff"];
+        const unqualified = new RegExp(`\\b(?:from|join|into|update)\\s+"?(?:${TABLE_NAMES.join("|")})\\b`, "i");
+
+        for (const f of functions) {
+          const [fn] = await db.query(
+            `SELECT p.prosecdef, p.provolatile, p.proconfig, pg_get_function_result(p.oid) AS result,
+                    pg_get_function_identity_arguments(p.oid) AS arguments, p.prosrc,
+                    (SELECT count(*)::int FROM pg_proc x
+                     WHERE x.pronamespace = 'public'::regnamespace AND x.proname = $2) AS named
+             FROM pg_proc p WHERE p.oid = to_regprocedure($1)`,
+            [f.signature, f.name],
+          );
+          const grants = await db.query(
+            `SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE COALESCE(r.rolname, a.grantee::text) END AS grantee,
+                    a.privilege_type AS privilege
+             FROM pg_proc p
+             CROSS JOIN LATERAL aclexplode(p.proacl) a
+             LEFT JOIN pg_roles r ON r.oid = a.grantee
+             WHERE p.oid = to_regprocedure($1) AND a.grantee <> p.proowner
+             ORDER BY 1, 2`,
+            [f.signature],
+          );
+          const src = (fn.prosrc as string | null) ?? "";
+
+          expect(
+            {
+              [`functions in public named ${f.name}`]: fn.named,
+              prosecdef: fn.prosecdef,
+              provolatile: fn.provolatile,
+              proconfig: fn.proconfig,
+              pg_get_function_result: fn.result,
+              pg_get_function_identity_arguments: fn.arguments,
+              ...Object.fromEntries(f.tables.map((t) => [`prosrc contains public.${t}`, src.includes(`public.${t}`)])),
+              "prosrc has FROM, JOIN, INTO or UPDATE followed directly by a bare auth_sessions, memberships or staff":
+                unqualified.test(src),
+              "prosrc matches /\\bdelete\\b/i": /\bdelete\b/i.test(src),
+              "prosrc matches /\\btruncate\\b/i": /\btruncate\b/i.test(src),
+              "grantees other than the owner": grants,
+              "PUBLIC (grantee 0) holds a grant": grants.some((g) => g.grantee === "PUBLIC"),
+            },
+            `${f.name} prosrc: ${src}`,
+          ).toEqual({
+            [`functions in public named ${f.name}`]: 1,
+            prosecdef: true,
+            provolatile: "v",
+            proconfig: ["search_path=public, pg_temp"],
+            pg_get_function_result: "text",
+            pg_get_function_identity_arguments: f.arguments,
+            ...Object.fromEntries(f.tables.map((t) => [`prosrc contains public.${t}`, true])),
+            "prosrc has FROM, JOIN, INTO or UPDATE followed directly by a bare auth_sessions, memberships or staff": false,
+            "prosrc matches /\\bdelete\\b/i": false,
+            "prosrc matches /\\btruncate\\b/i": false,
+            "grantees other than the owner": [{ grantee: APP_ROLE, privilege: "EXECUTE" }],
+            "PUBLIC (grantee 0) holds a grant": false,
+          });
+        }
+
+        // A role with nothing but USAGE on the schema can't call either.
+        // Roles are cluster-wide: this one is dropped with its grant, before
+        // the database (cleanups run in reverse).
+        const stranger = `mada_test_stranger_${randomBytes(4).toString("hex")}`;
+        const adminUrl = testDatabaseUrl();
+        await runOn(adminUrl, `CREATE ROLE ${stranger} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+        defer(async () => {
+          await runOn(db.ownerUrl, `DROP OWNED BY ${stranger}`);
+          await runOn(adminUrl, `DROP ROLE IF EXISTS ${stranger}`);
+        });
+        await db.query(`GRANT USAGE ON SCHEMA public TO ${stranger}`);
+        const strangerUrl = asRole(db.url, stranger);
+        const said = (e: PgErr | null) => (e === null ? "succeeded" : `${e.code} ${e.message}`);
+        expect(
+          {
+            staff_add: said(await pgError(() => runOn(strangerUrl, ADD, ["c1", "own1", "u_o9", "اسم", "+966500000901", null]))),
+            staff_deactivate: said(await pgError(() => runOn(strangerUrl, DEACTIVATE, ["c1", "own1", "th1"]))),
+          },
+          "a fresh role with only USAGE on public calls each function",
+        ).toEqual({
+          staff_add: "42501 permission denied for function staff_add",
+          staff_deactivate: "42501 permission denied for function staff_deactivate",
+        });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O10: 0008_manage_staff.sql refuses a migrating role that is neither superuser nor BYPASSRLS with P0001 and changes nothing, and under a BYPASSRLS owner it adds a nullable deactivated_at with no default, leaving existing accounts active",
+    () =>
+      withCleanup(async (defer) => {
+        // No server. Under FORCE only a superuser or a BYPASSRLS owner sees
+        // past the policies: with a plain owner every add would silently be
+        // forbidden. So 0008 must refuse such an owner (a), and with a
+        // BYPASSRLS owner apply without deactivating anyone (b) (D1, D13).
+        // On main the control in (a) passes, then reading
+        // migrations/0008_manage_staff.sql throws ENOENT.
+        const before = [
+          "0001_init.sql",
+          "0002_clinics.sql",
+          "0003_rls.sql",
+          "0004_staff.sql",
+          "0005_login_codes.sql",
+          "0006_auth_sessions.sql",
+          "0007_session_staff.sql",
+        ];
+        const manageMigration = "0008_manage_staff.sql";
+        const adminUrl = testDatabaseUrl();
+
+        const column = async (db: TestDb) =>
+          (
+            await db.query(
+              `SELECT data_type, is_nullable, column_default FROM information_schema.columns
+               WHERE table_schema = 'public' AND table_name = 'memberships' AND column_name = 'deactivated_at'`,
+            )
+          ).map((r) => ({ type: r.data_type, nullable: r.is_nullable, default: r.column_default }));
+
+        // (a) An owner that loses BYPASSRLS after 0007.
+        const a = await dbOwnedByNewRole(defer, "LOGIN NOSUPERUSER BYPASSRLS");
+        expect(await applyEach(a.url, before), `(a) control: 0001–0007 as ${a.role}`).toEqual(applied(before));
+        await runOn(adminUrl, `ALTER ROLE ${a.role} NOBYPASSRLS`);
+        const manageSql = readMigration(manageMigration);
+        const refused = await pgError(() => applyAs(a.url, manageSql));
+        const message = refused?.message ?? "";
+        const [lookupFn] = await a.db.query(`SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public.auth_session_lookup(text)')`);
+        expect(
+          {
+            code: refused?.code ?? null,
+            "message matches /superuser/i": /superuser/i.test(message),
+            "message matches /BYPASSRLS/i": /BYPASSRLS/i.test(message),
+            "message contains the role's name": message.includes(a.role),
+            "message contains staff_add": message.includes("staff_add"),
+            "message contains staff_deactivate": message.includes("staff_deactivate"),
+            "memberships.deactivated_at": await column(a.db),
+            "to_regprocedure('public.staff_add(text,text,text,text,text,text)')": (
+              await a.db.query(`SELECT to_regprocedure('public.staff_add(text,text,text,text,text,text)')::text AS p`)
+            )[0].p,
+            "auth_session_lookup's prosrc contains deactivated_at": String(lookupFn?.prosrc ?? "").includes("deactivated_at"),
+          },
+          `(a) ${manageMigration} as ${a.role}: ${refused === null ? "applied" : message}`,
+        ).toEqual({
+          code: "P0001",
+          "message matches /superuser/i": true,
+          "message matches /BYPASSRLS/i": true,
+          "message contains the role's name": true,
+          "message contains staff_add": true,
+          "message contains staff_deactivate": true,
+          "memberships.deactivated_at": [],
+          "to_regprocedure('public.staff_add(text,text,text,text,text,text)')": null,
+          "auth_session_lookup's prosrc contains deactivated_at": false,
+        });
+
+        // (b) A BYPASSRLS owner, with an account already in c1.
+        const b = await dbOwnedByNewRole(defer, "LOGIN NOSUPERUSER BYPASSRLS");
+        expect(await applyEach(b.url, before), `(b) 0001–0007 as ${b.role}`).toEqual(applied(before));
+        await b.db.query(`INSERT INTO staff(id, name, phone, email, "createdAt") VALUES ('b1', 'حساب قائم', '+966500001001', NULL, $1)`, [
+          CREATED_AT,
+        ]);
+        await b.db.query(`INSERT INTO memberships(staff_id, clinic_id, role, "createdAt") VALUES ('b1', 'c1', 'therapist', $1)`, [
+          CREATED_AT,
+        ]);
+        expect(await applyEach(b.url, [manageMigration]), `(b) ${manageMigration} as ${b.role}`).toEqual(applied([manageMigration]));
+        expect(
+          {
+            "memberships.deactivated_at": await column(b.db),
+            "b1's deactivated_at": (await b.db.query(`SELECT deactivated_at FROM memberships WHERE staff_id = 'b1'`)).map(
+              (r) => r.deactivated_at,
+            ),
+            [`sign_in_lookup('+966500001001') as ${APP_ROLE}`]: await runOn(b.db.url, SIGN_IN_LOOKUP, ["+966500001001"]),
+          },
+          `(b) after ${manageMigration}`,
+        ).toEqual({
+          "memberships.deactivated_at": [{ type: "timestamp with time zone", nullable: "YES", default: null }],
+          "b1's deactivated_at": [null],
+          [`sign_in_lookup('+966500001001') as ${APP_ROLE}`]: [{ staff_id: "b1", clinic_id: "c1", role: "therapist" }],
+        });
+      }),
+    NO_SERVER_MS,
+  );
+});
