@@ -1,4 +1,4 @@
-import { createAppointment, listAppointments } from "@/lib/server/db";
+import { createAppointment, getPatient, listAppointments } from "@/lib/server/db";
 import { currentClinicId, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
@@ -30,6 +30,9 @@ export async function POST(request: Request) {
     !type
   ) {
     return Response.json({ error: "invalid_body" }, { status: 400 });
+  }
+  if (!(await getPatient(clinicId, patientId))) {
+    return Response.json({ error: "not_found" }, { status: 404 });
   }
   const appointment = await createAppointment(clinicId, {
     patientId,
