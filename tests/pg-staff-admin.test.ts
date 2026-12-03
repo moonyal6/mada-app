@@ -1272,7 +1272,7 @@ describe("the owner adds and removes therapists (#49)", () => {
           (await db.query(`SELECT deactivated_at IS NULL AS active FROM memberships WHERE staff_id = 'th1'`)).map((r) => r.active),
           "th1's deactivated_at is NULL",
         ).toEqual([true]);
-        expect(await sessionStatus(server, own1b), "own1b's minted cookie, own1b deactivated: GET /api/auth/session").toBe(401);
+        expect(shape(await call(server, "GET", "/api/auth/session", own1b)), "own1b's minted cookie, own1b deactivated: GET /api/auth/session").toEqual(refusal(401, "signed_out"));
 
         // The routes, as own1.
         expect(shape(await deactivate(server, own1, "own1")), "own1: POST /api/staff/own1/deactivate").toEqual(
