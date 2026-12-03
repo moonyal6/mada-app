@@ -7,7 +7,13 @@
  * they're produced; a network drop just queues them locally and retries with
  * backoff, so everything captured before (and during) the drop survives.
  * Nothing in a 40-minute session depends on the connection staying up.
+ *
+ * The same holds when the sign-in ends mid-recording (#68): capture goes on,
+ * the queue is kept, and the recorder holds the /signin redirect from a
+ * successful start() until it is idle with an empty queue, or destroyed.
  */
+
+import { apiFetch, holdSignInRedirect, isSignedOut } from "@/lib/api";
 
 export type RecorderSnapshot = {
   phase: "idle" | "starting" | "recording" | "draining" | "stopped" | "error";
@@ -20,7 +26,12 @@ export type RecorderSnapshot = {
   pendingUpload: number;
   /** True while uploads are failing and being retried. */
   offline: boolean;
+  /** True while uploads are refused because the sign-in has ended. */
+  signedOut: boolean;
 };
+
+/** An upload refused because the sign-in has ended. */
+class SignedOutError extends Error {}
 
 type QueueItem = { seq: number; blob: Blob; attempts: number };
 
@@ -62,6 +73,7 @@ export class SegmentedRecorder {
     captured: 0,
     pendingUpload: 0,
     offline: false,
+    signedOut: false,
   };
 
   private stream: MediaStream | null = null;
@@ -73,6 +85,12 @@ export class SegmentedRecorder {
   private queue: QueueItem[] = [];
   private uploading = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Releases this recorder's hold on the /signin redirect; null when none is held. */
+  private release: (() => void) | null = null;
+  /** Set by destroy(); a start() still awaiting must not take a hold or record. */
+  private destroyed = false;
+  /** True from a segment's recorder.start() until its onstop. */
+  private segmentOpen = false;
 
   constructor(opts: {
     sessionId: string;
@@ -94,7 +112,7 @@ export class SegmentedRecorder {
   }
 
   async start(): Promise<void> {
-    if (this.active) return;
+    if (this.active || this.destroyed) return;
     this.mime = pickMime();
     if (!this.mime) {
       this.set({ phase: "error", error: "هذا المتصفح لا يدعم تسجيل الصوت." });
@@ -105,21 +123,35 @@ export class SegmentedRecorder {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
+      if (this.destroyed) return;
       this.set({ phase: "error", error: micError(err) });
+      return;
+    }
+    if (this.destroyed) {
+      this.stopTracks();
       return;
     }
 
     let recordingId: string;
     try {
-      const res = await fetch("/api/recordings", {
+      const res = await apiFetch("/api/recordings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId: this.sessionId, mime: this.mime }),
       });
+      if (this.destroyed) {
+        this.stopTracks();
+        return;
+      }
       if (!res.ok) throw new Error(String(res.status));
       recordingId = ((await res.json()) as { id: string }).id;
+      if (this.destroyed) {
+        this.stopTracks();
+        return;
+      }
     } catch {
       this.stopTracks();
+      if (this.destroyed) return;
       this.set({
         phase: "error",
         error: "تعذّر فتح التسجيل على الخادم — تحقّق من الاتصال ثم أعد المحاولة.",
@@ -127,6 +159,7 @@ export class SegmentedRecorder {
       return;
     }
 
+    this.release = holdSignInRedirect();
     this.active = true;
     this.nextSeq = 0;
     this.set({ phase: "recording", recordingId, captured: 0, pendingUpload: 0 });
@@ -149,6 +182,7 @@ export class SegmentedRecorder {
 
   /** Hard teardown (unmount). Abandons queued uploads. */
   destroy(): void {
+    this.destroyed = true;
     this.active = false;
     if (this.rotateTimer) clearTimeout(this.rotateTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -158,6 +192,20 @@ export class SegmentedRecorder {
       /* already gone */
     }
     this.stopTracks();
+    if (this.release) {
+      const release = this.release;
+      this.release = null;
+      release();
+    }
+  }
+
+  /** Gives the redirect hold back once nothing is left to capture or upload, whatever the phase. */
+  private releaseIfIdle() {
+    if (this.release && !this.active && !this.segmentOpen && this.queue.length === 0) {
+      const release = this.release;
+      this.release = null;
+      release();
+    }
   }
 
   private stopTracks() {
@@ -180,6 +228,7 @@ export class SegmentedRecorder {
       this.active = false;
       this.stopTracks();
       this.set({ phase: "error", error: "تعذّر تشغيل مسجّل الصوت." });
+      this.releaseIfIdle();
       return;
     }
     this.recorder = recorder;
@@ -187,6 +236,7 @@ export class SegmentedRecorder {
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
     recorder.onstop = () => {
+      this.segmentOpen = false;
       const blob = new Blob(chunks, { type: this.mime });
       if (blob.size > 0) {
         const seq = this.nextSeq++;
@@ -214,6 +264,7 @@ export class SegmentedRecorder {
       }
     };
     recorder.start();
+    this.segmentOpen = true;
     this.rotateTimer = setTimeout(() => {
       if (recorder.state !== "inactive") recorder.stop();
     }, this.segmentMs);
@@ -225,18 +276,26 @@ export class SegmentedRecorder {
     while (this.queue.length > 0) {
       const item = this.queue[0];
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/recordings/${this.snapshot.recordingId}/segments/${item.seq}`,
           { method: "PUT", body: item.blob },
         );
-        if (!res.ok && res.status !== 413) throw new Error(String(res.status));
+        if (!res.ok && res.status !== 413) {
+          if (await isSignedOut(res)) throw new SignedOutError();
+          throw new Error(String(res.status));
+        }
         // 413 = oversized segment; dropping it is better than blocking forever.
         this.queue.shift();
-        this.set({ pendingUpload: this.queue.length, offline: false });
-      } catch {
+        this.set({ pendingUpload: this.queue.length, offline: false, signedOut: false });
+        this.releaseIfIdle();
+      } catch (err) {
         item.attempts += 1;
         const backoff = Math.min(15_000, 1000 * 2 ** Math.min(item.attempts, 4));
-        this.set({ offline: true, pendingUpload: this.queue.length });
+        if (err instanceof SignedOutError) {
+          this.set({ signedOut: true, offline: false, pendingUpload: this.queue.length });
+        } else {
+          this.set({ offline: true, signedOut: false, pendingUpload: this.queue.length });
+        }
         this.uploading = false;
         if (this.retryTimer) clearTimeout(this.retryTimer);
         this.retryTimer = setTimeout(() => void this.pumpUploads(), backoff);
@@ -244,10 +303,12 @@ export class SegmentedRecorder {
       }
     }
     this.uploading = false;
+    this.releaseIfIdle();
     this.finishIfDrained();
   }
 
   private finishIfDrained() {
+    this.releaseIfIdle();
     if (!this.active && this.queue.length === 0 && this.snapshot.phase !== "error") {
       this.set({ phase: "stopped", pendingUpload: 0, offline: false });
     }
