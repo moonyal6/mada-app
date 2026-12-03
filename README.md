@@ -460,7 +460,9 @@ in only locally or on staging for now.
   forward-only SQL files in `migrations/`. Audio stays on disk under
   `MADA_DATA_DIR/recordings`. Session drafts autosave
   (debounced, deduped) and can be resumed from the patient file; refresh and
-  server restart lose nothing.
+  server restart lose nothing. A finished session refuses further saves (409
+  not_draft); a tab that still had edits reloads it, shows it as finished and
+  says the late edits weren't kept.
 - **Patient page** (`/h/[token]`): unguessable token, no login, mobile-first.
   Daily check-off per exercise and a 0–10 pain score, written to
   `adherence`/`pain_logs`. The follow-up screen computes adherence as checked

@@ -776,12 +776,18 @@ const DRAFT_FIELDS = [
   "sealDate",
 ] as const;
 
-/** Autosave: applies only whitelisted fields; returns the fresh row. */
+/**
+ * Autosave: applies only whitelisted fields to a draft and returns the fresh
+ * row. 'not_draft' when the session is finished: decided by the UPDATE's own
+ * `status='draft'` row count, so a finish that commits first, or concurrently,
+ * is never answered as saved (#27). A patch with no fields writes nothing and
+ * reads the row instead.
+ */
 export async function patchSession(
   clinicId: string,
   id: string,
   patch: SessionDraftPatch,
-): Promise<ClinicalSession | null> {
+): Promise<{ status: "patched"; session: ClinicalSession } | { status: "not_draft" | "not_found" }> {
   const sets: string[] = [];
   const params: unknown[] = [];
   for (const f of DRAFT_FIELDS) {
@@ -794,16 +800,20 @@ export async function patchSession(
     // `f` comes from DRAFT_FIELDS, never from the request; quoted for camelCase.
     sets.push(`"${f}"=$${params.length}`);
   }
+  let updated = 0;
   if (sets.length) {
     params.push(nowIso(), id, clinicId);
     const n = params.length;
-    await write(
+    updated = await write(
       clinicId,
       `UPDATE sessions SET ${sets.join(",")}, "updatedAt"=$${n - 2} WHERE id=$${n - 1} AND clinic_id=$${n} AND status='draft'`,
       params,
     );
   }
-  return getSession(clinicId, id);
+  const session = await getSession(clinicId, id);
+  if (!session) return { status: "not_found" };
+  if (sets.length ? updated === 0 : session.status !== "draft") return { status: "not_draft" };
+  return { status: "patched", session };
 }
 
 export async function setSessionConsent(
