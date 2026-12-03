@@ -190,3 +190,10 @@ a plain `nextval()`, which does, so the app role's insert would fail with
 42501 until someone grants USAGE on the sequence. R4 (#10) would then go red,
 because it expects the role's grants to be exactly 0003's list. Use IDENTITY
 for new columns rather than adding a sequence grant.
+
+## Apple git's `git grep -E` ignores `\b`; an empty ERE audit proves nothing
+On this Mac (Apple Git-157), `git grep -E '\bCLINIC\b'` and `-E 'CLINIC\b'`
+match nothing in a file that has `export const CLINIC`. The default (basic)
+mode `git grep 'CLINIC\b'` and `-P` both match it. Write audit greps in the
+default mode or with `-P`, and run the audit on main first to see it print
+its known hits before trusting an empty result on the branch.

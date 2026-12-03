@@ -6,8 +6,8 @@ import { usePathname } from "next/navigation";
 import { BrandMark } from "@/components/BrandMark";
 import { Icon, type IconName } from "@/components/icons";
 import { NavRefreshContext } from "./nav-refresh";
-import { TherapistPicker } from "./TherapistPicker";
 import { toAr } from "@/lib/arabic";
+import { initialsOf } from "@/lib/therapist";
 import { apiGet } from "@/lib/api";
 
 const NAV: { key: string; href: string; label: string; icon: IconName }[] = [
@@ -34,18 +34,17 @@ type Counts = { patients: number; apptsToday: number; lowStock: number };
 
 export function ClinicShell({
   children,
-  initialTherapist,
   clinicName,
+  staffName,
 }: {
   children: ReactNode;
-  /** Device's chosen therapist, read from the cookie by the server layout. */
-  initialTherapist: string;
   /** The signed-in clinic's name, read from `clinics` by the server layout. */
   clinicName: string;
+  /** The signed-in account's name, read from `staff` by the server layout on every load. */
+  staffName: string;
 }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [therapist, setTherapist] = useState(initialTherapist);
   const [counts, setCounts] = useState<Counts | null>(null);
 
   const moduleKey =
@@ -100,7 +99,33 @@ export function ClinicShell({
               );
             })}
           </nav>
-          <TherapistPicker value={therapist} onChange={setTherapist} clinicName={clinicName} />
+          <div className="side-foot">
+            <span className="av" style={{ flex: "0 0 auto" }}>
+              {initialsOf(staffName)}
+            </span>
+            <div
+              style={{
+                flex: 1,
+                minWidth: 0,
+                lineHeight: 1.5,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {staffName}
+              <br />
+              <span style={{ fontSize: 11 }}>{clinicName}</span>
+            </div>
+            <Link
+              href="/signout"
+              className="btn btn-ghost btn-sm"
+              style={{ flex: "0 0 auto" }}
+              onClick={() => setMenuOpen(false)}
+            >
+              تسجيل الخروج
+            </Link>
+          </div>
         </aside>
 
         <div className="main">

@@ -53,7 +53,7 @@ export function PatientHandout({
 }: {
   token: string;
   patientName: string;
-  /** Already resolved (session's own name, or the clinic fallback). */
+  /** The session's stamped name (therapistOf). */
   therapistName: string;
   caseText: string;
   sessionDate: string;
