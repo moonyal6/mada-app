@@ -1752,65 +1752,12 @@
       }
     },
     {
-      "name": "sessions: patch after finish is returned unchanged",
+      "name": "sessions: patch after finish → 409",
       "method": "PATCH",
       "path": "/api/sessions/<s#1>",
-      "status": 200,
+      "status": 409,
       "body": {
-        "session": {
-          "id": "<s#1>",
-          "patientId": "p1",
-          "status": "final",
-          "therapistName": "حساب الأساس",
-          "step": 2,
-          "dialogue": "نص الحوار",
-          "assessment": "نص التقييم",
-          "dx": "انطباع اعتمده المعالج",
-          "date": "2026-09-15",
-          "sessionsCount": "٦ جلسات",
-          "frequency": "مرتين أسبوعياً",
-          "home": "يومياً",
-          "follow": "بعد أسبوعين",
-          "pain": "٥",
-          "advice": "نص النصائح",
-          "planNotes": "ملاحظات الخطة",
-          "selected": {
-            "x1": {
-              "ar": "تمرين أ",
-              "en": "Exercise A",
-              "desc": "وصف أ",
-              "url": "https://example.com/a",
-              "source": "case"
-            },
-            "x2": {
-              "ar": "تمرين ب",
-              "en": "Exercise B",
-              "desc": "وصف ب",
-              "url": "",
-              "source": "case"
-            },
-            "x3": {
-              "ar": "تمرين ج",
-              "en": "Exercise C",
-              "desc": "وصف ج",
-              "url": "",
-              "image": "/x3.svg",
-              "source": "added"
-            }
-          },
-          "suggestedDx": [
-            "انطباع مقترح أ",
-            "انطباع مقترح ج"
-          ],
-          "report": "نص التقرير",
-          "sealed": true,
-          "sealDate": "2026-09-16",
-          "handoutToken": "<token#1>",
-          "consentAt": "<ts>",
-          "createdAt": "<ts>",
-          "updatedAt": "<ts>",
-          "finishedAt": "<ts>"
-        }
+        "error": "not_draft"
       }
     },
     {

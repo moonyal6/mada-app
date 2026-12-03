@@ -677,6 +677,9 @@ describe("sessions belong to the signed-in therapist (#48)", () => {
         // pattern: the state 8d9d6f0 left a database in.
         // Green on main by design: therapistOf falls back to FALLBACK.
         // THROWAWAY rows 10 and 11 of the spec prove it can fail.
+        // #27 (T6, D14): sl1 and sl2 are finished, so the PATCH of sl1 is now
+        // refused with 409 {"error":"not_draft"}. Red on main by design until
+        // 27a merges: main still answers 200 with the row unchanged.
         const db = await createTestDb();
         defer(db.drop);
         const conn = await db.connect();
@@ -740,8 +743,13 @@ describe("sessions belong to the signed-in therapist (#48)", () => {
         want["sl2's therapistName, in SQL"] = TYPED_NAME;
 
         expect(await reads(), "before the PATCH").toEqual(want);
+        // sl1 is a finished row, so since #27 (D14) the PATCH is refused
+        // with 409 not_draft and writes nothing; the reads stay as they were.
         const patched = await call(server, "PATCH", "/api/sessions/sl1", cookie, { advice: "x" });
-        expect(patched.status, `PATCH /api/sessions/sl1 ${JSON.stringify(told(patched))}`).toBe(200);
+        expect(
+          { status: patched.status, json: patched.json },
+          `PATCH /api/sessions/sl1 ${JSON.stringify(told(patched))}`,
+        ).toEqual({ status: 409, json: { error: "not_draft" } });
         expect(await reads(), "after the PATCH").toEqual(want);
       }),
     SERVER_START_MS + 120_000,
