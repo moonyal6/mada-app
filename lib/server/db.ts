@@ -13,6 +13,7 @@ import type {
   SegmentStatus,
   SelectedExercise,
   SessionDraftPatch,
+  StaffMember,
 } from "@/lib/types";
 
 /** Recordings live under this directory (gitignored); everything else is in Postgres. */
@@ -1160,4 +1161,108 @@ export async function authSessionRevoke(tokenHash: string): Promise<boolean> {
   ).rows;
   if (typeof r?.revoked === "boolean") return r.revoked;
   throw new Error("auth_session_revoke returned an unexpected result");
+}
+
+/* ─── Staff (#49) ─────────────────────────────────────────────────────── */
+// The owner's staff screen. The list is read under the clinic's row-level
+// security. The two writes are staff_add and staff_deactivate (0008), which
+// are SECURITY DEFINER and check inside the database that the actor is an
+// active owner of the clinic: the app role has no write grant on staff,
+// memberships or auth_sessions. Each is one autocommit statement on the
+// pool, like the sign-in functions. No error message here holds a name, a
+// phone or an email.
+
+/** The columns of one listed account; `$1` is the clinic. */
+const STAFF_SELECT = `SELECT s.id, s.name, s.phone, s.email, m.role, m."createdAt",
+  to_char(m.deactivated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "deactivatedAt"
+  FROM memberships m JOIN staff s ON s.id = m.staff_id
+  WHERE m.clinic_id = $1`;
+
+function toStaffMember(r: Row): StaffMember {
+  if (r.role !== "owner" && r.role !== "therapist") throw new Error("memberships holds an unexpected role");
+  const deactivatedAt = (r.deactivatedAt as string | null) ?? null;
+  return {
+    id: r.id as string,
+    name: r.name as string,
+    phone: (r.phone as string | null) ?? null,
+    email: (r.email as string | null) ?? null,
+    role: r.role,
+    active: deactivatedAt === null,
+    createdAt: r.createdAt as string,
+    deactivatedAt,
+  };
+}
+
+/** The clinic's accounts, owners included, oldest first (then by id, byte order). */
+export async function listStaff(clinicId: string): Promise<StaffMember[]> {
+  return (
+    await rows(clinicId, `${STAFF_SELECT} ORDER BY m."createdAt" COLLATE "C", s.id COLLATE "C"`, [clinicId])
+  ).map(toStaffMember);
+}
+
+/**
+ * A new therapist account in `clinicId`, added by `actorId`. 'forbidden'
+ * unless the actor is an active owner of that clinic; 'taken' when the phone
+ * or email belongs to any account. A database error is rethrown with its
+ * SQLSTATE only: a pg error's detail can hold the whole row.
+ */
+export async function addTherapist(
+  clinicId: string,
+  actorId: string,
+  input: { name: string; phone: string | null; email: string | null },
+): Promise<{ status: "added"; staff: StaffMember } | { status: "forbidden" | "taken" }> {
+  const id = uid("u");
+  await ready();
+  let result: unknown;
+  try {
+    const [r] = (
+      await pool().query<{ result: unknown }>("SELECT public.staff_add($1, $2, $3, $4, $5, $6) AS result", [
+        clinicId,
+        actorId,
+        id,
+        input.name,
+        input.phone,
+        input.email,
+      ])
+    ).rows;
+    result = r?.result;
+  } catch (e) {
+    const code = (e as { code?: unknown } | null)?.code;
+    throw new Error(`staff_add failed: ${typeof code === "string" ? code : "unknown"}`);
+  }
+  if (result === "forbidden" || result === "taken") return { status: result };
+  if (result !== "added") throw new Error("staff_add returned an unexpected result");
+  const [r] = await rows(clinicId, `${STAFF_SELECT} AND m.staff_id = $2`, [clinicId, id]);
+  if (!r) throw new Error("staff_add's account is missing after it was added");
+  return { status: "added", staff: toStaffMember(r) };
+}
+
+/**
+ * Deactivates a therapist of `clinicId`, as `actorId`, and revokes every
+ * session the account has. 'already' changes nothing.
+ */
+export async function deactivateStaff(
+  clinicId: string,
+  actorId: string,
+  staffId: string,
+): Promise<"deactivated" | "already" | "forbidden" | "not_found" | "not_therapist"> {
+  await ready();
+  const [r] = (
+    await pool().query<{ result: unknown }>("SELECT public.staff_deactivate($1, $2, $3) AS result", [
+      clinicId,
+      actorId,
+      staffId,
+    ])
+  ).rows;
+  const result = r?.result;
+  if (
+    result === "deactivated" ||
+    result === "already" ||
+    result === "forbidden" ||
+    result === "not_found" ||
+    result === "not_therapist"
+  ) {
+    return result;
+  }
+  throw new Error("staff_deactivate returned an unexpected result");
 }

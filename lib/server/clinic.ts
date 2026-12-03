@@ -22,3 +22,11 @@ export function signedOut(): Response {
     { status: 401, headers: { "Cache-Control": "no-store" } },
   );
 }
+
+/** The answer an owner-only API route gives a signed-in account that is not an owner (#49). */
+export function forbidden(): Response {
+  return Response.json(
+    { error: "forbidden" },
+    { status: 403, headers: { "Cache-Control": "no-store" } },
+  );
+}

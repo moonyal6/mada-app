@@ -1,0 +1,59 @@
+import { currentSignIn } from "@/lib/server/authSession";
+import { forbidden, signedOut } from "@/lib/server/clinic";
+import { addTherapist, listStaff } from "@/lib/server/db";
+import { normalizeIdentifier } from "@/lib/signInInput";
+import { normalizeStaffName } from "@/lib/staffInput";
+
+export const runtime = "nodejs";
+
+/** Every answer here is no-store: the list holds phones and emails. */
+const NO_STORE = { "Cache-Control": "no-store" };
+
+const refuse = (status: number, error: string) => Response.json({ error }, { status, headers: NO_STORE });
+
+/**
+ * The clinic's accounts (#49), for its owner: 401 signed out, 403 for a
+ * therapist, otherwise 200 `{ staff }`.
+ */
+export async function GET() {
+  const signIn = await currentSignIn();
+  if (!signIn) return signedOut();
+  if (signIn.role !== "owner") return forbidden();
+  return Response.json({ staff: await listStaff(signIn.clinicId) }, { headers: NO_STORE });
+}
+
+/**
+ * Adds a therapist to the owner's clinic (#49): `{ name, identifier }`, the
+ * identifier a phone or an email under the sign-in rules. The clinic and the
+ * actor come from the sign-in; every other body field is ignored. Checked in
+ * order: 401, 403, 400 invalid_json, invalid_name, invalid_identifier; then
+ * 201 `{ staff }`, or 409 identifier_taken when the phone or email belongs
+ * to any account.
+ */
+export async function POST(request: Request) {
+  const signIn = await currentSignIn();
+  if (!signIn) return signedOut();
+  if (signIn.role !== "owner") return forbidden();
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return refuse(400, "invalid_json");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return refuse(400, "invalid_json");
+  const fields = body as Record<string, unknown>;
+
+  const name = normalizeStaffName(fields.name);
+  if (name === null) return refuse(400, "invalid_name");
+  const identifier = normalizeIdentifier(fields.identifier);
+  if (identifier === null) return refuse(400, "invalid_identifier");
+
+  const added = await addTherapist(signIn.clinicId, signIn.staffId, {
+    name,
+    phone: identifier.kind === "phone" ? identifier.value : null,
+    email: identifier.kind === "email" ? identifier.value : null,
+  });
+  if (added.status !== "added") return added.status === "taken" ? refuse(409, "identifier_taken") : forbidden();
+  return Response.json({ staff: added.staff }, { status: 201, headers: NO_STORE });
+}

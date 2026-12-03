@@ -197,3 +197,11 @@ match nothing in a file that has `export const CLINIC`. The default (basic)
 mode `git grep 'CLINIC\b'` and `-P` both match it. Write audit greps in the
 default mode or with `-P`, and run the audit on main first to see it print
 its known hits before trusting an empty result on the branch.
+
+## After a session ends, a sidebar click shows an empty page, not /signin
+In #49's manual check, a deactivated therapist clicked "سجل المرضى": the
+client-side navigation rendered the page with an empty list, because its
+`/api/patients` call got 401 and the page swallows API errors. Only a full
+page load (reload, typed URL) answered 307 to `/signin`. No data leaked, but
+"the next click lands on /signin" is true only for full loads. Write manual
+checks and specs that way until the client handles a 401 (#47 behaviour).

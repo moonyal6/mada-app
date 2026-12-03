@@ -377,12 +377,56 @@ this site (`null`, unparseable, or a host that is neither `Host` nor an
 `same-origin` nor `none`. A request with neither header passes, as scripts
 and tests send.
 
-**Revoking by hand.** Until there is a screen for it (#49), the database owner
-ends an account's sessions with SQL; it applies on the next request:
+**Revoking by hand.** An owner deactivates a therapist on the `/staff` screen
+(next section), which also ends every session the account has. To end an
+account's sessions without deactivating it, or an owner's, the database owner
+can still use SQL; it applies on the next request:
 
 ```sql
 UPDATE auth_sessions SET revoked_at = now() WHERE staff_id = '…' AND revoked_at IS NULL;
 ```
+
+### Adding and deactivating therapists
+
+An owner has a `/staff` screen (sidebar item `فريق العيادة`, shown to owners
+only) listing every account of the clinic. On it they add a therapist (a name
+and one phone or email) and deactivate a therapist. A therapist who opens
+`/staff` is sent to `/dashboard`. Nothing is ever deleted: a deactivated
+account keeps its account, membership, session rows, clinical sessions and
+handouts, and its handouts still name it.
+
+The name is trimmed and must not be empty or hold a control character. The
+phone or email follows the sign-in rules (Arabic digits and spaces accepted,
+email lower-cased), so whatever the therapist types at sign-in matches. The
+new account is always a therapist in the owner's clinic, whatever else the
+body says, and can sign in at once; nothing is sent to them. Owners are still
+added with `founder.mjs`.
+
+Deactivating sets `memberships.deactivated_at` and revokes every session of
+the account at the same moment. The account is signed out on its next request
+on every device, gets no new code (the request answers `{"ok":true}` as for
+an unknown identifier), and a code issued before fails. There is no
+reactivation yet, and a deactivated account's phone and email stay taken in
+every clinic. Only therapists can be deactivated, never an owner, the caller
+included.
+
+All three routes answer 401 `{"error":"signed_out"}` signed out and 403
+`{"error":"forbidden"}` to a therapist, before anything else, and every
+answer is `Cache-Control: no-store`:
+
+- `GET /api/staff`: 200 `{"staff": [...]}`, each account with `id`, `name`,
+  `phone`, `email`, `role`, `active`, `createdAt` and `deactivatedAt`,
+  oldest first.
+- `POST /api/staff` with `{"name": …, "identifier": "<phone or email>"}`:
+  201 `{"staff": {...}}`; 400 `invalid_json`, `invalid_name` or
+  `invalid_identifier`, checked in that order; 409 `identifier_taken` when
+  any account, in any clinic, active or not, has that phone or email.
+- `POST /api/staff/<id>/deactivate`: 200 `{"ok":true}`, also when the
+  account already was; 404 `not_found` for an account outside the clinic;
+  409 `not_therapist` for an owner.
+
+Production can't send login codes until #50, so an added therapist can sign
+in only locally or on staging for now.
 
 ## How the core loop is built
 

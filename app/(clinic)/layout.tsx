@@ -17,7 +17,7 @@ export default async function ClinicLayout({ children }: { children: ReactNode }
     staffName(signIn.clinicId, signIn.staffId),
   ]);
   return (
-    <ClinicShell clinicName={clinic} staffName={account}>
+    <ClinicShell clinicName={clinic} staffName={account} isOwner={signIn.role === "owner"}>
       {children}
     </ClinicShell>
   );

@@ -186,3 +186,19 @@ export type SttStatus = {
   /** True when no audio can leave the clinic machine under the current choice. */
   keepsAudioLocal: boolean;
 };
+
+/**
+ * An account of the clinic as the owner's staff screen lists it (#49).
+ * `createdAt` and `deactivatedAt` are ISO UTC with milliseconds;
+ * `active` is `deactivatedAt === null`.
+ */
+export type StaffMember = {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  role: "owner" | "therapist";
+  active: boolean;
+  createdAt: string;
+  deactivatedAt: string | null;
+};
