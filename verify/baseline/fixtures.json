@@ -570,12 +570,13 @@
       }
     },
     {
-      "name": "appointments: unknown patient → 500",
+      "name": "appointments: unknown patient → 404",
       "method": "POST",
       "path": "/api/appointments",
-      "status": 500,
-      "statusOnly": true,
-      "finding": "unknown patientId → 500: the foreign key rejects the insert and the route doesn't catch it; should be 400. Status only: the body was not recorded. Fix after #8."
+      "status": 404,
+      "body": {
+        "error": "not_found"
+      }
     },
     {
       "name": "appointments: all",
@@ -766,12 +767,13 @@
       }
     },
     {
-      "name": "invoices: unknown patient → 500",
+      "name": "invoices: unknown patient → 404",
       "method": "POST",
       "path": "/api/invoices",
-      "status": 500,
-      "statusOnly": true,
-      "finding": "unknown patientId → 500: the foreign key rejects the insert and the route doesn't catch it; should be 400. Status only: the body was not recorded. Fix after #8."
+      "status": 404,
+      "body": {
+        "error": "not_found"
+      }
     },
     {
       "name": "invoices: mark paid",

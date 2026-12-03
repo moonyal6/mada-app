@@ -30,10 +30,12 @@ import {
 // to B a c2 session cookie, minted with the harness's `signIn`. Both
 // servers keep their MADA_CLINIC_ID. Handout requests carry no cookie.
 //
-// A cross-clinic id must get the same response a missing id gets today
-// (404), except creating an appointment or invoice under another clinic's
-// patient: 9a's composite FK already rejects that, with a 500 (#25), so I4
-// only asks that it is rejected and writes nothing.
+// A cross-clinic id must get the same response a missing id gets (404).
+// #25 brings creating an appointment or invoice under another clinic's
+// patient into that rule: I4 asks for the same 404 {"error":"not_found"} an
+// unknown patientId gets, and that nothing is written. Until 25a merges,
+// main answers 500 there (9a's composite FK rejects the insert), so I4 is
+// red on main by design.
 
 /** The nine clinic-scoped tables. */
 const SCOPED = [
@@ -478,9 +480,12 @@ describe("every query asks for its clinic (#9, 9b)", () => {
             "segment 7 row": segmentRows.length,
             "segment 7 file in A's data dir": segFiles(dataA),
             "A's recording dir in B's data dir": existsSync(path.join(dataB, "recordings", f.rA)),
-            // Rejected by 9a's composite FK, today with a 500 (#25).
-            "POST /api/appointments with A's patient rejected": appointment.status >= 400,
-            "POST /api/invoices with A's patient rejected": invoice.status >= 400,
+            // #25: the same 404 an unknown patientId gets, so nothing tells B
+            // that A's patient exists. Main answers 500 until 25a merges.
+            "POST /api/appointments with A's patient": appointment.status,
+            "POST /api/appointments with A's patient, body": appointment.body,
+            "POST /api/invoices with A's patient": invoice.status,
+            "POST /api/invoices with A's patient, body": invoice.body,
             "row counts, all clinics": await rowCounts(db),
           },
           JSON.stringify({ session: session.body, recording: recording.body, segment: segment.body }).slice(0, 600),
@@ -491,8 +496,10 @@ describe("every query asks for its clinic (#9, 9b)", () => {
           "segment 7 row": 0,
           "segment 7 file in A's data dir": [],
           "A's recording dir in B's data dir": false,
-          "POST /api/appointments with A's patient rejected": true,
-          "POST /api/invoices with A's patient rejected": true,
+          "POST /api/appointments with A's patient": 404,
+          "POST /api/appointments with A's patient, body": { error: "not_found" },
+          "POST /api/invoices with A's patient": 404,
+          "POST /api/invoices with A's patient, body": { error: "not_found" },
           "row counts, all clinics": countsBefore,
         });
 
