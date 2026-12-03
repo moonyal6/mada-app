@@ -22,8 +22,10 @@ import {
 // W1–W7 of #48 (sessions belong to the signed-in therapist), written before
 // the implementation, in a separate session, from the approved spec (v2).
 // PR 48-0 ships them with no app code and no migration, so W1, W2, W3, W4, W5
-// and W7 are red on main by design, until 48a merges. W6 is green on main by
-// design: it guards how old sessions display, which must not change.
+// and W7 are red on main by design, until 48a merges. W6 guards how old
+// sessions display, which must not change. Its PATCH of a finished row is
+// refused with 409 not_draft since #27 (before #27 it answered 200 with the
+// row unchanged).
 //
 // What each does on main:
 //  - W1: A's create response has therapistName "", not A's name. It fails
@@ -34,7 +36,9 @@ import {
 //  - W4: A's name is absent from /dashboard: the sidebar shows the
 //    mada_therapist cookie's "د. خالد العمري".
 //  - W5: components/layout/TherapistPicker.tsx exists.
-//  - W6: passes. therapistOf falls back to the old name.
+//  - W6: the display checks pass: therapistOf falls back to the old name.
+//    The PATCH of the finished sl1 expects 409 not_draft since #27 (before
+//    #27 it answered 200 with the row unchanged).
 //  - W7: (a)'s 0001–0006 control passes, then reading
 //    migrations/0007_session_staff.sql throws ENOENT.
 //
@@ -675,11 +679,11 @@ describe("sessions belong to the signed-in therapist (#48)", () => {
       withCleanup(async (defer) => {
         // Done-when "old sessions display exactly as before" (D4). S2's
         // pattern: the state 8d9d6f0 left a database in.
-        // Green on main by design: therapistOf falls back to FALLBACK.
-        // THROWAWAY rows 10 and 11 of the spec prove it can fail.
-        // #27 (T6, D14): sl1 and sl2 are finished, so the PATCH of sl1 is now
-        // refused with 409 {"error":"not_draft"}. Red on main by design until
-        // 27a merges: main still answers 200 with the row unchanged.
+        // The display checks hold because therapistOf falls back to FALLBACK.
+        // THROWAWAY rows 10 and 11 of the spec prove they can fail.
+        // #27 (T6, D14): sl1 and sl2 are finished, so the PATCH of sl1 is
+        // refused with 409 {"error":"not_draft"} since #27 (before #27 it
+        // answered 200 with the row unchanged).
         const db = await createTestDb();
         defer(db.drop);
         const conn = await db.connect();
