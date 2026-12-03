@@ -72,6 +72,7 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
       .then(({ session: s, patient: p }) => {
         lastSavedRef.current = JSON.stringify(draftPayload(s));
         setSession(s);
+        setLateEditsLost(false);
         setPatient(p);
       })
       .catch(() => setMissing(true));
