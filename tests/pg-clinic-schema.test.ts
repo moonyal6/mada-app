@@ -35,6 +35,9 @@ import {
 // one-time backfill of an empty "therapistName" to the old fallback name.
 // Both are red on main until 48a merges, by design: on main the ledger stops
 // at 0006, and S2's sessions rows have no staff_id key and sx2 keeps ''.
+//
+// #49 (PR 49-0, tests only): S1's ledger gains 0008_manage_staff.sql. Red on
+// main until 49a merges, by design: on main the ledger stops at 0007.
 
 /**
  * The name sessions with an empty "therapistName" displayed before #48, which
@@ -204,6 +207,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0007_session_staff.sql (#48, PR 48-0): red on main until 48a
           // merges, by design.
           "0007_session_staff.sql",
+          // 0008_manage_staff.sql (#49, PR 49-0): red on main until 49a
+          // merges, by design.
+          "0008_manage_staff.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,

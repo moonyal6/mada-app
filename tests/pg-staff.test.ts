@@ -840,6 +840,11 @@ describe("staff accounts and clinic membership (#43)", () => {
             "login_code_check(text, text, text)",
             "login_code_issue(text, text, text)",
             "sign_in_lookup(text)",
+            // 0008_manage_staff.sql (#49, PR 49-0) adds the two staff
+            // functions, executable by mada_app only: red on main until 49a
+            // merges, by design.
+            "staff_add(text, text, text, text, text, text)",
+            "staff_deactivate(text, text, text)",
           ],
           [`${APP_ROLE} may CREATE in schema public`]: false,
         });
