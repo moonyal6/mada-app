@@ -247,6 +247,10 @@ typed and must be in full international form (`+9665XXXXXXXX`). The email must
 be plain ASCII and is stored lower-cased. A phone or an email that is already
 stored is refused.
 
+`--owner-name` is the name on the account's sidebar and on its sessions'
+reports and handouts, which patients see; use the clinical display name (for
+example `د. …`).
+
 | Exit | Meaning |
 |---|---|
 | 0 | Committed. stdout is one line of JSON with the clinic, the owner and their ids. |
@@ -432,8 +436,8 @@ UPDATE auth_sessions SET revoked_at = now() WHERE staff_id = '…' AND revoked_a
 - **Not built** (per scope): authentication, roles, multi-clinic, VAT/e-invoice,
   payments, reminders, settings, dashboards beyond the prototype's, own video
   hosting, audio deletion workflow (audio stays under `data/recordings/`).
-- **Demo identity:** the clinic name comes from `clinics`; the therapist
-  fallback name stays hardcoded in `lib/config.ts` until #48.
+- **Demo identity:** the clinic name comes from `clinics` (#47) and the
+  therapist's from the signed-in account (#48); nothing is hardcoded.
 
 ## Verification
 
@@ -449,8 +453,7 @@ node verify/e2e.mjs     # the full loop: consent → record → 35s network drop
                         # suggestion → approval → report → seal → handout → patient phone →
                         # adherence/pain → follow-up → refresh → server restart
 MINUTES=40 node verify/soak.mjs   # long recording with a 30s drop every 2 minutes
-node verify/therapist.mjs         # therapist attribution: sidebar pick → cookie → stamped session →
-                                  # report / handout / patient page; legacy sessions fall back
+node verify/therapist.mjs         # obsolete since #48 (tests the removed picker)
 node verify/stt.mjs               # transcription resilience (starts its own production servers on 3210):
                                   # long silences → no hallucination; bad OpenAI key → Groq failover named in
                                   # the UI; out-of-credit → Arabic message on screen, switch + retry recovers;
@@ -475,15 +478,14 @@ ffmpeg -y -i .verify-out/b4.wav -i .verify-out/sil22.wav -filter_complex "[0:a][
 ffmpeg -y -i .verify-out/stt-a.wav -c:a libopus -b:a 32k .verify-out/seg-speech.ogg
 ```
 
-**Therapist attribution.** The sidebar's identity block is a picker: choose
-from the device's short list or type a name. The choice lives in the
-`mada_therapist` cookie (a year, per device) and is stamped onto
-`sessions.therapistName` when a session is created; it is never patched
-afterwards. Reports, the seal line, the printable handout and the patient page
-read the session's name; rows from before the column existed are empty and
-display the configured fallback in `lib/config.ts`. Added columns are applied
-by `migrate()` in `lib/server/db.ts` (guarded `ALTER TABLE`, safe on every
-start) — never delete `data/` to pick up a schema change.
+**Therapist attribution.** `POST /api/sessions` records the signed-in account
+in `sessions.staff_id` and stamps its `staff.name` onto
+`sessions.therapistName`, in one transaction; neither is ever patched, and
+nothing in the request sets them. Reports, the seal line, the printable
+handout and the patient page (`/h`) read the stamped name. Rows from before
+#48 with no name were backfilled by `0007_session_staff.sql`. The sidebar
+shows the account, the clinic and a sign-out link. Schema changes are
+forward-only files in `migrations/`, never an edit to an applied one.
 
 What was verified on this machine is listed under "Verification results" below.
 

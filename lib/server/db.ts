@@ -417,6 +417,13 @@ export async function clinicName(id: string): Promise<string> {
   return r.name;
 }
 
+/** An account's display name, as seen from `clinicId`, read on every call (no cache, #48). */
+export async function staffName(clinicId: string, staffId: string): Promise<string> {
+  const [r] = await rows<{ name: string }>(clinicId, "SELECT name FROM staff WHERE id=$1", [staffId]);
+  if (!r) throw new Error(`No staff "${staffId}" in clinic "${clinicId}".`);
+  return r.name;
+}
+
 /** Every clinic, for the worker's recovery (D6). */
 export async function listClinicIds(): Promise<string[]> {
   return (await clinicsRows<{ id: string }>(`SELECT id FROM clinics ORDER BY id COLLATE "C"`)).map((r) => r.id);
@@ -665,76 +672,87 @@ export async function withHandout<T>(token: string, fn: (h: Handout) => Promise<
   });
 }
 
-/** `therapistName` is stamped once here and never patched afterwards. */
+/**
+ * A new draft session for `patientId`, created by the signed-in account
+ * `staffId` (#48). One transaction acting for the clinic reads the account's
+ * name (RLS shows an account only from a clinic it belongs to) and inserts
+ * the row with `staff_id` and `therapistName` set from it. The name is a
+ * snapshot: stamped here and never patched, so a later rename doesn't change
+ * it. `staff_id` never leaves the server (`toSession` doesn't map it).
+ */
 export async function createSession(
   clinicId: string,
   patientId: string,
-  therapistName = "",
+  staffId: string,
 ): Promise<ClinicalSession> {
-  const at = nowIso();
-  const session: ClinicalSession = {
-    id: uid("s"),
-    patientId,
-    status: "draft",
-    therapistName,
-    step: 0,
-    dialogue: "",
-    assessment: "",
-    dx: "",
-    date: clinicToday(),
-    sessionsCount: "",
-    frequency: "",
-    home: "",
-    follow: "",
-    pain: "",
-    advice: "",
-    planNotes: "",
-    selected: {},
-    suggestedDx: [],
-    report: "",
-    sealed: false,
-    sealDate: "",
-    handoutToken: newToken(),
-    consentAt: null,
-    createdAt: at,
-    updatedAt: at,
-    finishedAt: null,
-  };
-  await write(
-    clinicId,
-    `INSERT INTO sessions(id,"patientId",status,"therapistName",step,dialogue,assessment,dx,date,"sessionsCount",frequency,home,follow,pain,advice,"planNotes",selected,"suggestedDx",report,sealed,"sealDate","handoutToken","consentAt","createdAt","updatedAt","finishedAt",clinic_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
-    [
-      session.id,
-      session.patientId,
-      session.status,
-      session.therapistName,
-      session.step,
-      session.dialogue,
-      session.assessment,
-      session.dx,
-      session.date,
-      session.sessionsCount,
-      session.frequency,
-      session.home,
-      session.follow,
-      session.pain,
-      session.advice,
-      session.planNotes,
-      JSON.stringify(session.selected),
-      JSON.stringify(session.suggestedDx),
-      session.report,
-      session.sealed ? 1 : 0,
-      session.sealDate,
-      session.handoutToken,
-      session.consentAt,
-      session.createdAt,
-      session.updatedAt,
-      session.finishedAt,
-      clinicId,
-    ],
-  );
-  return session;
+  return inClinic(clinicId, async (db) => {
+    const [account] = (await db.query<{ name: string }>("SELECT name FROM staff WHERE id=$1", [staffId])).rows;
+    if (!account) throw new Error(`No staff "${staffId}" in clinic "${clinicId}".`);
+    const at = nowIso();
+    const session: ClinicalSession = {
+      id: uid("s"),
+      patientId,
+      status: "draft",
+      therapistName: account.name,
+      step: 0,
+      dialogue: "",
+      assessment: "",
+      dx: "",
+      date: clinicToday(),
+      sessionsCount: "",
+      frequency: "",
+      home: "",
+      follow: "",
+      pain: "",
+      advice: "",
+      planNotes: "",
+      selected: {},
+      suggestedDx: [],
+      report: "",
+      sealed: false,
+      sealDate: "",
+      handoutToken: newToken(),
+      consentAt: null,
+      createdAt: at,
+      updatedAt: at,
+      finishedAt: null,
+    };
+    await db.query(
+      `INSERT INTO sessions(id,"patientId",status,"therapistName",step,dialogue,assessment,dx,date,"sessionsCount",frequency,home,follow,pain,advice,"planNotes",selected,"suggestedDx",report,sealed,"sealDate","handoutToken","consentAt","createdAt","updatedAt","finishedAt",clinic_id,staff_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+      [
+        session.id,
+        session.patientId,
+        session.status,
+        session.therapistName,
+        session.step,
+        session.dialogue,
+        session.assessment,
+        session.dx,
+        session.date,
+        session.sessionsCount,
+        session.frequency,
+        session.home,
+        session.follow,
+        session.pain,
+        session.advice,
+        session.planNotes,
+        JSON.stringify(session.selected),
+        JSON.stringify(session.suggestedDx),
+        session.report,
+        session.sealed ? 1 : 0,
+        session.sealDate,
+        session.handoutToken,
+        session.consentAt,
+        session.createdAt,
+        session.updatedAt,
+        session.finishedAt,
+        clinicId,
+        staffId,
+      ],
+    );
+    return session;
+  });
 }
 
 const DRAFT_FIELDS = [

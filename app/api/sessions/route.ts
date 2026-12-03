@@ -1,11 +1,6 @@
-import { cookies } from "next/headers";
 import { createSession, getPatient, listSessions } from "@/lib/server/db";
 import { currentClinicId, signedOut } from "@/lib/server/clinic";
-import {
-  THERAPIST_COOKIE,
-  decodeTherapistCookie,
-  normalizeTherapist,
-} from "@/lib/therapist";
+import { currentSignIn } from "@/lib/server/authSession";
 
 export const runtime = "nodejs";
 
@@ -18,13 +13,14 @@ export async function GET(request: Request) {
 }
 
 /**
- * Start a fresh draft session for a patient, stamped with the therapist
- * running it: an explicit `therapistName` in the body, else the device's
- * chosen name (cookie), else empty (displays as the configured fallback).
+ * Start a fresh draft session for a patient as the signed-in account: the
+ * row records the account (`staff_id`) and is stamped with its name (#48).
+ * Nothing in the request chooses the therapist.
  */
 export async function POST(request: Request) {
-  const clinicId = await currentClinicId();
-  if (!clinicId) return signedOut();
+  const signIn = await currentSignIn();
+  if (!signIn) return signedOut();
+  const clinicId = signIn.clinicId;
   let body: Record<string, unknown>;
   try {
     body = await request.json();
@@ -35,11 +31,8 @@ export async function POST(request: Request) {
   if (typeof patientId !== "string" || !(await getPatient(clinicId, patientId))) {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
-  const therapistName =
-    normalizeTherapist(body.therapistName) ||
-    decodeTherapistCookie((await cookies()).get(THERAPIST_COOKIE)?.value);
   return Response.json(
-    { session: await createSession(clinicId, patientId, therapistName) },
+    { session: await createSession(clinicId, patientId, signIn.staffId) },
     { status: 201 },
   );
 }

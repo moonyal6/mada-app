@@ -74,9 +74,9 @@ export type ClinicalSession = {
   patientId: string;
   status: SessionStatus;
   /**
-   * Who ran the session — stamped once at creation from the device's chosen
-   * name. Empty for sessions that predate attribution (display falls back to
-   * the configured clinic therapist).
+   * Who ran the session: stamped once at creation from the signed-in
+   * account's name, and never patched. Rows from before #48 were backfilled
+   * by 0007.
    */
   therapistName: string;
   step: number;
