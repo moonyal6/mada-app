@@ -29,6 +29,19 @@ import {
 // #47: requests to clinic routes carry a session cookie for the clinic the
 // test expects, minted with the harness's `signIn`; a request that only
 // migrates uses the harness's `migrate`.
+//
+// #48 (PR 48-0, tests only): S1's ledger gains 0007_session_staff.sql, and S2
+// expects 0007's `sessions.staff_id` (null on every existing row) and its
+// one-time backfill of an empty "therapistName" to the old fallback name.
+// Both are red on main until 48a merges, by design: on main the ledger stops
+// at 0006, and S2's sessions rows have no staff_id key and sx2 keeps ''.
+
+/**
+ * The name sessions with an empty "therapistName" displayed before #48, which
+ * 0007 writes into them (#48, D4). The bytes are those of lib/config.ts:9 on
+ * main at 42b1f8f.
+ */
+const FALLBACK = "د. عبدالرحمن التركي";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -188,13 +201,16 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0006_auth_sessions.sql (#46, PR 46-0): red on main until 46a
           // merges, by design.
           "0006_auth_sessions.sql",
+          // 0007_session_staff.sql (#48, PR 48-0): red on main until 48a
+          // merges, by design.
+          "0007_session_staff.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,
   );
 
   it(
-    "S2: on a database as 8d9d6f0 left it, every existing row is backfilled to c1 with its other values unchanged",
+    "S2: on a database as 8d9d6f0 left it, every existing row is backfilled to c1, every session gets a null staff_id and an empty therapistName becomes the old fallback name, with every other value unchanged",
     () =>
       withCleanup(async (defer) => {
         const db = await createTestDb();
@@ -247,6 +263,26 @@ describe("clinic_id across the schema (#9, 9a)", () => {
         const res = await request(server.base, "GET", "/api/patients", { cookie });
         expect(res.status, JSON.stringify(res.body)).toBe(200);
 
+        // #48: 0007 adds sessions.staff_id, null on every existing row, and
+        // backfills an empty "therapistName" (sx2, inserted with the default
+        // '') to FALLBACK, once. sx1's typed name stays. Nothing else changes.
+        // On main the sessions rows have no staff_id key, and sx2 keeps ''.
+        const expectedAfter = (table: Scoped) =>
+          table !== "sessions"
+            ? before[table]
+            : before[table].map((r) => ({
+                ...r,
+                therapistName: r.therapistName === "" ? FALLBACK : r.therapistName,
+                staff_id: null,
+              }));
+        expect(
+          before.sessions.map((r) => [r.id, r.therapistName]),
+          "sessions before the migration: sx1 typed, sx2 empty",
+        ).toEqual([
+          ["sx1", "د. سارة"],
+          ["sx2", ""],
+        ]);
+
         for (const table of SCOPED) {
           const after = await db.query(`SELECT * FROM ${table} ORDER BY ${keyExpr(table)}`);
           expect(
@@ -255,8 +291,8 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           ).toEqual(before[table].map(() => "c1"));
           expect(
             after.map((r) => Object.fromEntries(Object.entries(r).filter(([col]) => col !== "clinic_id"))),
-            `${table}: every other value unchanged`,
-          ).toEqual(before[table]);
+            `${table}: every other value as expected`,
+          ).toEqual(expectedAfter(table));
         }
       }),
     SERVER_START_MS + 60_000,

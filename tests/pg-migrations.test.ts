@@ -29,6 +29,12 @@ import {
 // For #46 (PR 46-0, tests only) its constants gain what
 // 0006_auth_sessions.sql builds: `auth_sessions`, its unique token hash and
 // its two indexes. Red on main until 46a merges, by design.
+//
+// For #48 (PR 48-0, tests only) its constants gain what
+// 0007_session_staff.sql builds: `sessions.staff_id`, nullable text after
+// clinic_id, with an FK to staff(id) and no index. Red on main until 48a
+// merges, by design: on main `sessions` has no `staff_id`, and its last
+// column is `clinic_id`.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -168,6 +174,9 @@ const TABLES: Record<string, Record<string, Col>> = {
   ...Object.fromEntries(
     Object.entries(TABLES_0001).map(([table, cols]) => [table, { ...cols, clinic_id: text() }]),
   ),
+  // 0007_session_staff.sql (#48): the account that created the session, after
+  // clinic_id. Nullable with no default: sessions from before #48 have none.
+  sessions: { ...TABLES_0001.sessions, clinic_id: text(), staff_id: nullableText },
   // 0004_staff.sql (#43): an account, and its link to one clinic. Neither
   // has a default; phone and email are nullable (at least one is set).
   staff: {
@@ -270,6 +279,9 @@ const FOREIGN_KEYS = [
 
   // 0006_auth_sessions.sql (#46).
   `auth_sessions(staff_id) → staff(id) ${NO_ACTION}`,
+
+  // 0007_session_staff.sql (#48).
+  `sessions(staff_id) → staff(id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -290,7 +302,7 @@ const UNIQUE = [
   "auth_sessions(token_hash)",
 ].sort();
 
-/** The six migrations, in the order the runner applies them. */
+/** The seven migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -298,6 +310,7 @@ const LEDGER = [
   "0004_staff.sql",
   "0005_login_codes.sql",
   "0006_auth_sessions.sql",
+  "0007_session_staff.sql",
 ];
 
 /**
@@ -503,9 +516,17 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         }
 
         // clinic_id is the last column of every scoped table, inventory
-        // included: after seq, which the check above sets aside.
+        // included: after seq, which the check above sets aside. sessions
+        // ends in clinic_id, then staff_id (#48).
         for (const table of CLINIC_SCOPED) {
-          expect(Object.keys(schema.columns[table]).at(-1), `${table}: last column`).toBe("clinic_id");
+          if (table === "sessions") {
+            expect(Object.keys(schema.columns[table]).slice(-2), `${table}: last two columns`).toEqual([
+              "clinic_id",
+              "staff_id",
+            ]);
+          } else {
+            expect(Object.keys(schema.columns[table]).at(-1), `${table}: last column`).toBe("clinic_id");
+          }
         }
 
         const appKeys = Object.fromEntries(
@@ -520,9 +541,10 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly five migrations, 0001_init.sql,
-        // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43) and
-        // 0005_login_codes.sql (#45), one row each.
+        // choice, but it holds exactly seven migrations, 0001_init.sql,
+        // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
+        // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46) and
+        // 0007_session_staff.sql (#48), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
