@@ -12,16 +12,22 @@ const MESSAGES: Record<string, string> = {
   invalid_name: "اكتب اسم المعالج.",
   invalid_identifier: "تحقّق من الرقم أو البريد: اكتب رقم الجوال مع رمز الدولة، أو بريداً إلكترونياً صحيحاً.",
   identifier_taken: "هذا الرقم أو البريد مسجّل لحساب آخر.",
+  identifier_deactivated: "هذا الرقم أو البريد لحساب موقوف في عيادتك. أعِد تفعيله من القائمة.",
   not_therapist: "لا يمكن إيقاف حساب المالك.",
   not_found: "لم يُعثر على هذا الحساب.",
   forbidden: "هذه الصفحة لمالك العيادة فقط.",
 };
 
+/** The reactivate dialog's own wording, read before MESSAGES (#69). */
+const REACTIVATE_MESSAGES: Record<string, string> = {
+  not_therapist: "هذا الحساب ليس حساب معالج.",
+};
+
 const NETWORK = "تعذّر الاتصال. تحقّق من الشبكة وأعد المحاولة.";
 const GENERIC = "حدث خطأ. أعد المحاولة.";
 
-function messageFor(e: unknown): string {
-  if (e instanceof ApiError) return MESSAGES[e.code] ?? GENERIC;
+function messageFor(e: unknown, own: Record<string, string> = {}): string {
+  if (e instanceof ApiError) return own[e.code] ?? MESSAGES[e.code] ?? GENERIC;
   return NETWORK;
 }
 
@@ -35,8 +41,8 @@ const EMPTY_FORM = { name: "", identifier: "" };
 
 /**
  * The owner's team screen (#49): every account of the clinic, a form to add
- * a therapist by phone or email, and deactivation behind a confirmation.
- * Nothing is deleted, and there is no undo.
+ * a therapist by phone or email, and deactivation and reactivation (#69),
+ * each behind a confirmation. Nothing is deleted.
  */
 export function StaffAdmin() {
   const toast = useToast();
@@ -46,6 +52,7 @@ export function StaffAdmin() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState("");
   const [confirmFor, setConfirmFor] = useState<StaffMember | null>(null);
+  const [reactivateFor, setReactivateFor] = useState<StaffMember | null>(null);
   const [confirmError, setConfirmError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -107,6 +114,28 @@ export function StaffAdmin() {
     load();
   };
 
+  const openReactivate = (member: StaffMember) => {
+    setConfirmError("");
+    setReactivateFor(member);
+  };
+
+  const reactivate = async () => {
+    if (!reactivateFor || busy) return;
+    setBusy(true);
+    setConfirmError("");
+    try {
+      await apiSend(`/api/staff/${encodeURIComponent(reactivateFor.id)}/reactivate`, "POST");
+    } catch (err) {
+      setConfirmError(messageFor(err, REACTIVATE_MESSAGES));
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    setReactivateFor(null);
+    toast("أُعيد تفعيل الحساب. يستطيع الدخول الآن برقمه أو بريده.");
+    load();
+  };
+
   return (
     <>
       <div className="toolbar">
@@ -146,6 +175,11 @@ export function StaffAdmin() {
               {m.role === "therapist" && m.active ? (
                 <button className="btn btn-danger btn-sm" onClick={() => openConfirm(m)}>
                   إيقاف الحساب
+                </button>
+              ) : null}
+              {m.role === "therapist" && !m.active ? (
+                <button className="btn btn-ghost btn-sm" onClick={() => openReactivate(m)}>
+                  إعادة التفعيل
                 </button>
               ) : null}
             </span>
@@ -194,7 +228,7 @@ export function StaffAdmin() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>إيقاف الحساب</h3>
             <div className="consent-text">
-              سيُسجَّل خروج {confirmFor.name} من كل الأجهزة ولن يستطيع الدخول مرة أخرى. تبقى جلساته وتقاريره كما هي.
+              سيُسجَّل خروج {confirmFor.name} من كل الأجهزة ولن يستطيع الدخول حتى يُعاد تفعيل حسابه. تبقى جلساته وتقاريره كما هي.
             </div>
             {confirmError && (
               <p role="alert" style={ALERT}>
@@ -206,6 +240,30 @@ export function StaffAdmin() {
                 إيقاف الحساب
               </button>
               <button className="btn btn-ghost" onClick={() => setConfirmFor(null)} disabled={busy}>
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {reactivateFor ? (
+        <div className="modal-scrim" onClick={() => !busy && setReactivateFor(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>إعادة تفعيل الحساب</h3>
+            <div className="consent-text">
+              سيستطيع {reactivateFor.name} الدخول مرة أخرى برقمه أو بريده المسجّل، فتأكّد أنه ما زال له. تبقى جلساته وتقاريره السابقة مرتبطة بحسابه.
+            </div>
+            {confirmError && (
+              <p role="alert" style={ALERT}>
+                {confirmError}
+              </p>
+            )}
+            <div className="actions">
+              <button className="btn btn-primary" onClick={reactivate} disabled={busy}>
+                إعادة التفعيل
+              </button>
+              <button className="btn btn-ghost" onClick={() => setReactivateFor(null)} disabled={busy}>
                 إلغاء
               </button>
             </div>

@@ -390,11 +390,12 @@ can still use SQL; it applies on the next request:
 UPDATE auth_sessions SET revoked_at = now() WHERE staff_id = '…' AND revoked_at IS NULL;
 ```
 
-### Adding and deactivating therapists
+### Adding, deactivating and reactivating therapists
 
 An owner has a `/staff` screen (sidebar item `فريق العيادة`, shown to owners
 only) listing every account of the clinic. On it they add a therapist (a name
-and one phone or email) and deactivate a therapist. A therapist who opens
+and one phone or email), deactivate a therapist, and reactivate a deactivated
+one. A therapist who opens
 `/staff` is sent to `/dashboard`. Nothing is ever deleted: a deactivated
 account keeps its account, membership, session rows, clinical sessions and
 handouts, and its handouts still name it.
@@ -409,12 +410,21 @@ added with `founder.mjs`.
 Deactivating sets `memberships.deactivated_at` and revokes every session of
 the account at the same moment. The account is signed out on its next request
 on every device, gets no new code (the request answers `{"ok":true}` as for
-an unknown identifier), and a code issued before fails. There is no
-reactivation yet, and a deactivated account's phone and email stay taken in
+an unknown identifier), and a code issued before fails. A deactivated
+account keeps its phone and email, so adding either again is refused in
 every clinic. Only therapists can be deactivated, never an owner, the caller
 included.
 
-All three routes answer 401 `{"error":"signed_out"}` signed out and 403
+Reactivating brings back the same account: its id, name, phone, email, role,
+sessions and handouts. Nothing is inserted or deleted. In one transaction,
+with one clock reading, it revokes every session the account still has
+(including one left by a sign-in that raced the deactivation), retires its
+unused login codes, and then clears `deactivated_at`, so the person signs in
+afresh. Reactivating an active account changes nothing. Only the account's
+own clinic can reactivate it, and only a therapist: an owner deactivated by
+hand is fixed by hand.
+
+All four routes answer 401 `{"error":"signed_out"}` signed out and 403
 `{"error":"forbidden"}` to a therapist, before anything else, and every
 answer is `Cache-Control: no-store`:
 
@@ -423,11 +433,17 @@ answer is `Cache-Control: no-store`:
   oldest first.
 - `POST /api/staff` with `{"name": …, "identifier": "<phone or email>"}`:
   201 `{"staff": {...}}`; 400 `invalid_json`, `invalid_name` or
-  `invalid_identifier`, checked in that order; 409 `identifier_taken` when
-  any account, in any clinic, active or not, has that phone or email.
+  `invalid_identifier`, checked in that order; 409 `identifier_deactivated`
+  when every account holding that phone or email is a deactivated therapist
+  of this clinic (reactivate it instead; a re-add never reactivates),
+  otherwise 409 `identifier_taken` when any account, in any clinic, active
+  or not, has it.
 - `POST /api/staff/<id>/deactivate`: 200 `{"ok":true}`, also when the
   account already was; 404 `not_found` for an account outside the clinic;
   409 `not_therapist` for an owner.
+- `POST /api/staff/<id>/reactivate`: 200 `{"ok":true}`, also when the
+  account was already active; 404 `not_found` for an account outside the
+  clinic; 409 `not_therapist` for an owner. The body is ignored.
 
 Production can't send login codes until #50, so an added therapist can sign
 in only locally or on staging for now.

@@ -1176,10 +1176,11 @@ export async function authSessionRevoke(tokenHash: string): Promise<boolean> {
 
 /* ─── Staff (#49) ─────────────────────────────────────────────────────── */
 // The owner's staff screen. The list is read under the clinic's row-level
-// security. The two writes are staff_add and staff_deactivate (0008), which
-// are SECURITY DEFINER and check inside the database that the actor is an
-// active owner of the clinic: the app role has no write grant on staff,
-// memberships or auth_sessions. Each is one autocommit statement on the
+// security. The three writes are staff_add and staff_deactivate (0008) and
+// staff_reactivate (0010, which also replaces staff_add). They are SECURITY
+// DEFINER and check inside the database that the actor is an active owner of
+// the clinic: the app role has no write grant on staff, memberships,
+// auth_sessions or login_codes. Each is one autocommit statement on the
 // pool, like the sign-in functions. No error message here holds a name, a
 // phone or an email.
 
@@ -1213,15 +1214,17 @@ export async function listStaff(clinicId: string): Promise<StaffMember[]> {
 
 /**
  * A new therapist account in `clinicId`, added by `actorId`. 'forbidden'
- * unless the actor is an active owner of that clinic; 'taken' when the phone
- * or email belongs to any account. A database error is rethrown with its
- * SQLSTATE only: a pg error's detail can hold the whole row.
+ * unless the actor is an active owner of that clinic; when the phone or email
+ * belongs to an account, 'taken_deactivated' if every account holding it is
+ * a deactivated therapist of this clinic (#69), otherwise 'taken'. A
+ * database error is rethrown with its SQLSTATE only: a pg error's detail can
+ * hold the whole row.
  */
 export async function addTherapist(
   clinicId: string,
   actorId: string,
   input: { name: string; phone: string | null; email: string | null },
-): Promise<{ status: "added"; staff: StaffMember } | { status: "forbidden" | "taken" }> {
+): Promise<{ status: "added"; staff: StaffMember } | { status: "forbidden" | "taken" | "taken_deactivated" }> {
   const id = uid("u");
   await ready();
   let result: unknown;
@@ -1241,7 +1244,7 @@ export async function addTherapist(
     const code = (e as { code?: unknown } | null)?.code;
     throw new Error(`staff_add failed: ${typeof code === "string" ? code : "unknown"}`);
   }
-  if (result === "forbidden" || result === "taken") return { status: result };
+  if (result === "forbidden" || result === "taken" || result === "taken_deactivated") return { status: result };
   if (result !== "added") throw new Error("staff_add returned an unexpected result");
   const [r] = await rows(clinicId, `${STAFF_SELECT} AND m.staff_id = $2`, [clinicId, id]);
   if (!r) throw new Error("staff_add's account is missing after it was added");
@@ -1276,4 +1279,35 @@ export async function deactivateStaff(
     return result;
   }
   throw new Error("staff_deactivate returned an unexpected result");
+}
+
+/**
+ * Reactivates a deactivated therapist of `clinicId`, as `actorId` (#69): the
+ * same account, with every session it still has revoked and its unused login
+ * codes retired first. 'already' (an active account) changes nothing.
+ */
+export async function reactivateStaff(
+  clinicId: string,
+  actorId: string,
+  staffId: string,
+): Promise<"reactivated" | "already" | "forbidden" | "not_found" | "not_therapist"> {
+  await ready();
+  const [r] = (
+    await pool().query<{ result: unknown }>("SELECT public.staff_reactivate($1, $2, $3) AS result", [
+      clinicId,
+      actorId,
+      staffId,
+    ])
+  ).rows;
+  const result = r?.result;
+  if (
+    result === "reactivated" ||
+    result === "already" ||
+    result === "forbidden" ||
+    result === "not_found" ||
+    result === "not_therapist"
+  ) {
+    return result;
+  }
+  throw new Error("staff_reactivate returned an unexpected result");
 }
