@@ -41,6 +41,14 @@ import {
 // timestamptz with no default, as the table's last column, and no index.
 // The ledger gains 0008. Red on main until 49a merges, by design: on main
 // `memberships` has no `deactivated_at`.
+//
+// For #26 (PR 26-0, tests only) its constants gain what
+// 0009_invoice_amounts.sql does: `invoices.total` becomes numeric(12,2), NOT
+// NULL, with a default whose Number() is 0 (pg returns a numeric as a string
+// such as "0.00", so that default is compared by Number()). The ledger gains
+// 0009. TABLES_0001 is unchanged: it is what 0001_init.sql builds. Red on main
+// until 26a merges, by design: on main `invoices.total` is double precision
+// and the ledger stops at 0008.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -183,6 +191,13 @@ const TABLES: Record<string, Record<string, Col>> = {
   // 0007_session_staff.sql (#48): the account that created the session, after
   // clinic_id. Nullable with no default: sessions from before #48 have none.
   sessions: { ...TABLES_0001.sessions, clinic_id: text(), staff_id: nullableText },
+  // 0009_invoice_amounts.sql (#26): total is an exact decimal at scale 2.
+  // Its default is compared by Number() in T1.
+  invoices: {
+    ...TABLES_0001.invoices,
+    total: { type: "numeric(12,2)", notNull: true, default: 0 },
+    clinic_id: text(),
+  },
   // 0004_staff.sql (#43): an account, and its link to one clinic. Neither
   // has a default; phone and email are nullable (at least one is set).
   staff: {
@@ -311,7 +326,7 @@ const UNIQUE = [
   "auth_sessions(token_hash)",
 ].sort();
 
-/** The eight migrations, in the order the runner applies them. */
+/** The nine migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -321,6 +336,7 @@ const LEDGER = [
   "0006_auth_sessions.sql",
   "0007_session_staff.sql",
   "0008_manage_staff.sql",
+  "0009_invoice_amounts.sql",
 ];
 
 /**
@@ -520,6 +536,11 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
             expect(rest, "inventory columns besides seq").toEqual(expected);
             expect(Object.keys(rest), "inventory column order besides seq").toEqual(Object.keys(expected));
           } else {
+            // #26: pg returns a numeric as a string ("0.00"), so
+            // invoices.total's default is compared by Number().
+            if (table === "invoices" && actual.total?.default !== undefined) {
+              actual.total = { ...actual.total, default: Number(actual.total.default) };
+            }
             expect(actual, `${table} columns`).toEqual(expected);
             expect(Object.keys(actual), `${table} column order`).toEqual(Object.keys(expected));
           }
@@ -551,11 +572,11 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly eight migrations, 0001_init.sql,
+        // choice, but it holds exactly nine migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
-        // 0007_session_staff.sql (#48) and 0008_manage_staff.sql (#49), one
-        // row each.
+        // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49) and
+        // 0009_invoice_amounts.sql (#26), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
