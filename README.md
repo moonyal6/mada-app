@@ -395,10 +395,9 @@ UPDATE auth_sessions SET revoked_at = now() WHERE staff_id = '…' AND revoked_a
 An owner has a `/staff` screen (sidebar item `فريق العيادة`, shown to owners
 only) listing every account of the clinic. On it they add a therapist (a name
 and one phone or email), deactivate a therapist, and reactivate a deactivated
-one. A therapist who opens
-`/staff` is sent to `/dashboard`. Nothing is ever deleted: a deactivated
-account keeps its account, membership, session rows, clinical sessions and
-handouts, and its handouts still name it.
+one. A therapist who opens `/staff` is sent to `/dashboard`. Nothing is ever
+deleted: a deactivated account keeps its account, membership, session rows,
+clinical sessions and handouts, and its handouts still name it.
 
 The name is trimmed and must not be empty or hold a control character. The
 phone or email follows the sign-in rules (Arabic digits and spaces accepted,
@@ -412,25 +411,49 @@ the account at the same moment. The account is signed out on its next request
 on every device, gets no new code (the request answers `{"ok":true}` as for
 an unknown identifier), and a code issued before fails. A deactivated
 account keeps its phone and email, so adding either again is refused in
-every clinic. Only therapists can be deactivated, never an owner, the caller
-included.
+every clinic. Phones and emails are unique across all clinics, because
+sign-in finds an account by them before any clinic is known. So 409
+`identifier_taken` tells an owner that the phone or email already has an
+account in Mada, possibly in another clinic and possibly deactivated, and
+nothing else about it. Only therapists can be deactivated, never an owner,
+the caller included.
 
 Reactivating brings back the same account: its id, name, phone, email, role,
-sessions and handouts. Nothing is inserted or deleted. In one transaction,
-with one clock reading, it revokes every session the account still has
-(including one left by a sign-in that raced the deactivation), retires its
-unused login codes, and then clears `deactivated_at`, so the person signs in
-afresh. Reactivating an active account changes nothing. Only the account's
-own clinic can reactivate it, and only a therapist: an owner deactivated by
-hand is fixed by hand.
+sessions and handouts. Nothing is deleted; the only insert is its
+`staff_events` row. In one transaction, with one clock reading, it revokes
+every session the account still has (including one left by a sign-in that
+raced the deactivation), retires its unused login codes, and then clears
+`deactivated_at`, so the person signs in afresh. Reactivating an active
+account changes nothing. Only the account's own clinic can reactivate it, and
+only a therapist account can be reactivated: an owner deactivated by hand is
+fixed by hand.
+
+**Who did it.** Each add, deactivation and reactivation also writes one row
+to `staff_events` (`0011_staff_events.sql`): the clinic, the account, the
+kind, the owner who acted, and the time, which is the change's own clock
+reading (the account's `createdAt`, or the new `deactivated_at`). Only the
+three database functions write it, in the same transaction as the change,
+and only when something changed: a refusal or an `already` writes nothing.
+The app role reads only its own clinic's rows and never changes them.
+Nothing written before 0011, no change made by hand (a deactivation
+included), and no owner made with `founder.mjs` has a row, so the list shows
+no name for them. On `/staff`, under each account's name, one line says who
+added it and who made its current deactivation; a reactivation is recorded
+but not shown. Once `0011_staff_events.sql` is applied, a membership that has
+events, as the account or as the owner who acted, can't be deleted or have
+its `staff_id` or `clinic_id` changed by hand: Postgres refuses with 23503,
+because the foreign keys from `staff_events` have no action.
 
 All four routes answer 401 `{"error":"signed_out"}` signed out and 403
 `{"error":"forbidden"}` to a therapist, before anything else, and every
 answer is `Cache-Control: no-store`:
 
 - `GET /api/staff`: 200 `{"staff": [...]}`, each account with `id`, `name`,
-  `phone`, `email`, `role`, `active`, `createdAt` and `deactivatedAt`,
-  oldest first.
+  `phone`, `email`, `role`, `active`, `createdAt`, `deactivatedAt`, `addedBy`
+  and `deactivatedBy`, oldest first. `addedBy` is the id of the owner who
+  added the account, or null if that wasn't recorded; `deactivatedBy` is the
+  id of the owner who made its current deactivation, or null if the account
+  is active or that wasn't recorded.
 - `POST /api/staff` with `{"name": …, "identifier": "<phone or email>"}`:
   201 `{"staff": {...}}`; 400 `invalid_json`, `invalid_name` or
   `invalid_identifier`, checked in that order; 409 `identifier_deactivated`
