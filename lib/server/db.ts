@@ -15,6 +15,7 @@ import type {
   SessionDraftPatch,
   StaffMember,
 } from "@/lib/types";
+import { amountFromDb } from "@/lib/amount";
 
 /** Recordings live under this directory (gitignored); everything else is in Postgres. */
 export const DATA_DIR =
@@ -345,7 +346,7 @@ function toInvoice(r: Row): Invoice {
     patientId: r.patientId as string,
     date: r.date as string,
     items,
-    total: r.total as number,
+    total: amountFromDb(r.total),
     paid: !!r.paid,
   };
 }
@@ -847,7 +848,7 @@ export async function finishSession(
       // session. Patient and clinic come from the session row.
       await client.query(
         `INSERT INTO invoices(id,"patientId",date,items,total,paid,clinic_id)
-         SELECT $1::text, "patientId", $2::text, $3::text, $4::double precision, 0, clinic_id
+         SELECT $1::text, "patientId", $2::text, $3::text, $4::numeric, 0, clinic_id
          FROM sessions WHERE id=$5 AND clinic_id=$6`,
         [uid("i"), clinicToday(), JSON.stringify([{ desc: "جلسة علاج طبيعي", amount: 300 }]), 300, id, clinicId],
       );
