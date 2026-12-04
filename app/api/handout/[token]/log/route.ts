@@ -38,7 +38,7 @@ export async function POST(
       if (exIdx < 0 || exIdx >= exCount) {
         return Response.json({ error: "invalid_body" }, { status: 400 });
       }
-      await h.setAdherence(day, exIdx, body.done !== false);
+      h.setAdherence(day, exIdx, body.done !== false);
       return Response.json({ ok: true, day });
     }
 
