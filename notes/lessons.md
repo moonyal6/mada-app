@@ -197,3 +197,10 @@ match nothing in a file that has `export const CLINIC`. The default (basic)
 mode `git grep 'CLINIC\b'` and `-P` both match it. Write audit greps in the
 default mode or with `-P`, and run the audit on main first to see it print
 its known hits before trusting an empty result on the branch.
+
+## Compare JSON amounts by numeric value, not text, before rewriting a row
+In 0009 (#26) the items loop rounds each item amount and rewrites the row
+only if something changed. Comparing as text would treat `250` and `250.00`
+(or `150.5` and `150.50`) as different, so rows that needed nothing would be
+rewritten in jsonb's spacing and fail the byte-identical checks (T3's i1,
+S2's ix1). Compare `new_value <> (elem -> 'amount')::numeric` instead.
