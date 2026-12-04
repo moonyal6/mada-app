@@ -27,8 +27,10 @@ export async function GET() {
  * identifier a phone or an email under the sign-in rules. The clinic and the
  * actor come from the sign-in; every other body field is ignored. Checked in
  * order: 401, 403, 400 invalid_json, invalid_name, invalid_identifier; then
- * 201 `{ staff }`, or 409 identifier_taken when the phone or email belongs
- * to any account.
+ * 201 `{ staff }`, or 409 when the phone or email belongs to any account:
+ * identifier_deactivated when every account holding it is a deactivated
+ * therapist of this clinic (reactivate it instead), otherwise
+ * identifier_taken (#69).
  */
 export async function POST(request: Request) {
   const signIn = await currentSignIn();
@@ -54,6 +56,8 @@ export async function POST(request: Request) {
     phone: identifier.kind === "phone" ? identifier.value : null,
     email: identifier.kind === "email" ? identifier.value : null,
   });
-  if (added.status !== "added") return added.status === "taken" ? refuse(409, "identifier_taken") : forbidden();
+  if (added.status === "taken") return refuse(409, "identifier_taken");
+  if (added.status === "taken_deactivated") return refuse(409, "identifier_deactivated");
+  if (added.status !== "added") return forbidden();
   return Response.json({ staff: added.staff }, { status: 201, headers: NO_STORE });
 }
