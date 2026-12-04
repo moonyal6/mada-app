@@ -16,6 +16,7 @@ import {
   type Server,
   type TestDb,
 } from "./pg/harness.mjs";
+import { CONTROL, FORMAT_ONLY, KEPT, STRIPPED, points, type RefusedCase, type StoredCase } from "./staff-name-cases";
 
 // O1–O10 of #49 (the owner adds and removes therapists), written before the
 // implementation, in a separate session, from the approved spec (v2, with the
@@ -1501,5 +1502,130 @@ describe("the owner adds and removes therapists (#49)", () => {
         });
       }),
     NO_SERVER_MS,
+  );
+
+  /* ─── #71: invisible format characters in a name ─────────────────────── */
+
+  // O11 and O12 of #71 (T3 and T4 of the approved spec v2), written before
+  // the implementation. The cases come from tests/staff-name-cases.ts, the
+  // same table T1, T2 and F16–F18 use, so the API and the founder script are
+  // held to one rule. Every name is compared by its code points.
+  //
+  // What each does on main, where normalizeStaffName only trims and refuses
+  // \p{Cc}:
+  //  - O11 is red: S1's 201 answer keeps U+202E, and E1 gets 201 instead of
+  //    400 invalid_name.
+  //  - O12 is green: the K rows are stored as today and the C rows are
+  //    refused as today.
+  //
+  // No SQL here names deactivated_at.
+
+  /** An add made by `addsAs`: its case, the id the answer gave, and the name it must be stored as. */
+  type Added = { label: string; id: string | undefined; stored: string };
+
+  /** One add through POST /api/staff, checked as 201 no-store and in SQL, the name by code points. */
+  async function addsAs(
+    s: ReturnType<typeof steps>,
+    server: Server,
+    db: Db,
+    cookie: string,
+    test: string,
+    c: StoredCase,
+  ): Promise<Added> {
+    const identifier = `${test}.${c.label.toLowerCase()}@clinic.test`;
+    const a = await addStaff(server, cookie, { name: c.typed, identifier });
+    const staff = (a.json as { staff?: Listed } | undefined)?.staff;
+    const got = shape(a);
+    s.note(
+      `${c.label} (${c.why}): POST /api/staff, the name as code points`,
+      staff === undefined ? got : { ...got, body: { staff: { ...staff, name: points(staff.name) } } },
+      {
+        status: 201,
+        body: {
+          staff: {
+            id: expect.stringMatching(/^u[0-9a-f]{12}$/),
+            name: points(c.stored),
+            phone: null,
+            email: identifier,
+            role: "therapist",
+            active: true,
+            createdAt: expect.stringMatching(ISO),
+            deactivatedAt: null,
+          },
+        },
+        "no-store": true,
+      },
+    );
+    const rows = await db.query(`SELECT name FROM staff WHERE id = $1`, [staff?.id ?? null]);
+    s.note(
+      `${c.label}: SELECT name FROM staff WHERE id = $1, as code points`,
+      rows.map((r) => points(r.name as string)),
+      [points(c.stored)],
+    );
+    return { label: c.label, id: staff?.id, stored: c.stored };
+  }
+
+  /** Every added id is in GET /api/staff with its stored name (by code points). */
+  async function listedAs(s: ReturnType<typeof steps>, server: Server, cookie: string, added: Added[]) {
+    const list = await listStaff(server, cookie);
+    s.note("GET /api/staff", { status: list.status, "no-store": noStore(list) }, { status: 200, "no-store": true });
+    const items = staffOf(list);
+    for (const x of added) {
+      const found = items.filter((item) => item.id === x.id);
+      s.note(
+        `${x.label}: GET /api/staff holds the new id, with the name as code points`,
+        found.map((item) => points(item.name)),
+        [points(x.stored)],
+      );
+    }
+  }
+
+  /** One refused add through POST /api/staff: 400 invalid_name with no-store, and the staff and memberships rows unchanged (as O2 checks). */
+  async function refusedAs(s: ReturnType<typeof steps>, server: Server, db: Db, cookie: string, test: string, c: RefusedCase) {
+    const rows = async () => ({
+      staff: await tableText(db, "staff"),
+      memberships: await db.query(`SELECT * FROM memberships ORDER BY staff_id`),
+    });
+    const before = await rows();
+    const a = await addStaff(server, cookie, { name: c.typed, identifier: `${test}.${c.label.toLowerCase()}@clinic.test` });
+    s.note(`${c.label} (${c.why}): POST /api/staff`, shape(a), refusal(400, "invalid_name"));
+    s.note(`${c.label}: the staff and memberships rows afterwards`, await rows(), before);
+  }
+
+  it(
+    "O11: POST /api/staff removes every invisible format character (\\p{Cf}) from the name before trimming, in the answer, the row and the list, and refuses a name made only of them with 400 invalid_name and no row",
+    () =>
+      withCleanup(async (defer) => {
+        // T3 of #71: S1–S7 and E1–E2.
+        // On main S1's 201 answer keeps U+202E, and E1 gets 201.
+        const db = await fixtureDb(defer, "o11");
+        const server = await startOn(db, defer);
+        const own1 = await sessionFor(db, "own1");
+
+        const s = steps();
+        const added: Added[] = [];
+        for (const c of STRIPPED) added.push(await addsAs(s, server, db, own1, "o11", c));
+        await listedAs(s, server, own1, added);
+        for (const c of FORMAT_ONLY) await refusedAs(s, server, db, own1, "o11", c);
+        s.verify();
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O12: POST /api/staff keeps marks, tatweel and an inner NBSP, trims Cc at the ends, and still refuses a control character inside with 400 invalid_name and no row",
+    () =>
+      withCleanup(async (defer) => {
+        // T4 of #71: K1–K3 and C1–C3, the controls. Green on main.
+        const db = await fixtureDb(defer, "o12");
+        const server = await startOn(db, defer);
+        const own1 = await sessionFor(db, "own1");
+
+        const s = steps();
+        for (const c of KEPT) await addsAs(s, server, db, own1, "o12", c);
+        for (const c of CONTROL) await refusedAs(s, server, db, own1, "o12", c);
+        s.verify();
+      }),
+    ONE_SERVER_MS,
   );
 });
