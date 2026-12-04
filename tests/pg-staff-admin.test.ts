@@ -188,6 +188,8 @@ const listed = (id: string) => {
     active: true,
     createdAt: CREATED_AT,
     deactivatedAt: null,
+    addedBy: null,
+    deactivatedBy: null,
   };
 };
 
@@ -349,6 +351,8 @@ type Listed = {
   active: boolean;
   createdAt: string;
   deactivatedAt: string | null;
+  addedBy: string | null;
+  deactivatedBy: string | null;
 };
 
 const addStaff = (server: Server, cookie: string | null, body: unknown) => call(server, "POST", "/api/staff", cookie, body);
@@ -615,6 +619,8 @@ describe("the owner adds and removes therapists (#49)", () => {
               active: true,
               createdAt: expect.stringMatching(ISO),
               deactivatedAt: null,
+              addedBy: "own1",
+              deactivatedBy: null,
             },
           },
           "no-store": true,
@@ -634,6 +640,8 @@ describe("the owner adds and removes therapists (#49)", () => {
               active: true,
               createdAt: expect.stringMatching(ISO),
               deactivatedAt: null,
+              addedBy: "own1",
+              deactivatedBy: null,
             },
           },
           "no-store": true,
@@ -982,7 +990,12 @@ describe("the owner adds and removes therapists (#49)", () => {
         ).toEqual({
           status: 200,
           "no-store": true,
-          th1: { ...listed("th1"), active: false, deactivatedAt: expectedAt?.at ?? "th1's membership is gone" },
+          th1: {
+            ...listed("th1"),
+            active: false,
+            deactivatedAt: expectedAt?.at ?? "th1's membership is gone",
+            deactivatedBy: "own1",
+          },
         });
 
         const [membership] = await db.query(
@@ -1558,6 +1571,8 @@ describe("the owner adds and removes therapists (#49)", () => {
             active: true,
             createdAt: expect.stringMatching(ISO),
             deactivatedAt: null,
+            addedBy: "own1",
+            deactivatedBy: null,
           },
         },
         "no-store": true,
@@ -2329,6 +2344,755 @@ describe("the owner adds and removes therapists (#49)", () => {
         ).toEqual({
           "b1's deactivated_at is set": [true],
           "staff_reactivate exists": true,
+        });
+      }),
+    NO_SERVER_MS,
+  );
+
+  /* ─── #70: who added and who deactivated an account ──────────────────── */
+
+  // O22–O28 of #70 (the approved spec v2, with the approval's amendments),
+  // written before the implementation, in a separate session. PR 70-0 ships
+  // them with no app code and no migration, so each is red on main by design,
+  // until 70a merges. The API shape changes with them: `Listed`, `listed()`,
+  // O1's N and E, O5's th1 and `addsAs` gain `addedBy` and `deactivatedBy`.
+  //
+  // What each new or edited test does on main, where neither
+  // 0011_staff_events.sql nor staff_events exists and GET /api/staff has no
+  // addedBy or deactivatedBy:
+  //  - O1: own1's first 201 (N) has no addedBy or deactivatedBy key.
+  //  - O5: the deactivation passes; th1's list item has no deactivatedBy.
+  //  - O11, O12: the first add's 201 has no new keys (O12 was green on main
+  //    and turns red here).
+  //  - O13: steps (1) to (8) pass; (9)'s th1 differs from listed("th1"),
+  //    which now carries addedBy and deactivatedBy.
+  //  - O22: the refusals pass; (3)'s 201 has no addedBy or deactivatedBy key.
+  //  - O23: the refusals and the deactivations pass; (6)'s list items have no
+  //    new keys.
+  //  - O24: (1) to (3) pass; (4)'s list item has no new keys.
+  //  - O25, O26: to_regclass('public.staff_events') is NULL.
+  //  - O27: all three old bodies are found in 0008 and 0010; staff_add's
+  //    prosrc holds its two new lines 0 times.
+  //  - O28: (a)'s 0001–0010 control passes, then reading
+  //    migrations/0011_staff_events.sql throws ENOENT.
+  //
+  // In O22–O24 every HTTP answer is asserted before any SQL that names
+  // staff_events; O25–O28 are SQL-first by design. Times stay text and are
+  // compared in SQL. No test here asks for a login code.
+
+  /** Every staff_events row, as admin, in id order. */
+  const eventsOf = (db: Db) => db.query(`SELECT clinic_id, staff_id, kind, actor_id FROM staff_events ORDER BY id`);
+
+  /**
+   * The body of the last `CREATE [OR REPLACE] FUNCTION public.<name>(` in a
+   * migration file: the text after the next `AS $$`, up to the next `\n$$;`.
+   * Throws when there is no such header, or no `AS $$` or `\n$$;` after it.
+   */
+  function functionBody(file: string, name: string): string {
+    const text = readMigration(file);
+    const headers = [...text.matchAll(new RegExp("^CREATE(?: OR REPLACE)? FUNCTION public\\." + name + "\\(", "gm"))];
+    const header = headers.at(-1);
+    if (header?.index === undefined) {
+      throw new Error(`functionBody: migrations/${file} has no CREATE FUNCTION public.${name}( line`);
+    }
+    const open = text.indexOf("AS $$", header.index);
+    if (open === -1) {
+      throw new Error(`functionBody: migrations/${file} has no AS $$ after the last public.${name} header`);
+    }
+    const start = open + "AS $$".length;
+    const close = text.indexOf("\n$$;", start);
+    if (close === -1) {
+      throw new Error(`functionBody: migrations/${file} has no closing $$; for public.${name}`);
+    }
+    return text.slice(start, close);
+  }
+
+  /** The two lines 0011 adds to each function, trimmed. */
+  const ADDED_LINES: Record<"staff_add" | "staff_deactivate" | "staff_reactivate", [string, string]> = {
+    staff_add: [
+      "INSERT INTO public.staff_events(clinic_id, staff_id, kind, actor_id, at)",
+      "VALUES (p_clinic_id, p_staff_id, 'added', p_actor_id, v_at::timestamptz);",
+    ],
+    staff_deactivate: [
+      "INSERT INTO public.staff_events(clinic_id, staff_id, kind, actor_id, at)",
+      "VALUES (p_clinic_id, p_staff_id, 'deactivated', p_actor_id, v_now);",
+    ],
+    staff_reactivate: [
+      "INSERT INTO public.staff_events(clinic_id, staff_id, kind, actor_id, at)",
+      "VALUES (p_clinic_id, p_staff_id, 'reactivated', p_actor_id, v_now);",
+    ],
+  };
+
+  it(
+    "O22: an add records the owner who made it, never an actor from the body; refusals record nothing; the 201 and the list carry addedBy, and the event's time is the account's createdAt",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "each add stores the acting owner's id" (D3, D6).
+        // On main the refusals pass; (3)'s 201 has no addedBy or
+        // deactivatedBy key.
+        const db = await fixtureDb(defer, "o22");
+        const server = await startOn(db, defer);
+
+        // (1)
+        const own1 = await sessionFor(db, "own1");
+        const own1b = await sessionFor(db, "own1b");
+        const th1 = await sessionFor(db, "th1");
+
+        // (2) Refusals.
+        expect(shape(await addStaff(server, own1, "x")), '(2) own1: POST /api/staff "x"').toEqual(refusal(400, "invalid_json"));
+        expect(
+          shape(await addStaff(server, own1, { name: "   ", identifier: "+966500002201" })),
+          '(2) own1: POST /api/staff, name "   "',
+        ).toEqual(refusal(400, "invalid_name"));
+        expect(
+          shape(await addStaff(server, own1, { name: "د. سعد", identifier: TH1_PHONE })),
+          "(2) own1: POST /api/staff, th1's phone",
+        ).toEqual(refusal(409, "identifier_taken"));
+        expect(
+          shape(await addStaff(server, th1, { name: "د. نوال", identifier: "+966500002203" })),
+          "(2) th1: POST /api/staff with a valid body",
+        ).toEqual(FORBIDDEN);
+
+        // (3) own1 adds N; the body names other actors, ids and a clinic.
+        const first = await addStaff(server, own1, {
+          name: "د. نورة السبيعي",
+          identifier: "+966500002202",
+          actorId: "own1b",
+          addedBy: "own1b",
+          staffId: "own1b",
+          clinicId: "c2",
+        });
+        expect(shape(first), "(3) own1: POST /api/staff (N), with actorId, addedBy, staffId and clinicId in the body").toEqual({
+          status: 201,
+          body: {
+            staff: {
+              id: expect.stringMatching(/^u[0-9a-f]{12}$/),
+              name: "د. نورة السبيعي",
+              phone: "+966500002202",
+              email: null,
+              role: "therapist",
+              active: true,
+              createdAt: expect.stringMatching(ISO),
+              deactivatedAt: null,
+              addedBy: "own1",
+              deactivatedBy: null,
+            },
+          },
+          "no-store": true,
+        });
+        const N = (first.json as { staff: Listed }).staff;
+
+        // (4) own1b adds E; the body names own1.
+        const second = await addStaff(server, own1b, { name: "د. هدى القحطاني", identifier: "huda.q@clinic.test", addedBy: "own1" });
+        expect(shape(second), "(4) own1b: POST /api/staff (E), with addedBy own1 in the body").toEqual({
+          status: 201,
+          body: {
+            staff: {
+              id: expect.stringMatching(/^u[0-9a-f]{12}$/),
+              name: "د. هدى القحطاني",
+              phone: null,
+              email: "huda.q@clinic.test",
+              role: "therapist",
+              active: true,
+              createdAt: expect.stringMatching(ISO),
+              deactivatedAt: null,
+              addedBy: "own1b",
+              deactivatedBy: null,
+            },
+          },
+          "no-store": true,
+        });
+        const E = (second.json as { staff: Listed }).staff;
+
+        // (5) The list, keyed by id.
+        const list = await listStaff(server, own1);
+        expect(
+          {
+            status: list.status,
+            "no-store": noStore(list),
+            "by id": Object.fromEntries(staffOf(list).map((x) => [x.id, x])),
+          },
+          `(5) own1: GET /api/staff ${JSON.stringify(told(list))}`,
+        ).toEqual({
+          status: 200,
+          "no-store": true,
+          "by id": {
+            own1: listed("own1"),
+            own1b: listed("own1b"),
+            th1: listed("th1"),
+            th1b: listed("th1b"),
+            [N.id]: N,
+            [E.id]: E,
+          },
+        });
+
+        // (6) Only now, SQL that names staff_events.
+        expect(
+          {
+            events: await eventsOf(db),
+            "at = createdAt": await db.query(
+              `SELECT e.staff_id, e.at = m."createdAt"::timestamptz AS same
+               FROM staff_events e JOIN memberships m ON m.staff_id = e.staff_id AND m.clinic_id = e.clinic_id
+               ORDER BY e.id`,
+            ),
+          },
+          "(6) the events, in SQL",
+        ).toEqual({
+          events: [
+            { clinic_id: "c1", staff_id: N.id, kind: "added", actor_id: "own1" },
+            { clinic_id: "c1", staff_id: E.id, kind: "added", actor_id: "own1b" },
+          ],
+          "at = createdAt": [
+            { staff_id: N.id, same: true },
+            { staff_id: E.id, same: true },
+          ],
+        });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O23: a deactivation records the owner who made it at exactly deactivated_at, never an actor from the body; refusals and an `already` record nothing; the list carries deactivatedBy",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "each deactivation stores the acting owner's id next to
+        // deactivated_at" (D3, D6).
+        // On main the refusals and the deactivations pass; (6)'s list items
+        // have no new keys.
+        const db = await fixtureDb(defer, "o23");
+        const server = await startOn(db, defer);
+
+        // (1)
+        const own1 = await sessionFor(db, "own1");
+        const own1b = await sessionFor(db, "own1b");
+        const th1 = await sessionFor(db, "th1");
+
+        // (2) Refusals.
+        expect(shape(await deactivate(server, own1, "own1b")), "(2) own1: POST /api/staff/own1b/deactivate").toEqual(
+          refusal(409, "not_therapist"),
+        );
+        expect(shape(await deactivate(server, own1, "th2")), "(2) own1: POST /api/staff/th2/deactivate").toEqual(
+          refusal(404, "not_found"),
+        );
+        expect(shape(await deactivate(server, th1, "th1b")), "(2) th1: POST /api/staff/th1b/deactivate").toEqual(FORBIDDEN);
+
+        // (3) own1 deactivates th1, with a body naming own1b.
+        const t0 = await dbClock(db);
+        const off = await call(server, "POST", "/api/staff/th1/deactivate", own1, { actorId: "own1b" });
+        const t1 = await dbClock(db);
+        expect(plain(off), '(3) own1: POST /api/staff/th1/deactivate with body {"actorId":"own1b"}').toEqual(DEACTIVATED);
+
+        // (4), (5)
+        expect(plain(await deactivate(server, own1b, "th1b")), "(4) own1b: POST /api/staff/th1b/deactivate").toEqual(DEACTIVATED);
+        expect(plain(await deactivate(server, own1, "th1")), "(5) own1: POST /api/staff/th1/deactivate again").toEqual(DEACTIVATED);
+
+        // (6) deactivated_at in the API's format, then the list.
+        const at = Object.fromEntries(
+          (
+            await db.query(
+              `SELECT staff_id, to_char(deactivated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at
+               FROM memberships WHERE staff_id IN ('th1', 'th1b')`,
+            )
+          ).map((r) => [r.staff_id as string, r.at as string | null]),
+        );
+        const list = await listStaff(server, own1);
+        const items = staffOf(list);
+        expect(
+          { status: list.status, th1: items.find((x) => x.id === "th1"), th1b: items.find((x) => x.id === "th1b") },
+          `(6) own1: GET /api/staff ${JSON.stringify(told(list))}`,
+        ).toEqual({
+          status: 200,
+          th1: { ...listed("th1"), active: false, deactivatedAt: at.th1 ?? "th1's membership is gone", deactivatedBy: "own1" },
+          th1b: { ...listed("th1b"), active: false, deactivatedAt: at.th1b ?? "th1b's membership is gone", deactivatedBy: "own1b" },
+        });
+
+        // (7) Only now, SQL that names staff_events. t0 and t1 stay text.
+        expect(
+          {
+            events: await eventsOf(db),
+            "at = deactivated_at": await db.query(
+              `SELECT e.staff_id, e.at = m.deactivated_at AS same
+               FROM staff_events e JOIN memberships m ON m.staff_id = e.staff_id AND m.clinic_id = e.clinic_id
+               ORDER BY e.id`,
+            ),
+            "th1's at in [t0, t1]": (
+              await db.query(
+                `SELECT at BETWEEN $1::timestamptz AND $2::timestamptz AS inside FROM staff_events WHERE staff_id = 'th1' ORDER BY id`,
+                [t0, t1],
+              )
+            ).map((r) => r.inside),
+          },
+          `(7) the events, in SQL (t0 ${t0}, t1 ${t1})`,
+        ).toEqual({
+          events: [
+            { clinic_id: "c1", staff_id: "th1", kind: "deactivated", actor_id: "own1" },
+            { clinic_id: "c1", staff_id: "th1b", kind: "deactivated", actor_id: "own1b" },
+          ],
+          "at = deactivated_at": [
+            { staff_id: "th1", same: true },
+            { staff_id: "th1b", same: true },
+          ],
+          "th1's at in [t0, t1]": [true],
+        });
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O24: a deactivate–reactivate cycle keeps every event, and the list shows only the current deactivation's owner: none while active, none for a deactivation made by hand",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "each deactivation stores the acting owner's id" and "the
+        // owner sees it on /staff" (D1, D6).
+        // On main (1) to (3) pass; (4)'s list item has no new keys.
+        const db = await fixtureDb(defer, "o24");
+        const server = await startOn(db, defer);
+        const own1 = await sessionFor(db, "own1");
+        const own1b = await sessionFor(db, "own1b");
+
+        /** One call between two clock readings: its answer and its window. */
+        const windowed = async (run: () => Promise<Answer>) => {
+          const lo = await dbClock(db);
+          const answer = await run();
+          const hi = await dbClock(db);
+          return { answer: plain(answer), window: [lo, hi] as const };
+        };
+        const th1Of = async () => {
+          const list = await listStaff(server, own1);
+          return { status: list.status, th1: staffOf(list).find((x) => x.id === "th1") };
+        };
+
+        // (1)–(3)
+        const a = await windowed(() => deactivate(server, own1, "th1"));
+        expect(a.answer, "(1) own1: POST /api/staff/th1/deactivate").toEqual(DEACTIVATED);
+        const b = await windowed(() => reactivate(server, own1b, "th1"));
+        expect(b.answer, "(2) own1b: POST /api/staff/th1/reactivate").toEqual(DEACTIVATED);
+        expect(plain(await reactivate(server, own1b, "th1")), "(3) own1b: POST /api/staff/th1/reactivate again (already)").toEqual(
+          DEACTIVATED,
+        );
+
+        // (4) Active: no stale actor.
+        expect(await th1Of(), "(4) own1: GET /api/staff, th1").toEqual({ status: 200, th1: listed("th1") });
+
+        // (5), (6)
+        const c = await windowed(() => deactivate(server, own1b, "th1"));
+        expect(c.answer, "(5) own1b: POST /api/staff/th1/deactivate").toEqual(DEACTIVATED);
+        const sixth = await th1Of();
+        expect(
+          { status: sixth.status, active: sixth.th1?.active, deactivatedBy: sixth.th1?.deactivatedBy },
+          "(6) own1: GET /api/staff, th1's active and deactivatedBy",
+        ).toEqual({ status: 200, active: false, deactivatedBy: "own1b" });
+
+        // (7) own1 reactivates; then a deactivation made by hand.
+        const d = await windowed(() => reactivate(server, own1, "th1"));
+        expect(d.answer, "(7) own1: POST /api/staff/th1/reactivate").toEqual(DEACTIVATED);
+        await db.query(`UPDATE memberships SET deactivated_at = now() WHERE staff_id = 'th1'`);
+
+        // (8)
+        const eighth = await th1Of();
+        expect(
+          {
+            status: eighth.status,
+            active: eighth.th1?.active,
+            deactivatedBy: eighth.th1?.deactivatedBy,
+            addedBy: eighth.th1?.addedBy,
+          },
+          "(8) own1: GET /api/staff after a deactivation made by hand, th1's active, deactivatedBy and addedBy",
+        ).toEqual({ status: 200, active: false, deactivatedBy: null, addedBy: null });
+
+        // (9) Only now, SQL that names staff_events: the kinds and actors
+        // first, then the windows, then the total.
+        expect(
+          await db.query(`SELECT kind, actor_id FROM staff_events WHERE staff_id = 'th1' ORDER BY id`),
+          "(9) th1's events in id order",
+        ).toEqual([
+          { kind: "deactivated", actor_id: "own1" },
+          { kind: "reactivated", actor_id: "own1b" },
+          { kind: "deactivated", actor_id: "own1b" },
+          { kind: "reactivated", actor_id: "own1" },
+        ]);
+        const windows = { ta: a.window, tb: b.window, tc: c.window, td: d.window };
+        const inside: Record<string, unknown> = {};
+        let offset = 0;
+        for (const [label, [lo, hi]] of Object.entries(windows)) {
+          const [row] = await db.query(
+            `SELECT at BETWEEN $1::timestamptz AND $2::timestamptz AS inside
+             FROM staff_events WHERE staff_id = 'th1' ORDER BY id OFFSET $3 LIMIT 1`,
+            [lo, hi, offset++],
+          );
+          inside[`event ${offset} at in ${label} [${lo}, ${hi}]`] = row?.inside ?? "no such event";
+        }
+        expect(inside, "(9) each event's at in its own window").toEqual(
+          Object.fromEntries(Object.keys(inside).map((k) => [k, true])),
+        );
+        expect(
+          (await db.query(`SELECT count(*)::int AS n FROM staff_events`))[0].n,
+          "(9) count(*) FROM staff_events: none for (3) or for the change made by hand",
+        ).toBe(4);
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O25: only a successful call by an active owner of the clinic writes an event: every refusal, taken, taken_deactivated, 22023 and already writes none",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "written inside the functions, from the checked actor"
+        // (D3). Direct calls as mada_app with no clinic context.
+        // On main to_regclass('public.staff_events') is NULL.
+        const db = await fixtureDb(defer, "o25");
+
+        // (0)
+        expect(
+          (await db.query(`SELECT to_regclass('public.staff_events')::text AS t`))[0].t,
+          "(0) to_regclass('public.staff_events')",
+        ).not.toBeNull();
+        await db.query(`UPDATE memberships SET deactivated_at = now() WHERE staff_id IN ('own1b', 'th1b')`);
+
+        const add = (clinic: string, actor: string, id: string, name: string | null, phone: string | null) =>
+          outcome(db.url, ADD, [clinic, actor, id, name, phone, null]);
+        const off = (clinic: string, actor: string, id: string) => outcome(db.url, DEACTIVATE, [clinic, actor, id]);
+        const on = (clinic: string, actor: string, id: string) => outcome(db.url, REACTIVATE, [clinic, actor, id]);
+
+        // (1)
+        expect(
+          {
+            "staff_add, actor th1": await add("c1", "th1", "u_o25a", "اسم", "+966500002511"),
+            "staff_add, own2 for c1": await add("c1", "own2", "u_o25b", "اسم", "+966500002512"),
+            "staff_add, own1b (deactivated)": await add("c1", "own1b", "u_o25c", "اسم", "+966500002513"),
+            "staff_add, own1 with th1's phone": await add("c1", "own1", "u_o25d", "اسم", TH1_PHONE),
+            "staff_add, own1 with th1b's phone": await add("c1", "own1", "u_o25e", "اسم", TH1B_PHONE),
+            "staff_add, a NULL name": await add("c1", "own1", "u_o25f", null, "+966500002514"),
+          },
+          `(1) staff_add as ${APP_ROLE}, no clinic context`,
+        ).toEqual({
+          "staff_add, actor th1": "forbidden",
+          "staff_add, own2 for c1": "forbidden",
+          "staff_add, own1b (deactivated)": "forbidden",
+          "staff_add, own1 with th1's phone": "taken",
+          "staff_add, own1 with th1b's phone": "taken_deactivated",
+          "staff_add, a NULL name": failsWith("22023"),
+        });
+
+        // (2)
+        expect(
+          {
+            "staff_deactivate('c1', 'th1', 'th1b')": await off("c1", "th1", "th1b"),
+            "staff_deactivate('c1', 'own2', 'th1')": await off("c1", "own2", "th1"),
+            "staff_deactivate('c1', 'own1', 'th2')": await off("c1", "own1", "th2"),
+            "staff_deactivate('c1', 'own1', 'own1b')": await off("c1", "own1", "own1b"),
+            "staff_deactivate('c1', 'own1', 'th1b')": await off("c1", "own1", "th1b"),
+          },
+          `(2) staff_deactivate as ${APP_ROLE}, no clinic context`,
+        ).toEqual({
+          "staff_deactivate('c1', 'th1', 'th1b')": "forbidden",
+          "staff_deactivate('c1', 'own2', 'th1')": "forbidden",
+          "staff_deactivate('c1', 'own1', 'th2')": "not_found",
+          "staff_deactivate('c1', 'own1', 'own1b')": "not_therapist",
+          "staff_deactivate('c1', 'own1', 'th1b')": "already",
+        });
+
+        // (3)
+        expect(
+          {
+            "staff_reactivate('c1', 'th1', 'th1b')": await on("c1", "th1", "th1b"),
+            "staff_reactivate('c1', 'own1b', 'th1b')": await on("c1", "own1b", "th1b"),
+            "staff_reactivate('c1', 'own1', 'th2')": await on("c1", "own1", "th2"),
+            "staff_reactivate('c1', 'own1', 'own1')": await on("c1", "own1", "own1"),
+            "staff_reactivate('c1', 'own1', 'th1')": await on("c1", "own1", "th1"),
+          },
+          `(3) staff_reactivate as ${APP_ROLE}, no clinic context`,
+        ).toEqual({
+          "staff_reactivate('c1', 'th1', 'th1b')": "forbidden",
+          "staff_reactivate('c1', 'own1b', 'th1b')": "forbidden",
+          "staff_reactivate('c1', 'own1', 'th2')": "not_found",
+          "staff_reactivate('c1', 'own1', 'own1')": "not_therapist",
+          "staff_reactivate('c1', 'own1', 'th1')": "already",
+        });
+
+        // (4)
+        expect(await tableText(db, "staff_events"), "(4) staff_events after (1)–(3)").toEqual([]);
+
+        // (5) The successes.
+        expect(
+          [
+            await add("c1", "own1", "u_o25", "اسم", "+966500002501"),
+            await off("c1", "own1", "u_o25"),
+            await on("c1", "own1", "u_o25"),
+            await off("c2", "own2", "th2"),
+          ],
+          "(5) staff_add, staff_deactivate and staff_reactivate of u_o25 as own1, then staff_deactivate('c2', 'own2', 'th2')",
+        ).toEqual(["added", "deactivated", "reactivated", "deactivated"]);
+        expect(await eventsOf(db), "(5) the events").toEqual([
+          { clinic_id: "c1", staff_id: "u_o25", kind: "added", actor_id: "own1" },
+          { clinic_id: "c1", staff_id: "u_o25", kind: "deactivated", actor_id: "own1" },
+          { clinic_id: "c1", staff_id: "u_o25", kind: "reactivated", actor_id: "own1" },
+          { clinic_id: "c2", staff_id: "th2", kind: "deactivated", actor_id: "own2" },
+        ]);
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O26: mada_app reads only its clinic's events and can't insert, update, delete or truncate them; the table refuses an unknown kind, an actor or account outside the clinic, and a NULL actor",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "the owner sees it" and "migration safety" (D2, D4).
+        // On main to_regclass('public.staff_events') is NULL.
+        const db = await fixtureDb(defer, "o26");
+
+        // (a)
+        expect(
+          (await db.query(`SELECT to_regclass('public.staff_events')::text AS t`))[0].t,
+          "(a) to_regclass('public.staff_events')",
+        ).not.toBeNull();
+        await db.query(
+          `INSERT INTO staff_events(clinic_id, staff_id, kind, actor_id, at)
+           VALUES ('c1', 'th1', 'deactivated', 'own1', now()), ('c1', 'th1b', 'added', 'own1b', now()),
+                  ('c2', 'th2', 'deactivated', 'own2', now())`,
+        );
+
+        /** One statement as mada_app, in a transaction with app.clinic_id set (or not). */
+        const asApp = async (clinic: string | null, sql: string): Promise<Row[]> => {
+          const client = new pg.Client({ connectionString: db.url });
+          await client.connect();
+          try {
+            await client.query("BEGIN");
+            if (clinic !== null) await client.query(`SELECT set_config('app.clinic_id', $1, true)`, [clinic]);
+            const rows = (await client.query(sql)).rows as Row[];
+            await client.query("COMMIT");
+            return rows;
+          } catch (e) {
+            await client.query("ROLLBACK").catch(() => {});
+            throw e;
+          } finally {
+            await client.end();
+          }
+        };
+        const SELECT_EVENTS = `SELECT staff_id, kind, actor_id FROM staff_events ORDER BY id`;
+
+        // (b)
+        expect(
+          { c1: await asApp("c1", SELECT_EVENTS), c2: await asApp("c2", SELECT_EVENTS), "no context": await asApp(null, SELECT_EVENTS) },
+          `(b) ${APP_ROLE} selects staff_events`,
+        ).toEqual({
+          c1: [
+            { staff_id: "th1", kind: "deactivated", actor_id: "own1" },
+            { staff_id: "th1b", kind: "added", actor_id: "own1b" },
+          ],
+          c2: [{ staff_id: "th2", kind: "deactivated", actor_id: "own2" }],
+          "no context": [],
+        });
+
+        // (c)
+        const before = await tableText(db, "staff_events");
+        const codeOf = async (sql: string) => (await pgError(() => asApp("c1", sql)))?.code ?? "succeeded";
+        expect(
+          {
+            INSERT: await codeOf(
+              `INSERT INTO staff_events(clinic_id, staff_id, kind, actor_id, at) VALUES ('c1', 'th1', 'added', 'own1', now())`,
+            ),
+            UPDATE: await codeOf(`UPDATE staff_events SET actor_id = 'own1b'`),
+            DELETE: await codeOf(`DELETE FROM staff_events`),
+            TRUNCATE: await codeOf(`TRUNCATE staff_events`),
+            staff_events: await tableText(db, "staff_events"),
+          },
+          `(c) ${APP_ROLE} in c1 writes to staff_events`,
+        ).toEqual({ INSERT: "42501", UPDATE: "42501", DELETE: "42501", TRUNCATE: "42501", staff_events: before });
+
+        // (d) As admin.
+        const refused = async (clinic: string, staff: string, kind: string, actor: string | null) => {
+          const err = await pgError(() =>
+            db.query(`INSERT INTO staff_events(clinic_id, staff_id, kind, actor_id, at) VALUES ($1, $2, $3, $4, now())`, [
+              clinic,
+              staff,
+              kind,
+              actor,
+            ]),
+          );
+          return err === null ? "inserted" : { code: err.code, constraint: err.constraint ?? null };
+        };
+        expect(
+          {
+            "kind 'renamed'": await refused("c1", "th1", "renamed", "own1"),
+            "actor own2 in c1": await refused("c1", "th1", "added", "own2"),
+            "staff th2 in c1": await refused("c1", "th2", "added", "own1"),
+            "a NULL actor": await refused("c1", "th1", "added", null),
+          },
+          "(d) admin inserts bad rows",
+        ).toEqual({
+          "kind 'renamed'": { code: "23514", constraint: "staff_events_kind_check" },
+          "actor own2 in c1": { code: "23503", constraint: "staff_events_actor_fkey" },
+          "staff th2 in c1": { code: "23503", constraint: "staff_events_membership_fkey" },
+          "a NULL actor": { code: "23502", constraint: null },
+        });
+
+        // (e) On this copy only: every policy replaced by an open one, so
+        // (b)'s c1 select can fail.
+        for (const { policyname } of await db.query(
+          `SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = 'staff_events'`,
+        )) {
+          await db.query(`DROP POLICY ${quoteIdent(policyname as string)} ON staff_events`);
+        }
+        await db.query(`CREATE POLICY o26_open ON staff_events FOR ALL USING (true)`);
+        expect(await asApp("c1", SELECT_EVENTS), "(e) c1's select with every policy replaced by o26_open").toEqual([
+          { staff_id: "th1", kind: "deactivated", actor_id: "own1" },
+          { staff_id: "th1b", kind: "added", actor_id: "own1b" },
+          { staff_id: "th2", kind: "deactivated", actor_id: "own2" },
+        ]);
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O27: 0011's staff_add, staff_deactivate and staff_reactivate are the previous bodies line for line, plus only their two ADDED_LINES, immediately before the success RETURN",
+    () =>
+      withCleanup(async (defer) => {
+        // Done-when "written inside the functions, from the checked actor"
+        // (D8). No server of its own: this reads the catalog of a template
+        // copy and the migration files.
+        // On main all three old bodies are found; staff_add's prosrc holds
+        // its two new lines 0 times.
+        const db = await copyOf(await migratedTemplate(), "o27");
+        defer(db.drop);
+
+        const linesOf = (body: string) =>
+          body
+            .split("\n")
+            .map((l) => l.trim())
+            .filter((l) => l !== "");
+        const functions = [
+          { name: "staff_add", file: "0010_reactivate_staff.sql", signature: "public.staff_add(text,text,text,text,text,text)", result: "added" },
+          { name: "staff_deactivate", file: "0008_manage_staff.sql", signature: "public.staff_deactivate(text,text,text)", result: "deactivated" },
+          { name: "staff_reactivate", file: "0010_reactivate_staff.sql", signature: "public.staff_reactivate(text,text,text)", result: "reactivated" },
+        ] as const;
+        // Every old body first: functionBody throws if one is missing.
+        const oldBodies = functions.map((f) => linesOf(functionBody(f.file, f.name)));
+
+        for (const [i, f] of functions.entries()) {
+          const [row] = await db.query(`SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure($1)`, [f.signature]);
+          const src = (row?.prosrc as string | null | undefined) ?? "";
+          const now = linesOf(src);
+          const [first, second] = ADDED_LINES[f.name];
+          const at = now.flatMap((l, j) => (l === first && now[j + 1] === second ? [j] : []));
+          expect(
+            {
+              "times the two lines appear together": at.length,
+              "times the first line appears": now.filter((l) => l === first).length,
+              "times the second line appears": now.filter((l) => l === second).length,
+              "the line after them": at.length === 1 ? (now[at[0] + 2] ?? null) : null,
+            },
+            `${f.name}: its two ADDED_LINES in prosrc: ${src}`,
+          ).toEqual({
+            "times the two lines appear together": 1,
+            "times the first line appears": 1,
+            "times the second line appears": 1,
+            "the line after them": `RETURN '${f.result}';`,
+          });
+          const rest = [...now.slice(0, at[0]), ...now.slice(at[0] + 2)];
+          expect(rest, `${f.name}: prosrc without its two ADDED_LINES, against migrations/${f.file}`).toEqual(oldBodies[i]);
+          expect(
+            {
+              "contains public.staff_events": src.includes("public.staff_events"),
+              "has FROM, JOIN, INTO or UPDATE followed directly by a bare staff_events": /\b(?:from|join|into|update)\s+"?staff_events\b/i.test(
+                src,
+              ),
+            },
+            `${f.name}: staff_events is schema-qualified`,
+          ).toEqual({
+            "contains public.staff_events": true,
+            "has FROM, JOIN, INTO or UPDATE followed directly by a bare staff_events": false,
+          });
+        }
+      }),
+    ONE_SERVER_MS,
+  );
+
+  it(
+    "O28: 0011_staff_events.sql refuses a migrating role that is neither superuser nor BYPASSRLS with P0001 and changes nothing, and under a BYPASSRLS owner it applies, writes no event, leaves memberships as they were, and turns on ENABLE and FORCE ROW LEVEL SECURITY",
+    () =>
+      withCleanup(async (defer) => {
+        // No server. Migration safety (D2, D4), O21's pattern.
+        // On main the control in (a) passes, then reading
+        // migrations/0011_staff_events.sql throws ENOENT.
+        const before = [
+          "0001_init.sql",
+          "0002_clinics.sql",
+          "0003_rls.sql",
+          "0004_staff.sql",
+          "0005_login_codes.sql",
+          "0006_auth_sessions.sql",
+          "0007_session_staff.sql",
+          "0008_manage_staff.sql",
+          "0009_invoice_amounts.sql",
+          "0010_reactivate_staff.sql",
+        ];
+        const eventsMigration = "0011_staff_events.sql";
+        const adminUrl = testDatabaseUrl();
+
+        // (a) An owner that loses BYPASSRLS after 0010.
+        const a = await dbOwnedByNewRole(defer, "LOGIN NOSUPERUSER BYPASSRLS");
+        expect(await applyEach(a.url, before), `(a) control: 0001–0010 as ${a.role}`).toEqual(applied(before));
+        await runOn(adminUrl, `ALTER ROLE ${a.role} NOBYPASSRLS`);
+        const eventsSql = readMigration(eventsMigration);
+        const refused = await pgError(() => applyAs(a.url, eventsSql));
+        const message = refused?.message ?? "";
+        const [addFn] = await a.db.query(
+          `SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public.staff_add(text,text,text,text,text,text)')`,
+        );
+        expect(
+          {
+            code: refused?.code ?? null,
+            "message matches /superuser/i": /superuser/i.test(message),
+            "message matches /BYPASSRLS/i": /BYPASSRLS/i.test(message),
+            "message contains the role's name": message.includes(a.role),
+            "message contains staff_events": message.includes("staff_events"),
+            "message contains staff_add": message.includes("staff_add"),
+            "to_regclass('public.staff_events')": (await a.db.query(`SELECT to_regclass('public.staff_events')::text AS t`))[0].t,
+            "staff_add's prosrc contains staff_events": String(addFn?.prosrc ?? "").includes("staff_events"),
+          },
+          `(a) ${eventsMigration} as ${a.role}: ${refused === null ? "applied" : message}`,
+        ).toEqual({
+          code: "P0001",
+          "message matches /superuser/i": true,
+          "message matches /BYPASSRLS/i": true,
+          "message contains the role's name": true,
+          "message contains staff_events": true,
+          "message contains staff_add": true,
+          "to_regclass('public.staff_events')": null,
+          "staff_add's prosrc contains staff_events": false,
+        });
+
+        // (b) A BYPASSRLS owner, with a deactivated therapist and an owner
+        // already in c1.
+        const b = await dbOwnedByNewRole(defer, "LOGIN NOSUPERUSER BYPASSRLS");
+        expect(await applyEach(b.url, before), `(b) 0001–0010 as ${b.role}`).toEqual(applied(before));
+        await b.db.query(
+          `INSERT INTO staff(id, name, phone, email, "createdAt")
+           VALUES ('b1', 'حساب قائم', '+966500001001', NULL, $1), ('o1', 'مالك قائم', '+966500001002', NULL, $1)`,
+          [CREATED_AT],
+        );
+        await b.db.query(
+          `INSERT INTO memberships(staff_id, clinic_id, role, "createdAt", deactivated_at)
+           VALUES ('b1', 'c1', 'therapist', $1, now()), ('o1', 'c1', 'owner', $1, NULL)`,
+          [CREATED_AT],
+        );
+        const membershipsBefore = await tableText(b.db, "memberships");
+        expect(await applyEach(b.url, [eventsMigration]), `(b) ${eventsMigration} as ${b.role}`).toEqual(applied([eventsMigration]));
+        const [rls] = await b.db.query(
+          `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = to_regclass('public.staff_events')`,
+        );
+        expect(
+          {
+            "count(*) FROM staff_events": (await b.db.query(`SELECT count(*)::int AS n FROM staff_events`))[0].n,
+            memberships: await tableText(b.db, "memberships"),
+            "staff_events relrowsecurity, relforcerowsecurity": rls ?? null,
+          },
+          `(b) after ${eventsMigration}`,
+        ).toEqual({
+          "count(*) FROM staff_events": 0,
+          memberships: membershipsBefore,
+          "staff_events relrowsecurity, relforcerowsecurity": { relrowsecurity: true, relforcerowsecurity: true },
         });
       }),
     NO_SERVER_MS,

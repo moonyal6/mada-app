@@ -629,6 +629,10 @@ describe("row-level security (#10)", () => {
             "public.clinics": "SELECT",
             "public.staff": "SELECT",
             "public.memberships": "SELECT",
+            // 0011_staff_events.sql (#70, PR 70-0): the app role reads its
+            // clinic's staff events and never writes them. Red on main until
+            // 70a merges, by design.
+            "public.staff_events": "SELECT",
           },
           "column grants": [],
           "schema grants": { public: "USAGE" },

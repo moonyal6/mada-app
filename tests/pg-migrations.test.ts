@@ -54,6 +54,14 @@ import {
 // which adds two functions (staff_reactivate, and staff_add replaced) and no
 // table, column or index, so no other constant changes. Red on main until
 // 69a merges, by design: on main the ledger stops at 0009.
+//
+// For #70 (PR 70-0, tests only) its constants gain what
+// 0011_staff_events.sql builds: `staff_events`, an append-only record of who
+// added, deactivated and reactivated each account, with an identity id, two
+// composite FKs to memberships(staff_id, clinic_id) (the account and the
+// acting owner) and one index on (staff_id, clinic_id). The ledger gains
+// 0011. Red on main until 70a merges, by design: on main there is no
+// `staff_events` and the ledger stops at 0010.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -250,6 +258,17 @@ const TABLES: Record<string, Record<string, Col>> = {
     expires_at: tz,
     revoked_at: nullableTz,
   },
+  // 0011_staff_events.sql (#70): one row per add, deactivation and
+  // reactivation, with the acting owner and the time. No defaults besides
+  // the identity id; nothing is nullable.
+  staff_events: {
+    id: { type: "bigint", notNull: true, identity: true },
+    clinic_id: text(),
+    staff_id: text(),
+    kind: text(),
+    actor_id: text(),
+    at: tz,
+  },
 };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
@@ -259,6 +278,7 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   login_codes: ["id"],
   login_events: ["id"],
   auth_sessions: ["id"],
+  staff_events: ["id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -311,6 +331,11 @@ const FOREIGN_KEYS = [
 
   // 0007_session_staff.sql (#48).
   `sessions(staff_id) → staff(id) ${NO_ACTION}`,
+
+  // 0011_staff_events.sql (#70): the account, and the acting owner, are
+  // members of the event's clinic.
+  `staff_events(staff_id, clinic_id) → memberships(staff_id, clinic_id) ${NO_ACTION}`,
+  `staff_events(actor_id, clinic_id) → memberships(staff_id, clinic_id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -331,7 +356,7 @@ const UNIQUE = [
   "auth_sessions(token_hash)",
 ].sort();
 
-/** The ten migrations, in the order the runner applies them. */
+/** The eleven migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -343,12 +368,14 @@ const LEDGER = [
   "0008_manage_staff.sql",
   "0009_invoice_amounts.sql",
   "0010_reactivate_staff.sql",
+  "0011_staff_events.sql",
 ];
 
 /**
  * Indexes that back no constraint, in sorted order: the three from 0001, the
  * four 0005 (#45) adds for the account's codes, the two caps and the prune,
- * and the two 0006 (#46) adds for the prune and an account's sessions.
+ * the two 0006 (#46) adds for the prune and an account's sessions, and the
+ * one 0011 (#70) adds for an account's events.
  */
 const INDEXES = [
   "auth_sessions_expires_at_idx: auth_sessions(expires_at)",
@@ -360,6 +387,7 @@ const INDEXES = [
   "login_events_at_idx: login_events(at)",
   "login_events_identifier_idx: login_events(kind, identifier, at)",
   "login_events_ip_idx: login_events(kind, ip, at)",
+  "staff_events_staff_id_idx: staff_events(staff_id, clinic_id)",
 ];
 
 const FK_ACTION: Record<string, string> = {
@@ -578,12 +606,12 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly ten migrations, 0001_init.sql,
+        // choice, but it holds exactly eleven migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
-        // 0009_invoice_amounts.sql (#26) and 0010_reactivate_staff.sql (#69),
-        // one row each.
+        // 0009_invoice_amounts.sql (#26), 0010_reactivate_staff.sql (#69) and
+        // 0011_staff_events.sql (#70), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
