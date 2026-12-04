@@ -66,6 +66,8 @@ const PHONE = /^\+[1-9][0-9]{7,14}$/;
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const EMAIL_MAX = 254;
 const CONTROL = /\p{Cc}/u;
+/** Invisible format characters, removed from a name (#71). Global: `replace` only, never `.test()`. */
+const FORMAT = /\p{Cf}/gu;
 
 /** The only role this command writes. */
 const ROLE = "owner";
@@ -131,12 +133,16 @@ const UNREADABLE = {
 const parse = (args) => parseArgs({ args, options: OPTIONS, strict: true, allowPositionals: false }).values;
 
 /**
- * A name as it is stored: trimmed. Null when that leaves nothing, or when it
- * holds a control character.
+ * A name as it is stored (#71): every format character (\p{Cf}, such as
+ * U+200F or U+202E) removed first, then trimmed. Null when that leaves
+ * nothing, or when it holds a control character. The same rule as
+ * `normalizeStaffName` in lib/staffInput.ts, copied rather than imported
+ * because this script imports only node: modules and pg;
+ * tests/staff-name-cases.ts runs the same cases through both.
  * @param {string} typed
  */
 function storedName(typed) {
-  const name = typed.trim();
+  const name = typed.replace(FORMAT, "").trim();
   return name === "" || CONTROL.test(name) ? null : name;
 }
 
