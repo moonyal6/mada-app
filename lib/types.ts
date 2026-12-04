@@ -190,7 +190,9 @@ export type SttStatus = {
 /**
  * An account of the clinic as the owner's staff screen lists it (#49).
  * `createdAt` and `deactivatedAt` are ISO UTC with milliseconds;
- * `active` is `deactivatedAt === null`.
+ * `active` is `deactivatedAt === null`. `addedBy` is the id of the owner who
+ * added the account and `deactivatedBy` the id of the owner who made its
+ * current deactivation, each null when not recorded (#70).
  */
 export type StaffMember = {
   id: string;
@@ -201,4 +203,6 @@ export type StaffMember = {
   active: boolean;
   createdAt: string;
   deactivatedAt: string | null;
+  addedBy: string | null;
+  deactivatedBy: string | null;
 };

@@ -136,6 +136,25 @@ export function StaffAdmin() {
     load();
   };
 
+  // Who added the account and who made its current deactivation (#70), named
+  // from the list itself: the actor is always an account of this clinic. An
+  // id that isn't in the list shows nothing, and a row with neither shows no line.
+  const names = new Map(staff.map((x) => [x.id, x.name]));
+  const whoLine = (m: StaffMember) => {
+    const parts: string[] = [];
+    const addedBy = m.addedBy === null ? undefined : names.get(m.addedBy);
+    if (addedBy !== undefined) parts.push(`الإضافة: ${addedBy}`);
+    const deactivatedBy = m.deactivatedBy === null ? undefined : names.get(m.deactivatedBy);
+    if (deactivatedBy !== undefined) parts.push(`الإيقاف: ${deactivatedBy}`);
+    const line = parts.join(" · ");
+    return line ? (
+      <>
+        <br />
+        <span className="meta">{line}</span>
+      </>
+    ) : null;
+  };
+
   return (
     <>
       <div className="toolbar">
@@ -159,8 +178,9 @@ export function StaffAdmin() {
         </div>
         {staff.map((m) => (
           <div className="tbl-row" style={COLS} key={m.id}>
-            <span className="nm" style={{ overflowWrap: "anywhere" }}>
-              {m.name}
+            <span style={{ overflowWrap: "anywhere" }}>
+              <span className="nm">{m.name}</span>
+              {whoLine(m)}
             </span>
             <span className="meta" style={{ overflowWrap: "anywhere" }}>
               {m.phone !== null ? <span dir="ltr">{m.phone}</span> : null}

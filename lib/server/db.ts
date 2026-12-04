@@ -1180,13 +1180,22 @@ export async function authSessionRevoke(tokenHash: string): Promise<boolean> {
 // staff_reactivate (0010, which also replaces staff_add). They are SECURITY
 // DEFINER and check inside the database that the actor is an active owner of
 // the clinic: the app role has no write grant on staff, memberships,
-// auth_sessions or login_codes. Each is one autocommit statement on the
-// pool, like the sign-in functions. No error message here holds a name, a
-// phone or an email.
+// auth_sessions, login_codes or staff_events. Each is one autocommit
+// statement on the pool, like the sign-in functions. Each successful call
+// also writes one staff_events row with that actor (0011, #70); the list
+// reads those rows, under the same row-level security, as addedBy and
+// deactivatedBy. No error message here holds a name, a phone or an email.
 
 /** The columns of one listed account; `$1` is the clinic. */
 const STAFF_SELECT = `SELECT s.id, s.name, s.phone, s.email, m.role, m."createdAt",
-  to_char(m.deactivated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "deactivatedAt"
+  to_char(m.deactivated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "deactivatedAt",
+  (SELECT e.actor_id FROM staff_events e
+    WHERE e.staff_id = m.staff_id AND e.clinic_id = m.clinic_id AND e.kind = 'added'
+    ORDER BY e.id LIMIT 1) AS "addedBy",
+  (SELECT e.actor_id FROM staff_events e
+    WHERE e.staff_id = m.staff_id AND e.clinic_id = m.clinic_id AND e.kind = 'deactivated'
+      AND e.at = m.deactivated_at
+    ORDER BY e.id DESC LIMIT 1) AS "deactivatedBy"
   FROM memberships m JOIN staff s ON s.id = m.staff_id
   WHERE m.clinic_id = $1`;
 
@@ -1202,6 +1211,8 @@ function toStaffMember(r: Row): StaffMember {
     active: deactivatedAt === null,
     createdAt: r.createdAt as string,
     deactivatedAt,
+    addedBy: (r.addedBy as string | null) ?? null,
+    deactivatedBy: (r.deactivatedBy as string | null) ?? null,
   };
 }
 
