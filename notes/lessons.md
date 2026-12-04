@@ -213,4 +213,6 @@ eye isn't proof. Cut each function out with
 `awk '/^CREATE( OR REPLACE)? FUNCTION public.staff_add/,/^\$\$;/'`, rename the
 first line to match, and diff: 0010's diff was added lines only. SQL copied
 from a spec inside a markdown list carries the list's indent, so strip that
-indent before comparing it with the file.
+indent before comparing it with the file. Print each side's line count next
+to the diff: two empty extractions diff clean too (zsh doesn't word-split
+`$var`, so a `set -- $spec` loop extracted nothing).
