@@ -18,6 +18,7 @@ import {
   withCleanup,
   type TestDb,
 } from "./pg/harness.mjs";
+import { CONTROL, FORMAT_ONLY, KEPT, STRIPPED, points, type StoredCase } from "./staff-name-cases";
 
 // F1–F15 of #44 (founder script: create a clinic and its owner), written
 // before the implementation, in a separate session, from the approved spec
@@ -1442,6 +1443,169 @@ describe("founder script: create a clinic and its owner (#44)", () => {
         await db.query(`DROP TRIGGER founder_test_drop_at_commit ON memberships`);
         await succeeds("F15 control: the same command with the trigger dropped", env, create);
         expect(counts(gained("F15 control", before, await readRows(db))), "F15 control: the rows gained").toEqual(ONE_OF_EACH);
+      }),
+    MIGRATED_MS,
+  );
+
+  /* ─── #71: invisible format characters in a name ─────────────────────── */
+
+  // F16–F18 of #71 (T5–T7 of the approved spec v2), written before the
+  // implementation. The cases come from tests/staff-name-cases.ts, the same
+  // table T1, T2, O11 and O12 use, so the founder script and the API are held
+  // to one rule. Every name is compared by its code points.
+  //
+  // What each does on main, where storedName only trims and refuses \p{Cc}:
+  //  - F16 is red: every run exits 0, but S1's JSON owner.name (and the
+  //    stored names) keep U+202E.
+  //  - F17 is red: a name made only of format characters passes the name
+  //    rule, so the run goes on to connect and exits 1 with "could not
+  //    connect" instead of 2.
+  //  - F18 is green: the K rows are stored as today and the C rows are
+  //    refused as today.
+
+  /** Names compared by code points, judged together after every run. */
+  function nameChecks() {
+    const actual: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    return {
+      note(label: string, got: unknown, want: unknown) {
+        actual[label] = got;
+        expected[label] = want;
+      },
+      settle(title: string) {
+        expect(actual, title).toEqual(expected);
+      },
+    };
+  }
+
+  /** A string field of the JSON, as code points, or what was there instead. */
+  const pointsOf = (value: unknown) => (typeof value === "string" ? points(value) : `not a string: ${JSON.stringify(value)}`);
+
+  /**
+   * `--clinic-name <typed> --owner-name <typed> --phone <phone>`, which must
+   * exit 0 and print and store both names as `c.stored`.
+   */
+  async function storesBoth(
+    db: Db,
+    env: Record<string, string>,
+    runs: ReturnType<typeof tally>,
+    names: ReturnType<typeof nameChecks>,
+    c: StoredCase,
+    phone: string,
+  ) {
+    const label = `${c.label} (${c.why})`;
+    const before = await readRows(db);
+    const ran = await start(["--clinic-name", c.typed, "--owner-name", c.typed, "--phone", phone], env);
+    runs.add(label, ran, { exit: 0 });
+    const json = oneJsonLine(ran.stdout);
+    const added = gained(label, before, await readRows(db));
+    names.note(
+      label,
+      {
+        "JSON clinic.name": pointsOf(json?.clinic?.name),
+        "JSON owner.name": pointsOf(json?.owner?.name),
+        "stored clinics.name": added.clinics.map((r) => pointsOf(r.name)),
+        "stored staff.name": added.staff.map((r) => pointsOf(r.name)),
+      },
+      {
+        "JSON clinic.name": points(c.stored),
+        "JSON owner.name": points(c.stored),
+        "stored clinics.name": [points(c.stored)],
+        "stored staff.name": [points(c.stored)],
+      },
+    );
+  }
+
+  it(
+    "F16: --clinic-name and --owner-name have every invisible format character (\\p{Cf}) removed before trimming, in the JSON and in the rows, with --clinic-name and with --clinic-id c1",
+    () =>
+      withMigratedDb("f16", async ({ db }) => {
+        // T5 of #71: S1–S7, then S1 again with --clinic-id c1.
+        // On main every run exits 0, and S1's JSON owner.name keeps U+202E.
+        const env = ownerEnv(db.ownerUrl);
+        const runs = tally();
+        const names = nameChecks();
+        for (const [i, c] of STRIPPED.entries()) await storesBoth(db, env, runs, names, c, `+96651111201${i}`);
+
+        // S1 as the owner of the existing clinic c1.
+        const S1 = STRIPPED[0];
+        const label = `${S1.label} with --clinic-id c1`;
+        const before = await readRows(db);
+        const ran = await start(["--clinic-id", "c1", "--owner-name", S1.typed, "--phone", "+966511112017"], env);
+        runs.add(label, ran, { exit: 0 });
+        const json = oneJsonLine(ran.stdout);
+        const after = await readRows(db);
+        const added = gained(label, before, after);
+        const c1Row = (rows: Rows) => rows.clinics.filter((r) => r.id === "c1");
+        names.note(
+          label,
+          {
+            "JSON owner.name": pointsOf(json?.owner?.name),
+            "stored staff.name": added.staff.map((r) => pointsOf(r.name)),
+            "c1's clinics row": c1Row(after),
+          },
+          {
+            "JSON owner.name": points(S1.stored),
+            "stored staff.name": [points(S1.stored)],
+            "c1's clinics row": c1Row(before),
+          },
+        );
+
+        runs.settle("F16");
+        names.settle("F16: the names, as printed and as stored, by code points");
+      }),
+    MIGRATED_MS,
+  );
+
+  it(
+    "F17: a --owner-name or --clinic-name made only of invisible format characters exits 2 naming the option, before any connection is tried",
+    async () => {
+      // T6 of #71: E1 and E2, each as --owner-name and as --clinic-name. No
+      // database: nothing listens on the URL's port (F10's pattern), so exit
+      // 2 with no target line proves no connection was tried.
+      // On main the name passes, the run tries the connection and exits 1
+      // with "could not connect", not 2.
+      const port = await freePort();
+      const env = { DATABASE_OWNER_URL: `postgres://founder:${SECRET}@127.0.0.1:${port}/nodb` };
+      const P = ["--phone", "+966501234567"];
+      const runs = tally();
+      for (const c of FORMAT_ONLY) {
+        runs.add(`${c.label} (${c.why}) as --owner-name`, await start(["--clinic-id", "c1", "--owner-name", c.typed, ...P], env), {
+          exit: 2,
+          first: ["--owner-name"],
+        });
+        runs.add(`${c.label} (${c.why}) as --clinic-name`, await start(["--clinic-name", c.typed, "--owner-name", "م", ...P], env), {
+          exit: 2,
+          first: ["--clinic-name"],
+        });
+      }
+      runs.settle("F17");
+    },
+    NO_SERVER_MS,
+  );
+
+  it(
+    "F18: the founder script keeps marks, tatweel and an inner NBSP, trims Cc at the ends, and still refuses a control character inside with exit 2 and no row",
+    () =>
+      withMigratedDb("f18", async ({ db }) => {
+        // T7 of #71: K1–K3 and C1–C3, the controls. Green on main.
+        const env = ownerEnv(db.ownerUrl);
+        const runs = tally();
+        const names = nameChecks();
+        for (const [i, c] of KEPT.entries()) await storesBoth(db, env, runs, names, c, `+96651111202${i}`);
+
+        for (const c of CONTROL) {
+          const label = `${c.label} (${c.why}) as --owner-name`;
+          const before = await readRows(db);
+          runs.add(label, await start(["--clinic-id", "c1", "--owner-name", c.typed, "--phone", "+966511112029"], env), {
+            exit: 2,
+            first: ["--owner-name"],
+          });
+          names.note(`${label}: the rows`, await readRows(db), before);
+        }
+
+        runs.settle("F18");
+        names.settle("F18: the names, as printed and as stored, by code points, and the rows after each refused run");
       }),
     MIGRATED_MS,
   );
