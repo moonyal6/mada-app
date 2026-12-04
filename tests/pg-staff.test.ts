@@ -845,6 +845,10 @@ describe("staff accounts and clinic membership (#43)", () => {
             // merges, by design.
             "staff_add(text, text, text, text, text, text)",
             "staff_deactivate(text, text, text)",
+            // 0010_reactivate_staff.sql (#69, PR 69-0) adds staff_reactivate,
+            // executable by mada_app only: red on main until 69a merges, by
+            // design.
+            "staff_reactivate(text, text, text)",
           ],
           [`${APP_ROLE} may CREATE in schema public`]: false,
         });
