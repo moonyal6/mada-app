@@ -205,3 +205,12 @@ only if something changed. Comparing as text would treat `250` and `250.00`
 (or `150.5` and `150.50`) as different, so rows that needed nothing would be
 rewritten in jsonb's spacing and fail the byte-identical checks (T3's i1,
 S2's ix1). Compare `new_value <> (elem -> 'amount')::numeric` instead.
+
+## Prove a CREATE OR REPLACE copy by diffing the extracted functions
+0010 (#69) replaces 0008's `staff_add` to change one handler, and an
+attribute or line dropped in the copy would silently revert. Reading it by
+eye isn't proof. Cut each function out with
+`awk '/^CREATE( OR REPLACE)? FUNCTION public.staff_add/,/^\$\$;/'`, rename the
+first line to match, and diff: 0010's diff was added lines only. SQL copied
+from a spec inside a markdown list carries the list's indent, so strip that
+indent before comparing it with the file.
