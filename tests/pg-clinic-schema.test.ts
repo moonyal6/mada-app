@@ -44,6 +44,9 @@ import {
 // (pg returns a numeric as a string). Every other value stays as it is. Both
 // are red on main until 26a merges, by design: on main the ledger stops at
 // 0008, and ix1's total is still the double 250.5.
+//
+// #69 (PR 69-0, tests only): S1's ledger gains 0010_reactivate_staff.sql. Red
+// on main until 69a merges, by design: on main the ledger stops at 0009.
 
 /**
  * The name sessions with an empty "therapistName" displayed before #48, which
@@ -219,6 +222,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0009_invoice_amounts.sql (#26, PR 26-0): red on main until 26a
           // merges, by design.
           "0009_invoice_amounts.sql",
+          // 0010_reactivate_staff.sql (#69, PR 69-0): red on main until 69a
+          // merges, by design.
+          "0010_reactivate_staff.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,

@@ -49,6 +49,11 @@ import {
 // 0009. TABLES_0001 is unchanged: it is what 0001_init.sql builds. Red on main
 // until 26a merges, by design: on main `invoices.total` is double precision
 // and the ledger stops at 0008.
+//
+// For #69 (PR 69-0, tests only) the ledger gains 0010_reactivate_staff.sql,
+// which adds two functions (staff_reactivate, and staff_add replaced) and no
+// table, column or index, so no other constant changes. Red on main until
+// 69a merges, by design: on main the ledger stops at 0009.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -326,7 +331,7 @@ const UNIQUE = [
   "auth_sessions(token_hash)",
 ].sort();
 
-/** The nine migrations, in the order the runner applies them. */
+/** The ten migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -337,6 +342,7 @@ const LEDGER = [
   "0007_session_staff.sql",
   "0008_manage_staff.sql",
   "0009_invoice_amounts.sql",
+  "0010_reactivate_staff.sql",
 ];
 
 /**
@@ -572,11 +578,12 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly nine migrations, 0001_init.sql,
+        // choice, but it holds exactly ten migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
-        // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49) and
-        // 0009_invoice_amounts.sql (#26), one row each.
+        // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
+        // 0009_invoice_amounts.sql (#26) and 0010_reactivate_staff.sql (#69),
+        // one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
