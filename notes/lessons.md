@@ -225,4 +225,6 @@ after the switch was applied to B's screen (#82). A closure's `sessionId` is
 A's for every callback created before the switch, so it can't tell. Fix that
 worked: a `liveIdRef` set as the load effect's first statement and read only
 in handlers, timers and promise callbacks (never in render, `react-hooks/refs`),
-plus a `cancelled` flag for the load GET itself.
+plus a `cancelled` flag for the load GET itself. A once-guard read from state
+through `useCallback` deps is stale for callers holding an older render (the
+autosave timer, `finish()`), so key it by id in a ref instead (#84).

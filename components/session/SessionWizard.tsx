@@ -69,6 +69,8 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
   // a reply that lands later for the old one is checked against this id.
   // Read only in handlers, timers and promise callbacks, never in render.
   const liveIdRef = useRef(sessionId);
+  // The session whose not_draft was already handled (#84).
+  const notDraftIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     liveIdRef.current = sessionId;
@@ -111,10 +113,14 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
   // a pending retry), say the late edits weren't kept, and reload the row so
   // the server's text replaces the unsaved one. If the reload fails, the local
   // "final" stands. A 409 for a session no longer on screen (#82) changes
-  // nothing: no state, no toast, no reload.
+  // nothing: no state, no toast, no reload. A second 409 for the same session
+  // (finish() and an in-flight autosave, or two autosaves) changes nothing
+  // either (#84).
   const onNotDraft = useCallback(
     (savedId: string) => {
       if (savedId !== liveIdRef.current) return;
+      if (notDraftIdRef.current === savedId) return;
+      notDraftIdRef.current = savedId;
       setSaveState("idle");
       setLateEditsLost(true);
       setSession((s) => (s ? { ...s, status: "final" } : s));
