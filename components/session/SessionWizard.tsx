@@ -64,18 +64,32 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
   // Set for the whole of this tab's own finish(): an autosave that gets
   // not_draft meanwhile lost to that finish, not to another tab.
   const finishingRef = useRef(false);
+  // The session on screen (#82). The /session segment is keyed without its
+  // search params, so a switch to another session keeps this wizard mounted;
+  // a reply that lands later for the old one is checked against this id.
+  // Read only in handlers, timers and promise callbacks, never in render.
+  const liveIdRef = useRef(sessionId);
 
   useEffect(() => {
+    liveIdRef.current = sessionId;
+    let cancelled = false;
     apiGet<{ session: ClinicalSession; patient: Patient }>(
       `/api/sessions/${sessionId}`,
     )
       .then(({ session: s, patient: p }) => {
+        if (cancelled) return;
         lastSavedRef.current = JSON.stringify(draftPayload(s));
         setSession(s);
         setLateEditsLost(false);
+        setSaveState("idle");
         setPatient(p);
       })
-      .catch(() => setMissing(true));
+      .catch(() => {
+        if (!cancelled) setMissing(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId]);
 
   const update = useCallback(
@@ -96,19 +110,25 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
   // saving (status "final" ends autosave and the pagehide flush; "idle" clears
   // a pending retry), say the late edits weren't kept, and reload the row so
   // the server's text replaces the unsaved one. If the reload fails, the local
-  // "final" stands.
-  const onNotDraft = useCallback(() => {
-    setSaveState("idle");
-    setLateEditsLost(true);
-    setSession((s) => (s ? { ...s, status: "final" } : s));
-    toast(LATE_EDITS);
-    apiGet<{ session: ClinicalSession }>(`/api/sessions/${sessionId}`)
-      .then(({ session: s }) => {
-        lastSavedRef.current = JSON.stringify(draftPayload(s));
-        setSession(s);
-      })
-      .catch(() => {});
-  }, [sessionId, toast]);
+  // "final" stands. A 409 for a session no longer on screen (#82) changes
+  // nothing: no state, no toast, no reload.
+  const onNotDraft = useCallback(
+    (savedId: string) => {
+      if (savedId !== liveIdRef.current) return;
+      setSaveState("idle");
+      setLateEditsLost(true);
+      setSession((s) => (s ? { ...s, status: "final" } : s));
+      toast(LATE_EDITS);
+      apiGet<{ session: ClinicalSession }>(`/api/sessions/${savedId}`)
+        .then(({ session: s }) => {
+          if (savedId !== liveIdRef.current) return;
+          lastSavedRef.current = JSON.stringify(draftPayload(s));
+          setSession(s);
+        })
+        .catch(() => {});
+    },
+    [toast],
+  );
 
   // Autosave: debounced, deduped by snapshot so an untouched resume doesn't
   // churn updatedAt; on failure the retry effect below re-runs it every 4s
@@ -120,18 +140,22 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
     const json = JSON.stringify(payload);
     if (json === lastSavedRef.current) return;
     const timer = setTimeout(async () => {
+      const savedId = session.id;
       setSaveState("saving");
       try {
-        await apiSend(`/api/sessions/${session.id}`, "PATCH", payload);
+        await apiSend(`/api/sessions/${savedId}`, "PATCH", payload);
+        // Another session is on screen now (#82): its hint isn't ours to set.
+        if (savedId !== liveIdRef.current) return;
         lastSavedRef.current = json;
         setSaveState("saved");
       } catch (e) {
         if (isNotDraft(e)) {
           // Lost to this tab's own finish: nothing to tell, nothing to retry.
           if (finishingRef.current) setSaveState("idle");
-          else onNotDraft();
+          else onNotDraft(savedId);
           return;
         }
+        if (savedId !== liveIdRef.current) return;
         setSaveState("error");
       }
     }, 800);
@@ -196,7 +220,7 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
       finishingRef.current = false;
       setFinishing(false);
       // Only the PATCH can answer not_draft: finished elsewhere first.
-      if (isNotDraft(e)) onNotDraft();
+      if (isNotDraft(e)) onNotDraft(session.id);
       else toast("تعذّر حفظ الجلسة");
     }
   };
