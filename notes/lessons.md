@@ -216,3 +216,13 @@ from a spec inside a markdown list carries the list's indent, so strip that
 indent before comparing it with the file. Print each side's line count next
 to the diff: two empty extractions diff clean too (zsh doesn't word-split
 `$var`, so a `set -- $spec` loop extracted nothing).
+
+## `/session` stays mounted across `?id` changes; check late replies against a live-id ref
+Next keys the `/session` page segment without its search params, so the
+sidebar link from `/session?id=A` to `/session` (or back/forward) swaps the
+session without remounting `SessionWizard`. A reply sent for A that lands
+after the switch was applied to B's screen (#82). A closure's `sessionId` is
+A's for every callback created before the switch, so it can't tell. Fix that
+worked: a `liveIdRef` set as the load effect's first statement and read only
+in handlers, timers and promise callbacks (never in render, `react-hooks/refs`),
+plus a `cancelled` flag for the load GET itself.
