@@ -16,7 +16,7 @@ export function StepAssess({
 }: {
   session: ClinicalSession;
   update: (patch: Partial<ClinicalSession>) => void;
-  appendDialogue: (text: string) => void;
+  appendDialogue: (text: string, sessionId: string) => void;
 }) {
   const [suggesting, setSuggesting] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
@@ -66,7 +66,10 @@ export function StepAssess({
         يحوّل حوار الجلسة إلى نص عربي ويقترح ملخّص التقييم. الاقتراح للمراجعة —
         القرار والصياغة لك.
       </p>
+      {/* Keyed by session (#96): a switch to another session unmounts this
+          box, so its recorder and poll stop with the session they belong to. */}
       <VoiceBox
+        key={session.id}
         session={session}
         onConsented={(s) => update({ consentAt: s.consentAt })}
         onTranscript={appendDialogue}

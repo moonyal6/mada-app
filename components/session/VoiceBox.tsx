@@ -17,6 +17,9 @@ import type { ClinicalSession, SegmentInfo, SttStatus } from "@/lib/types";
  * The provider picker beside the recorder lists what the server has
  * configured (names and availability only — never keys) and stores the
  * device's choice in a cookie the server reads per uploaded segment.
+ *
+ * Each text goes out with the id of the session its recording was opened
+ * for; the wizard applies it only to that session's row (#96).
  */
 
 /** What the transcript polling learned beyond texts: who did the work, what was skipped. */
@@ -37,6 +40,7 @@ type Watcher = {
   recordingId: string;
   cursor: number; // next seq to apply
   active: boolean; // still recording into it
+  sessionId: string; // the session the recording was opened for
 };
 
 const IDLE: RecorderSnapshot = {
@@ -56,7 +60,7 @@ export function VoiceBox({
 }: {
   session: ClinicalSession;
   onConsented: (s: ClinicalSession) => void;
-  onTranscript: (text: string) => void;
+  onTranscript: (text: string, sessionId: string) => void;
 }) {
   const [stt, setStt] = useState<SttStatus | null>(null);
   const [snap, setSnap] = useState<RecorderSnapshot>(IDLE);
@@ -111,7 +115,7 @@ export function VoiceBox({
         for (;;) {
           const next = bySeq.get(w.cursor);
           if (!next || next.status !== "done") break;
-          if (next.text) onTranscript(next.text);
+          if (next.text) onTranscript(next.text, w.sessionId);
           w.cursor += 1;
         }
         transcribingCount += segments.filter(
@@ -171,6 +175,7 @@ export function VoiceBox({
               recordingId: s.recordingId,
               cursor: 0,
               active: true,
+              sessionId: session.id,
             });
           } else {
             w.active = s.phase === "recording" || s.phase === "starting";
