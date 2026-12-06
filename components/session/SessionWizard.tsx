@@ -100,12 +100,17 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
     [],
   );
 
-  const appendDialogue = useCallback((text: string) => {
-    setSession((s) =>
-      s
-        ? { ...s, dialogue: s.dialogue ? s.dialogue + "\n" + text : text }
-        : s,
-    );
+  // A transcript is applied only to the session its recording was opened for
+  // (#96). A poll reply already in flight when a switch unmounts the VoiceBox
+  // still lands here. Compare with the row on screen (s.id), not liveIdRef:
+  // liveIdRef moves to the new id as soon as the load effect runs, while the
+  // old row is still shown and its autosave still PATCHes the old session.
+  const appendDialogue = useCallback((text: string, forId: string) => {
+    setSession((s) => {
+      if (!s) return s;
+      if (s.id !== forId) return s;
+      return { ...s, dialogue: s.dialogue ? s.dialogue + "\n" + text : text };
+    });
   }, []);
 
   // A save answered 409 not_draft: the session was finished elsewhere. Stop
