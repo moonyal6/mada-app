@@ -12,10 +12,12 @@ type Suggestion = { assessment: string; impressions: string[] };
 export function StepAssess({
   session,
   update,
+  updateFor,
   appendDialogue,
 }: {
   session: ClinicalSession;
   update: (patch: Partial<ClinicalSession>) => void;
+  updateFor: (forId: string, patch: Partial<ClinicalSession>) => void;
   appendDialogue: (text: string, sessionId: string) => void;
 }) {
   const [suggesting, setSuggesting] = useState(false);
@@ -23,12 +25,15 @@ export function StepAssess({
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
 
   const suggest = async () => {
+    // The session this request is for (#97). A reply that lands after a
+    // switch is applied only if this session's row is still on screen.
+    const forId = session.id;
     setSuggesting(true);
     setSuggestError(null);
     setSuggestion(null);
     try {
       const result = await apiSend<Suggestion>(
-        `/api/sessions/${session.id}/suggest`,
+        `/api/sessions/${forId}/suggest`,
         "POST",
         { dialogue: session.dialogue },
       );
@@ -36,7 +41,7 @@ export function StepAssess({
       // Proposed impressions ride along to the plan step (and survive a
       // refresh) — as suggestions only, never as the diagnosis.
       if (result.impressions.length) {
-        update({ suggestedDx: result.impressions });
+        updateFor(forId, { suggestedDx: result.impressions });
       }
     } catch (err) {
       const code = (err as { code?: string }).code;

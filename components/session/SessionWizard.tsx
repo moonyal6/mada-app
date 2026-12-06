@@ -100,6 +100,21 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
     [],
   );
 
+  // A patch from a reply sent for one session lands only on that session's
+  // row (#97): a suggest reply that arrives after a switch is dropped, not
+  // merged into the session now on screen. Like appendDialogue below, compare
+  // with the row on screen (s.id), not liveIdRef, which moves to the new id
+  // before the new row lands. #98 reuses this for the report reply.
+  const updateFor = useCallback(
+    (forId: string, patch: Partial<ClinicalSession>) =>
+      setSession((s) => {
+        if (!s) return s;
+        if (s.id !== forId) return s;
+        return { ...s, ...patch };
+      }),
+    [],
+  );
+
   // A transcript is applied only to the session its recording was opened for
   // (#96). A poll reply already in flight when a switch unmounts the VoiceBox
   // still lands here. Compare with the row on screen (s.id), not liveIdRef:
@@ -285,9 +300,13 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
 
       <div>
         {session.step === 0 ? (
+          // Keyed by session (#97): the suggestion panel, spinner and error
+          // line are local state, so a switch must start them fresh.
           <StepAssess
+            key={session.id}
             session={session}
             update={update}
+            updateFor={updateFor}
             appendDialogue={appendDialogue}
           />
         ) : session.step === 1 ? (
