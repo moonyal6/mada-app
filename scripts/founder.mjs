@@ -1,10 +1,12 @@
-// Founder command (#44): creates a clinic with its owner account, or gives an
-// existing clinic (such as c1) an owner. It is the only way to create a clinic
-// for now: there is no self-signup. A person runs it with the database
-// owner's login; the app role can't write these tables.
+// Founder command (#44): creates a clinic with its owner account, gives an
+// existing clinic (such as c1) an owner, or sets an existing clinic's seat
+// limit (#109). It is the only way to create a clinic for now: there is no
+// self-signup. A person runs it with the database owner's login; the app
+// role can't write these tables.
 //
 //   node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]
 //   node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]
+//   node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>
 //
 // The connection is the DATABASE_OWNER_URL variable of the process
 // environment and nothing else. No env file is loaded, there is no fallback
@@ -34,6 +36,10 @@
 //    found. That is why the argument parser's own messages aren't printed.
 //  - The command creates no table, runs no migration, grants nothing and
 //    sets no clinic context: the owner role is not subject to the policies.
+//  - In the seat-limit mode it sets one transaction-local setting,
+//    mada.seat_limit_by, through set_config(…, true) with the stored --by as
+//    a bound parameter. The trigger on clinics (0012) reads it as the actor
+//    of the seat_limit_events row it writes.
 
 import { randomUUID } from "node:crypto";
 import process from "node:process";
@@ -45,6 +51,7 @@ const { argv, env, stderr, stdout } = process;
 const USAGE = [
   "usage: node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]",
   "       node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]",
+  "       node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>",
   "       Each option once, and at least one of --phone and --email.",
 ].join("\n");
 
@@ -55,6 +62,8 @@ const OPTIONS = /** @type {const} */ ({
   "owner-name": { type: "string", multiple: true },
   phone: { type: "string", multiple: true },
   email: { type: "string", multiple: true },
+  "seat-limit": { type: "string", multiple: true },
+  by: { type: "string", multiple: true },
 });
 
 /** E.164, exactly as typed: no trimming, no digit conversion, no country-code guessing. */
@@ -96,9 +105,23 @@ const NOTHING = "Nothing was written.";
  */
 
 /**
+ * What to set in the seat-limit mode, validated.
+ * @typedef {{ clinicId: string, limit: number, by: string }} SeatLimitInput
+ */
+
+/**
+ * What a committed seat-limit run changed: the success JSON. `old` is the
+ * value read under FOR UPDATE, before the change.
+ * @typedef {{
+ *   clinic: { id: string, name: string, created: false },
+ *   seatLimit: { old: number, new: number },
+ * }} SeatLimitWritten
+ */
+
+/**
  * How a run that got past its checks ended. `last` is the last stderr line,
  * without its `founder: ` prefix.
- * @typedef {{ exit: 0, written: Written } | { exit: 1, last: string }} Outcome
+ * @typedef {{ exit: 0, written: Written | SeatLimitWritten } | { exit: 1, last: string }} Outcome
  */
 
 /** An id in the shape of `uid()` in lib/server/db.ts: the prefix and 12 hex digits. @param {string} prefix */
@@ -148,10 +171,52 @@ function storedName(typed) {
 
 const NAME_RULE = "must not be empty, and must not contain a control character such as a line break.";
 
+const CLINIC_ID_EMPTY = "--clinic-id must not be empty.";
+
+/** 0 to 9999 in ASCII digits: no sign, spaces or leading zeros. */
+const SEAT_LIMIT = /^(0|[1-9][0-9]{0,3})$/;
+
+/** The options of the other two modes, which the seat-limit mode refuses. */
+const NOT_WITH_SEAT_LIMIT = /** @type {const} */ (["clinic-name", "owner-name", "phone", "email"]);
+
+/**
+ * The seat-limit mode's checks, after the given-twice check. Nothing here
+ * touches the database.
+ * @param {ReturnType<typeof parse>} values
+ * @returns {{ seatLimit: SeatLimitInput } | { problem: string }}
+ */
+function readSeatLimit(values) {
+  if (NOT_WITH_SEAT_LIMIT.some((name) => values[name] !== undefined)) {
+    return {
+      problem:
+        "--seat-limit sets the limit of an existing clinic and can't be combined with " +
+        "--clinic-name, --owner-name, --phone or --email.",
+    };
+  }
+  const clinicId = values["clinic-id"]?.[0];
+  const limitTyped = values["seat-limit"]?.[0];
+  const byTyped = values.by?.[0];
+  if (clinicId === undefined || limitTyped === undefined || byTyped === undefined) {
+    return { problem: "--seat-limit needs --clinic-id and --by: give all three." };
+  }
+  // Used as typed.
+  if (clinicId === "") return { problem: CLINIC_ID_EMPTY };
+  if (!SEAT_LIMIT.test(limitTyped)) {
+    return {
+      problem: "--seat-limit must be a whole number from 0 to 9999, in ASCII digits with no sign, spaces or leading zeros.",
+    };
+  }
+  const by = storedName(byTyped);
+  if (by === null) return { problem: `--by ${NAME_RULE}` };
+  return { seatLimit: { clinicId, limit: Number(limitTyped), by } };
+}
+
 /**
  * Reads and validates the arguments. Nothing here touches the database.
+ * `--seat-limit` or `--by` selects the seat-limit mode; otherwise the
+ * clinic-and-owner checks run.
  * @param {string[]} args
- * @returns {{ input: Input } | { problem: string }}
+ * @returns {{ input: Input } | { seatLimit: SeatLimitInput } | { problem: string }}
  */
 function readArguments(args) {
   /** @type {ReturnType<typeof parse>} */
@@ -165,6 +230,8 @@ function readArguments(args) {
   for (const [name, given] of Object.entries(values)) {
     if (given.length > 1) return { problem: `--${name} was given more than once.` };
   }
+  if (values["seat-limit"] !== undefined || values.by !== undefined) return readSeatLimit(values);
+
   const clinicNameTyped = values["clinic-name"]?.[0];
   const clinicIdTyped = values["clinic-id"]?.[0];
   const ownerNameTyped = values["owner-name"]?.[0];
@@ -183,7 +250,7 @@ function readArguments(args) {
   if (clinicNameTyped !== undefined && clinicName === null) return { problem: `--clinic-name ${NAME_RULE}` };
 
   // Used as typed.
-  if (clinicIdTyped === "") return { problem: "--clinic-id must not be empty." };
+  if (clinicIdTyped === "") return { problem: CLINIC_ID_EMPTY };
 
   if (phone !== null && !PHONE.test(phone)) {
     return {
@@ -264,6 +331,9 @@ function explain(err) {
   if (code === "42P01") {
     return "a table is missing (42P01): this database is not migrated. The server migrates it on its first request.";
   }
+  if (code === "42703") {
+    return "a column is missing (42703): this database is not migrated. The server migrates it on its first request.";
+  }
   if (code === "42501") {
     return "permission denied (42501): DATABASE_OWNER_URL must connect as the role that owns the tables, not as the app role.";
   }
@@ -272,13 +342,12 @@ function explain(err) {
 }
 
 /**
- * Connects, prints the target line, and does the writes in one transaction.
- * Never throws: every way it can end is an Outcome.
+ * Connects and prints the target line. Never throws: null when connected,
+ * otherwise the Outcome to end with.
  * @param {pg.Client} client
- * @param {Input} input
- * @returns {Promise<Outcome>}
+ * @returns {Promise<Outcome | null>}
  */
-async function write(client, input) {
+async function connect(client) {
   // Open the connection and ask the server where this is. A run that fails
   // here has no target line, and its last line carries only the error's code.
   /** @type {{ database: string, role: string }} */
@@ -292,6 +361,22 @@ async function write(client, input) {
   // Where this run writes, before it writes: host and port as pg parsed and
   // connected to them, database and role as the server reports them.
   stderr.write(`${TARGET}host ${client.host}, port ${client.port}, database ${who.database}, role ${who.role}\n`);
+  return null;
+}
+
+/** The end of a run whose --clinic-id matched no clinic. @param {string} id @returns {Outcome} */
+const noClinic = (id) => ({ exit: 1, last: `no clinic with id ${JSON.stringify(id)}. ${NOTHING}` });
+
+/**
+ * Connects, prints the target line, and does the writes in one transaction.
+ * Never throws: every way it can end is an Outcome.
+ * @param {pg.Client} client
+ * @param {Input} input
+ * @returns {Promise<Outcome>}
+ */
+async function write(client, input) {
+  const failed = await connect(client);
+  if (failed !== null) return failed;
 
   let commitSent = false;
   try {
@@ -307,7 +392,7 @@ async function write(client, input) {
       const found = await client.query("SELECT id, name FROM clinics WHERE id = $1", [input.clinicId]);
       if (found.rows.length === 0) {
         await client.query("ROLLBACK").catch(() => {});
-        return { exit: 1, last: `no clinic with id ${JSON.stringify(input.clinicId)}. ${NOTHING}` };
+        return noClinic(input.clinicId);
       }
       clinic = { id: found.rows[0].id, name: found.rows[0].name, created: false };
     }
@@ -346,6 +431,61 @@ async function write(client, input) {
   }
 }
 
+/**
+ * The seat-limit mode: connects, prints the target line, and sets one
+ * clinic's seat_limit in one transaction. The trigger on clinics (0012)
+ * records the change in seat_limit_events, with the stored --by as its actor,
+ * and records nothing when the value is the same. Never throws: every way it
+ * can end is an Outcome.
+ * @param {pg.Client} client
+ * @param {SeatLimitInput} input
+ * @returns {Promise<Outcome>}
+ */
+async function writeSeatLimit(client, input) {
+  const failed = await connect(client);
+  if (failed !== null) return failed;
+
+  let commitSent = false;
+  try {
+    await client.query("BEGIN");
+    // Transaction-local: it ends with this transaction.
+    await client.query("SELECT set_config('mada.seat_limit_by', $1, true)", [input.by]);
+    const found = await client.query("SELECT id, name, seat_limit FROM clinics WHERE id = $1 FOR UPDATE", [
+      input.clinicId,
+    ]);
+    if (found.rows.length === 0) {
+      await client.query("ROLLBACK").catch(() => {});
+      return noClinic(input.clinicId);
+    }
+    const [clinic] = found.rows;
+    await client.query("UPDATE clinics SET seat_limit = $2 WHERE id = $1", [input.clinicId, input.limit]);
+
+    commitSent = true;
+    await client.query("COMMIT");
+    return {
+      exit: 0,
+      written: {
+        clinic: { id: clinic.id, name: clinic.name, created: false },
+        seatLimit: { old: clinic.seat_limit, new: input.limit },
+      },
+    };
+  } catch (e) {
+    if (commitSent) {
+      // As in write(): the server may have committed before the failure
+      // reached us.
+      return {
+        exit: 1,
+        last:
+          `COMMIT failed (${codeOf(e) ?? "no error code"}). It is not known whether the seat limit was changed. ` +
+          "Look at the clinic's seat_limit and its last seat_limit_events row before running this again " +
+          "(README, Creating a clinic and its owner).",
+      };
+    }
+    await client.query("ROLLBACK").catch(() => {});
+    return { exit: 1, last: `${explain(e)} ${NOTHING}` };
+  }
+}
+
 /** @returns {Promise<number>} the exit code */
 async function main() {
   // Everything is checked before any connection is opened.
@@ -360,7 +500,7 @@ async function main() {
   // is reported by the call that was waiting on it instead.
   client.on("error", () => {});
 
-  const outcome = await write(client, read.input);
+  const outcome = "seatLimit" in read ? await writeSeatLimit(client, read.seatLimit) : await write(client, read.input);
   // The outcome is printed before the connection is closed, so a slow close
   // can't hold it back.
   if (outcome.exit === 0) stdout.write(`${JSON.stringify(outcome.written)}\n`);

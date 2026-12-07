@@ -206,3 +206,9 @@ export type StaffMember = {
   addedBy: string | null;
   deactivatedBy: string | null;
 };
+
+/**
+ * A clinic's seats as the owner's staff screen shows them (#109): `used` is
+ * its active memberships, owners included; `limit` is its seat limit.
+ */
+export type SeatUsage = { used: number; limit: number };

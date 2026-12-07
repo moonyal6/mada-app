@@ -68,7 +68,7 @@ proxy (Caddy, nginx) in front when demoing over the LAN.
 | `WHISPER_SERVER`, `WHISPER_MODEL`, `WHISPER_PORT`, `FFMPEG_PATH` | no | Paths for the local whisper.cpp provider (defaults under `vendor/whisper-cpp/`, `ffmpeg` on PATH). |
 | `MADA_CLAUDE_MODEL` | no | Override the Claude model id. |
 | `DATABASE_URL` | yes | Postgres connection string as the app role `mada_app`. All data except audio lives here. Unset or empty → every request that needs the database fails. A superuser, a `BYPASSRLS` role or a table owner here → the server refuses to serve. Put `sslmode` in the URL if the server needs it. |
-| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner (see "Creating a clinic and its owner" below). |
+| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, and to set a clinic's seat limit (see "Creating a clinic and its owner" below). |
 | `MADA_DATA_DIR` | no | Recordings only, under `recordings/` (default `./data`). |
 | `SENTRY_DSN` | no | Server error tracking. Empty → the SDK is never initialised. |
 | `NEXT_PUBLIC_SENTRY_DSN` | no | Browser error tracking, same DSN. Inlined at **build** time. The only `NEXT_PUBLIC_` variable: a DSN can only submit events, so it is public by design. |
@@ -234,12 +234,13 @@ sign in as anyone there.
 
 `scripts/founder.mjs` is the only way to create a clinic for now: there is no
 self-signup. A person runs it as the database owner. In one transaction it
-creates a clinic with its owner account, or gives an existing clinic (such as
-`c1`) an owner.
+creates a clinic with its owner account, gives an existing clinic (such as
+`c1`) an owner, or sets an existing clinic's seat limit.
 
 ```bash
 node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]
 node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]
+node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>
 ```
 
 Give at least one of `--phone` and `--email`. The phone is used exactly as
@@ -253,7 +254,7 @@ example `د. …`).
 
 | Exit | Meaning |
 |---|---|
-| 0 | Committed. stdout is one line of JSON with the clinic, the owner and their ids. |
+| 0 | Committed. stdout is one line of JSON with the clinic, the owner and their ids (in the seat-limit mode, the clinic and its old and new limit). |
 | 1 | The database could not be reached, refused, or failed. The last stderr line says why and ends `Nothing was written.` |
 | 2 | Invalid arguments, or a `DATABASE_OWNER_URL` that can't be used. No connection was opened. |
 
@@ -262,6 +263,31 @@ line says the outcome is not known. Look before running again, as the owner:
 `SELECT s.id, m.clinic_id, m.role FROM staff s JOIN memberships m ON m.staff_id = s.id WHERE s.phone = '<phone>' OR s.email = '<email>';`
 One row means it was written. No row means nothing was, and the command can
 be run again.
+In the seat-limit mode, look at the clinic's `seat_limit` and its last
+`seat_limit_events` row instead (see below).
+
+**Seat limit.** Every clinic has a seat limit, `clinics.seat_limit`. A seat
+is an active membership of the clinic, owners included; a deactivated
+membership doesn't count. A new clinic gets 5. A clinic that existed before
+`0012_seat_limit.sql` got the larger of 5 and its active memberships. The
+third form above sets an existing clinic's limit and can't be combined with
+`--clinic-name`, `--owner-name`, `--phone` or `--email`. `--seat-limit` is a
+whole number from 0 to 9999, in ASCII digits with no sign, spaces or leading
+zeros. `--by` is who is changing it, under the same rules as `--owner-name`,
+and is recorded with the change. On exit 0 stdout is one line:
+`{"clinic":{"id":"c1","name":"…","created":false},"seatLimit":{"old":5,"new":8}}`.
+Setting the current value exits 0 with `old` equal to `new` and records
+nothing. The limit isn't enforced yet (#110).
+
+**`seat_limit_events`** has one row per clinic created and per change of its
+limit: `old_limit` (null for a new clinic), `new_limit`, `actor`, `db_role`
+and `at`. A trigger on `clinics` writes it, so a change made by hand in psql
+is recorded too, with the database role as `actor` unless
+`mada.seat_limit_by` is set in that transaction; `db_role` is always the
+database role. Each clinic that existed before 0012 has one row with actor
+`0012_seat_limit.sql`. The app role can't read or change it. To look, as the
+owner (for example after a seat-limit run whose `COMMIT` outcome is not
+known): `SELECT * FROM seat_limit_events WHERE clinic_id = '<id>' ORDER BY id;`
 
 **The owner URL.** The command reads `DATABASE_OWNER_URL` from its own process
 environment and nothing else: no env file, and no fallback to `DATABASE_URL`
@@ -395,9 +421,11 @@ UPDATE auth_sessions SET revoked_at = now() WHERE staff_id = '…' AND revoked_a
 An owner has a `/staff` screen (sidebar item `فريق العيادة`, shown to owners
 only) listing every account of the clinic. On it they add a therapist (a name
 and one phone or email), deactivate a therapist, and reactivate a deactivated
-one. A therapist who opens `/staff` is sent to `/dashboard`. Nothing is ever
-deleted: a deactivated account keeps its account, membership, session rows,
-clinical sessions and handouts, and its handouts still name it.
+one. Its toolbar shows `المقاعد المستخدمة: n من m`, the seats used against the
+clinic's seat limit; a deactivated account doesn't count. A therapist who
+opens `/staff` is sent to `/dashboard`. Nothing is ever deleted: a
+deactivated account keeps its account, membership, session rows, clinical
+sessions and handouts, and its handouts still name it.
 
 The name is trimmed and must not be empty or hold a control character. The
 phone or email follows the sign-in rules (Arabic digits and spaces accepted,
@@ -448,12 +476,14 @@ All four routes answer 401 `{"error":"signed_out"}` signed out and 403
 `{"error":"forbidden"}` to a therapist, before anything else, and every
 answer is `Cache-Control: no-store`:
 
-- `GET /api/staff`: 200 `{"staff": [...]}`, each account with `id`, `name`,
-  `phone`, `email`, `role`, `active`, `createdAt`, `deactivatedAt`, `addedBy`
-  and `deactivatedBy`, oldest first. `addedBy` is the id of the owner who
-  added the account, or null if that wasn't recorded; `deactivatedBy` is the
-  id of the owner who made its current deactivation, or null if the account
-  is active or that wasn't recorded.
+- `GET /api/staff`: 200 `{"staff": [...], "seats": {"used": n, "limit": n}}`,
+  each account with `id`, `name`, `phone`, `email`, `role`, `active`,
+  `createdAt`, `deactivatedAt`, `addedBy` and `deactivatedBy`, oldest first.
+  `addedBy` is the id of the owner who added the account, or null if that
+  wasn't recorded; `deactivatedBy` is the id of the owner who made its current
+  deactivation, or null if the account is active or that wasn't recorded.
+  `seats` gives the clinic's active memberships (owners included) and its
+  seat limit.
 - `POST /api/staff` with `{"name": …, "identifier": "<phone or email>"}`:
   201 `{"staff": {...}}`; 400 `invalid_json`, `invalid_name` or
   `invalid_identifier`, checked in that order; 409 `identifier_deactivated`
