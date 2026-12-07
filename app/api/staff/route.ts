@@ -1,6 +1,6 @@
 import { currentSignIn } from "@/lib/server/authSession";
 import { forbidden, signedOut } from "@/lib/server/clinic";
-import { addTherapist, listStaff } from "@/lib/server/db";
+import { addTherapist, clinicSeats, listStaff } from "@/lib/server/db";
 import { normalizeIdentifier } from "@/lib/signInInput";
 import { normalizeStaffName } from "@/lib/staffInput";
 
@@ -13,13 +13,17 @@ const refuse = (status: number, error: string) => Response.json({ error }, { sta
 
 /**
  * The clinic's accounts (#49), for its owner: 401 signed out, 403 for a
- * therapist, otherwise 200 `{ staff }`.
+ * therapist, otherwise 200 `{ staff, seats }`, seats being its active
+ * memberships and its seat limit (#109).
  */
 export async function GET() {
   const signIn = await currentSignIn();
   if (!signIn) return signedOut();
   if (signIn.role !== "owner") return forbidden();
-  return Response.json({ staff: await listStaff(signIn.clinicId) }, { headers: NO_STORE });
+  return Response.json(
+    { staff: await listStaff(signIn.clinicId), seats: await clinicSeats(signIn.clinicId) },
+    { headers: NO_STORE },
+  );
 }
 
 /**

@@ -12,6 +12,7 @@ import type {
   SegmentInfo,
   SegmentStatus,
   SelectedExercise,
+  SeatUsage,
   SessionDraftPatch,
   StaffMember,
 } from "@/lib/types";
@@ -1185,6 +1186,11 @@ export async function authSessionRevoke(tokenHash: string): Promise<boolean> {
 // also writes one staff_events row with that actor (0011, #70); the list
 // reads those rows, under the same row-level security, as addedBy and
 // deactivatedBy. No error message here holds a name, a phone or an email.
+//
+// Seats (#109): a seat is an active membership of the clinic (deactivated_at
+// IS NULL), owners included, counted from memberships and never from staff.
+// The limit is a column on clinics that only the owner role can write (0012).
+// Enforcing the limit (#110) must count with the same predicate.
 
 /** The columns of one listed account; `$1` is the clinic. */
 const STAFF_SELECT = `SELECT s.id, s.name, s.phone, s.email, m.role, m."createdAt",
@@ -1221,6 +1227,25 @@ export async function listStaff(clinicId: string): Promise<StaffMember[]> {
   return (
     await rows(clinicId, `${STAFF_SELECT} ORDER BY m."createdAt" COLLATE "C", s.id COLLATE "C"`, [clinicId])
   ).map(toStaffMember);
+}
+
+/**
+ * The clinic's seats used and its limit (#109), read under the clinic's
+ * row-level security, so only its own memberships are counted.
+ */
+export async function clinicSeats(clinicId: string): Promise<SeatUsage> {
+  const [r] = await rows(
+    clinicId,
+    `SELECT c.seat_limit AS "limit",
+  (SELECT count(*)::int FROM memberships m
+    WHERE m.clinic_id = c.id AND m.deactivated_at IS NULL) AS used
+FROM clinics c WHERE c.id = $1`,
+    [clinicId],
+  );
+  if (!r) throw new Error(`No clinic "${clinicId}" in clinics.`);
+  const { used, limit } = r;
+  if (!Number.isInteger(used) || !Number.isInteger(limit)) throw new Error("clinics or memberships gave a non-integer seat count");
+  return { used: used as number, limit: limit as number };
 }
 
 /**
