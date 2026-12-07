@@ -5,7 +5,7 @@ import { ApiError, apiGet, apiSend } from "@/lib/api";
 import { Icon } from "@/components/icons";
 import { Drawer } from "@/components/ui/Drawer";
 import { useToast } from "@/components/ui/ToastProvider";
-import type { StaffMember } from "@/lib/types";
+import type { SeatUsage, StaffMember } from "@/lib/types";
 
 /** The server's error codes, in Arabic (#49). No client-side validation. */
 const MESSAGES: Record<string, string> = {
@@ -47,6 +47,7 @@ const EMPTY_FORM = { name: "", identifier: "" };
 export function StaffAdmin() {
   const toast = useToast();
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [seats, setSeats] = useState<SeatUsage | null>(null);
   const [listError, setListError] = useState("");
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -57,9 +58,10 @@ export function StaffAdmin() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
-    apiGet<{ staff: StaffMember[] }>("/api/staff")
+    apiGet<{ staff: StaffMember[]; seats: SeatUsage }>("/api/staff")
       .then((r) => {
         setStaff(r.staff);
+        setSeats(r.seats);
         setListError("");
       })
       .catch((e: unknown) => setListError(messageFor(e)));
@@ -158,6 +160,7 @@ export function StaffAdmin() {
   return (
     <>
       <div className="toolbar">
+        {seats ? <span className="badge grey">{`المقاعد المستخدمة: ${seats.used} من ${seats.limit}`}</span> : null}
         <div className="spacer" style={{ flex: 1 }} />
         <button className="btn btn-primary" onClick={openAdd}>
           <Icon name="plus" /> إضافة معالج
