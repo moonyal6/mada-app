@@ -263,6 +263,8 @@ line says the outcome is not known. Look before running again, as the owner:
 `SELECT s.id, m.clinic_id, m.role FROM staff s JOIN memberships m ON m.staff_id = s.id WHERE s.phone = '<phone>' OR s.email = '<email>';`
 One row means it was written. No row means nothing was, and the command can
 be run again.
+In the seat-limit mode, look at the clinic's `seat_limit` and its last
+`seat_limit_events` row instead (see below).
 
 **Seat limit.** Every clinic has a seat limit, `clinics.seat_limit`. A seat
 is an active membership of the clinic, owners included; a deactivated
@@ -420,9 +422,10 @@ An owner has a `/staff` screen (sidebar item `فريق العيادة`, shown to
 only) listing every account of the clinic. On it they add a therapist (a name
 and one phone or email), deactivate a therapist, and reactivate a deactivated
 one. Its toolbar shows `المقاعد المستخدمة: n من m`, the seats used against the
-clinic's seat limit; a deactivated account doesn't count. A therapist who opens `/staff` is sent to `/dashboard`. Nothing is ever
-deleted: a deactivated account keeps its account, membership, session rows,
-clinical sessions and handouts, and its handouts still name it.
+clinic's seat limit; a deactivated account doesn't count. A therapist who
+opens `/staff` is sent to `/dashboard`. Nothing is ever deleted: a
+deactivated account keeps its account, membership, session rows, clinical
+sessions and handouts, and its handouts still name it.
 
 The name is trimmed and must not be empty or hold a control character. The
 phone or email follows the sign-in rules (Arabic digits and spaces accepted,
@@ -473,14 +476,14 @@ All four routes answer 401 `{"error":"signed_out"}` signed out and 403
 `{"error":"forbidden"}` to a therapist, before anything else, and every
 answer is `Cache-Control: no-store`:
 
-- `GET /api/staff`: 200 `{"staff": [...]}`, each account with `id`, `name`,
-  `phone`, `email`, `role`, `active`, `createdAt`, `deactivatedAt`, `addedBy`
-  and `deactivatedBy`, oldest first, and `seats`: `{"used": n, "limit": n}`,
-  the clinic's active memberships (owners included) and its seat limit.
-  `addedBy` is the id of the owner who
-  added the account, or null if that wasn't recorded; `deactivatedBy` is the
-  id of the owner who made its current deactivation, or null if the account
-  is active or that wasn't recorded.
+- `GET /api/staff`: 200 `{"staff": [...], "seats": {"used": n, "limit": n}}`,
+  each account with `id`, `name`, `phone`, `email`, `role`, `active`,
+  `createdAt`, `deactivatedAt`, `addedBy` and `deactivatedBy`, oldest first.
+  `addedBy` is the id of the owner who added the account, or null if that
+  wasn't recorded; `deactivatedBy` is the id of the owner who made its current
+  deactivation, or null if the account is active or that wasn't recorded.
+  `seats` gives the clinic's active memberships (owners included) and its
+  seat limit.
 - `POST /api/staff` with `{"name": …, "identifier": "<phone or email>"}`:
   201 `{"staff": {...}}`; 400 `invalid_json`, `invalid_name` or
   `invalid_identifier`, checked in that order; 409 `identifier_deactivated`
