@@ -62,6 +62,15 @@ import {
 // acting owner) and one index on (staff_id, clinic_id). The ledger gains
 // 0011. Red on main until 70a merges, by design: on main there is no
 // `staff_events` and the ledger stops at 0010.
+//
+// For #109 (PR 109-0, tests only) its constants gain what
+// 0012_seat_limit.sql builds: `clinics.seat_limit`, an integer NOT NULL
+// with default 5 after createdAt, and `seat_limit_events`, an append-only
+// record of every clinic's limit as it is set and changed, with an identity
+// id, an FK to clinics(id) and no index. The ledger gains 0012. UNIQUE and
+// INDEXES are unchanged. Red on main until 109a merges, by design: on main
+// `clinics` has no `seat_limit`, there is no `seat_limit_events`, and the
+// ledger stops at 0011.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -197,6 +206,8 @@ const TABLES: Record<string, Record<string, Col>> = {
     id: text(),
     name: text(),
     createdAt: text(),
+    // 0012_seat_limit.sql (#109): the clinic's seat limit, 5 unless set.
+    seat_limit: int(5),
   },
   ...Object.fromEntries(
     Object.entries(TABLES_0001).map(([table, cols]) => [table, { ...cols, clinic_id: text() }]),
@@ -269,6 +280,18 @@ const TABLES: Record<string, Record<string, Col>> = {
     actor_id: text(),
     at: tz,
   },
+  // 0012_seat_limit.sql (#109): one row per clinic created and per change
+  // of its seat limit, written by a trigger. old_limit is NULL for a new
+  // clinic; nothing else is nullable, and no default besides the identity id.
+  seat_limit_events: {
+    id: { type: "bigint", notNull: true, identity: true },
+    clinic_id: text(),
+    old_limit: nullableInt,
+    new_limit: int(),
+    actor: text(),
+    db_role: text(),
+    at: tz,
+  },
 };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
@@ -279,6 +302,7 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   login_events: ["id"],
   auth_sessions: ["id"],
   staff_events: ["id"],
+  seat_limit_events: ["id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -336,6 +360,9 @@ const FOREIGN_KEYS = [
   // members of the event's clinic.
   `staff_events(staff_id, clinic_id) → memberships(staff_id, clinic_id) ${NO_ACTION}`,
   `staff_events(actor_id, clinic_id) → memberships(staff_id, clinic_id) ${NO_ACTION}`,
+
+  // 0012_seat_limit.sql (#109): each event's clinic.
+  `seat_limit_events(clinic_id) → clinics(id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -356,7 +383,7 @@ const UNIQUE = [
   "auth_sessions(token_hash)",
 ].sort();
 
-/** The eleven migrations, in the order the runner applies them. */
+/** The twelve migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -369,6 +396,7 @@ const LEDGER = [
   "0009_invoice_amounts.sql",
   "0010_reactivate_staff.sql",
   "0011_staff_events.sql",
+  "0012_seat_limit.sql",
 ];
 
 /**
@@ -606,12 +634,13 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly eleven migrations, 0001_init.sql,
+        // choice, but it holds exactly twelve migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
-        // 0009_invoice_amounts.sql (#26), 0010_reactivate_staff.sql (#69) and
-        // 0011_staff_events.sql (#70), one row each.
+        // 0009_invoice_amounts.sql (#26), 0010_reactivate_staff.sql (#69),
+        // 0011_staff_events.sql (#70) and 0012_seat_limit.sql (#109), one row
+        // each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
