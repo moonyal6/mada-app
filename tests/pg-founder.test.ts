@@ -68,6 +68,10 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const NOW = "2026-11-25T09:00:00.000Z";
 const C1_NAME = "عيادة العلاج الطبيعي";
 
+/** A new clinic's seat limit, and c1's after 0012's backfill (#109, Q2). */
+const STARTING_LIMIT = 5;
+const SEAT_MIGRATION = "0012_seat_limit.sql";
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Row = Record<string, unknown>;
@@ -810,7 +814,12 @@ describe("founder script: create a clinic and its owner (#44)", () => {
           const added = gained(c.tag, before, await readRows(db));
           const ended = new Date().toISOString();
           expect(added, `${c.tag}: the rows gained`).toEqual({
-            clinics: [{ id: json.clinic.id, name: json.clinic.name, createdAt: expect.stringMatching(ISO) }],
+            // seat_limit: 0012_seat_limit.sql (#109, PR 109-0) adds the
+            // column, 5 for a new clinic. Red on main until 109a merges, by
+            // design.
+            clinics: [
+              { id: json.clinic.id, name: json.clinic.name, createdAt: expect.stringMatching(ISO), seat_limit: STARTING_LIMIT },
+            ],
             staff: [
               {
                 id: json.owner.id,
@@ -1606,6 +1615,289 @@ describe("founder script: create a clinic and its owner (#44)", () => {
 
         runs.settle("F18");
         names.settle("F18: the names, as printed and as stored, by code points, and the rows after each refused run");
+      }),
+    MIGRATED_MS,
+  );
+
+  /* ─── #109: the seat-limit mode ──────────────────────────────────────── */
+
+  // F19–F21 of #109 (a seat limit per clinic, set by the founder script),
+  // written before the implementation, in a separate session, from the
+  // approved spec (v2). PR 109-0 ships them with no script change and no
+  // migration, so each is red on main by design, until 109a merges. F1's
+  // clinics row gains seat_limit 5 with them (above).
+  //
+  // What each does on main, where founder.mjs has no seat-limit mode and
+  // there is no 0012_seat_limit.sql:
+  //  - F1: the run exits 0, but the new clinics row has no seat_limit.
+  //  - F19: (a) exits 2 ("unknown option"), not 0.
+  //  - F20: every refusal's first line is "unknown option…", which doesn't
+  //    contain the expected text, and the controls exit 2, not 1.
+  //  - F21: (a) exits 2 ("unknown option"), not 1.
+  //
+  // F19 and F21 judge each run first (exit code, the JSON line, the last
+  // stderr line, the target line), and only then run SQL that names
+  // seat_limit or seat_limit_events, so on main they fail at the run, never
+  // with 42703 or 42P01. Before F19 (a) and F21 (a) nothing reads
+  // seat_limit_events: the template's one event, 0012's backfill of c1, is
+  // written here as a constant. F19 compares the rows per table for the runs
+  // that change c1, because gained() requires every earlier row unchanged.
+  // Times stay text and are compared in SQL.
+
+  /** Every seat-limit event, as admin, in id order. */
+  const eventsOf = (db: Db) => db.query(`SELECT clinic_id, old_limit, new_limit, actor, db_role FROM seat_limit_events ORDER BY id`);
+
+  /** One seat_limit_events row as `eventsOf` reads it. */
+  const event = (clinicId: string, oldLimit: number | null, newLimit: number, actor: string, dbRole: string) => ({
+    clinic_id: clinicId,
+    old_limit: oldLimit,
+    new_limit: newLimit,
+    actor,
+    db_role: dbRole,
+  });
+
+  /** The template's one event: 0012's backfill of c1, run by the admin that migrated it. */
+  const backfill = (admin: string) => event("c1", null, STARTING_LIMIT, SEAT_MIGRATION, admin);
+
+  /** The admin's session_user on `db`. */
+  const sessionUser = async (db: Db) => (await db.query(`SELECT session_user AS r`))[0].r as string;
+
+  /** The database clock, as text (compared in SQL, never as a JS Date). */
+  const dbClock = async (db: Db) => (await db.query(`SELECT clock_timestamp()::text AS t`))[0].t as string;
+
+  /** The seat-limit mode's arguments. */
+  const seatLimitArgs = (clinicId: string, limit: string, by: string) => ["--clinic-id", clinicId, "--seat-limit", limit, "--by", by];
+
+  /** The migrations before 0012, in the runner's order. */
+  const BEFORE_0012 = [
+    "0001_init.sql",
+    "0002_clinics.sql",
+    "0003_rls.sql",
+    "0004_staff.sql",
+    "0005_login_codes.sql",
+    "0006_auth_sessions.sql",
+    "0007_session_staff.sql",
+    "0008_manage_staff.sql",
+    "0009_invoice_amounts.sql",
+    "0010_reactivate_staff.sql",
+    "0011_staff_events.sql",
+  ];
+
+  it(
+    "F19: --clinic-id --seat-limit --by sets an existing clinic's limit, prints the old and new value as one JSON line, changes nothing else, and records one event with --by as the actor, none for the same value; create and add-owner runs are unchanged, a new clinic getting 5",
+    () =>
+      withMigratedDb("f19", async ({ db }) => {
+        // Done-when "every change recorded: old, new, who, when" (D4, D5, D8).
+        // On main (a) exits 2 ("unknown option"), not 0.
+        const env = ownerEnv(db.ownerUrl);
+        const admin = await sessionUser(db);
+        let events: Row[] = [backfill(admin)];
+
+        /**
+         * One seat-limit run on c1, judged first; then the rows per table
+         * (only c1's seat_limit may change), then the events: `before`'s
+         * plus one with `actor`, or none when `actor` is null.
+         */
+        const setsC1 = async (tag: string, limit: string, by: string, old: number, stored: number, actor: string | null) => {
+          const before = await readRows(db);
+          const t0 = await dbClock(db);
+          const { json, target } = await succeeds(tag, env, seatLimitArgs("c1", limit, by));
+          const t1 = await dbClock(db);
+          expect(
+            { json: json as unknown, "the target line names the admin": target.includes(admin) },
+            `${tag}: the JSON on stdout and the target line ${target}`,
+          ).toEqual({
+            json: { clinic: { id: "c1", name: C1_NAME, created: false }, seatLimit: { old, new: stored } },
+            "the target line names the admin": true,
+          });
+
+          expect(await readRows(db), `${tag}: the clinics, staff and memberships rows`).toEqual({
+            clinics: before.clinics.map((r) => (r.id === "c1" ? { ...r, seat_limit: stored } : r)),
+            staff: before.staff,
+            memberships: before.memberships,
+          });
+          const now = await eventsOf(db);
+          expect(now, `${tag}: seat_limit_events`).toEqual([...events, ...(actor === null ? [] : [event("c1", old, stored, actor, admin)])]);
+          events = now;
+          return { t0, t1 };
+        };
+
+        // (a)
+        const { t0, t1 } = await setsC1("F19(a)", "8", "مشرف المنصة", STARTING_LIMIT, 8, "مشرف المنصة");
+        expect(
+          (
+            await db.query(`SELECT at BETWEEN $1::timestamptz AND $2::timestamptz AS "in" FROM seat_limit_events ORDER BY id DESC LIMIT 1`, [
+              t0,
+              t1,
+            ])
+          ).map((r) => r.in),
+          `F19(a): the event's at lies in [t0, t1] (${t0}, ${t1})`,
+        ).toEqual([true]);
+
+        // (b) The same value: no event.
+        await setsC1("F19(b)", "8", "مشرف المنصة", 8, 8, null);
+
+        // (c) --by is stored without its format characters and trimmed.
+        await setsC1("F19(c)", "0", "\u200Fمشرف ثان\u202E  ", 8, 0, "مشرف ثان");
+
+        // (d)
+        await setsC1("F19(d)", "9999", "x", 0, 9999, "x");
+
+        // (e) Create mode: as in F1, with the default limit and an INSERT event.
+        {
+          const tag = "F19(e)";
+          const before = await readRows(db);
+          const { json } = await succeeds(tag, env, ["--clinic-name", "عيادة", "--owner-name", "مالك", "--phone", "+966511110019"]);
+          expect(json, `${tag}: the JSON on stdout`).toEqual({
+            clinic: { id: expect.stringMatching(/^c[0-9a-f]{12}$/), name: "عيادة", created: true },
+            owner: { id: expect.stringMatching(/^u[0-9a-f]{12}$/), name: "مالك", phone: "+966511110019", email: null },
+            role: "owner",
+          });
+          const added = gained(tag, before, await readRows(db));
+          const now = await eventsOf(db);
+          expect(
+            { "the new clinic's seat_limit": added.clinics.map((r) => r.seat_limit), events: now },
+            `${tag}: the new clinic and seat_limit_events`,
+          ).toEqual({
+            "the new clinic's seat_limit": [STARTING_LIMIT],
+            events: [...events, event(json.clinic.id, null, STARTING_LIMIT, admin, admin)],
+          });
+          events = now;
+        }
+
+        // (f) Add-owner mode: c1 is left alone and nothing is recorded.
+        {
+          const tag = "F19(f)";
+          const before = await readRows(db);
+          await succeeds(tag, env, ["--clinic-id", "c1", "--owner-name", "م", "--email", "f19@clinic.test"]);
+          const after = await readRows(db);
+          gained(tag, before, after);
+          expect(
+            { "c1's seat_limit": after.clinics.filter((r) => r.id === "c1").map((r) => r.seat_limit), events: await eventsOf(db) },
+            `${tag}: c1's seat_limit and seat_limit_events`,
+          ).toEqual({ "c1's seat_limit": [9999], events });
+        }
+      }),
+    MIGRATED_MS,
+  );
+
+  it(
+    "F20: a seat-limit run with a missing or conflicting option, a limit that isn't 0–9999 in plain ASCII digits, a --by that is empty once cleaned, or an option given twice exits 2 naming the option before any connection is tried, and valid ones go on to fail to connect",
+    async () => {
+      // No database, F10's pattern: nothing listens on the URL's port, so
+      // exit 2 rather than 1 proves no connection was tried, and the three
+      // controls prove the port really refuses.
+      // On main every refusal's first line is "unknown option…", which
+      // doesn't contain the expected text, and the controls exit 2, not 1.
+      const port = await freePort();
+      const env = { DATABASE_OWNER_URL: `postgres://founder:${SECRET}@127.0.0.1:${port}/nodb` };
+      const ID = ["--clinic-id", "c1"];
+      const LIMIT = ["--seat-limit", "5"];
+      const BY = ["--by", "x"];
+
+      const cases: { label: string; args: string[]; want: Want }[] = [];
+      const refused = (label: string, args: string[], first: string) => cases.push({ label, args, want: { exit: 2, first: [first] } });
+
+      // The mode's options.
+      refused("no --by", [...ID, ...LIMIT], "--seat-limit");
+      refused("no --seat-limit", [...ID, ...BY], "--seat-limit");
+      refused("no --clinic-id", [...LIMIT, ...BY], "--seat-limit");
+      refused("plus --clinic-name", [...ID, ...LIMIT, ...BY, "--clinic-name", "ع"], "--seat-limit");
+      refused("plus --owner-name", [...ID, ...LIMIT, ...BY, "--owner-name", "م"], "--seat-limit");
+      refused("plus --phone", [...ID, ...LIMIT, ...BY, "--phone", "+966501234567"], "--seat-limit");
+      refused("plus --email", [...ID, ...LIMIT, ...BY, "--email", "x@clinic.test"], "--seat-limit");
+      refused("--clinic-id ''", ["--clinic-id", "", ...LIMIT, ...BY], "--clinic-id");
+
+      // --seat-limit: 0 to 9999 in ASCII digits, no sign, spaces or leading zeros.
+      refused('--seat-limit ""', [...ID, "--seat-limit", "", ...BY], "--seat-limit");
+      refused("--seat-limit=-1", [...ID, "--seat-limit=-1", ...BY], "--seat-limit");
+      const limits: [string, string][] = [
+        ["+5", "a sign"],
+        ["05", "a leading zero"],
+        ["007", "leading zeros"],
+        ["5.0", "a decimal point"],
+        ["1e3", "an exponent"],
+        ["10000", "over 9999"],
+        ["٥", "an Arabic-Indic digit"],
+        ["\uFF15", "a fullwidth digit U+FF15"],
+        [" 5", "a leading space"],
+        ["5 ", "a trailing space"],
+        ["0x10", "hexadecimal"],
+        ["abc", "letters"],
+        ["5\u200F", "a trailing U+200F"],
+      ];
+      for (const [limit, why] of limits) {
+        refused(`--seat-limit ${JSON.stringify(limit)} (${why})`, [...ID, "--seat-limit", limit, ...BY], "--seat-limit");
+      }
+
+      // --by: empty once format characters are removed and it is trimmed, or a control character.
+      for (const by of ["", "   ", "a\nb", "\u200F\u202E"]) {
+        refused(`--by ${JSON.stringify(by)}`, [...ID, ...LIMIT, "--by", by], "--by");
+      }
+
+      // Given twice.
+      refused("--seat-limit twice", [...ID, ...LIMIT, ...BY, "--seat-limit", "6"], "--seat-limit");
+      refused("--by twice", [...ID, ...LIMIT, ...BY, "--by", "y"], "--by");
+
+      // Controls: valid input reaches the connection attempt, which is
+      // refused. The line names neither the host nor the port.
+      const refusedConnection: Want = {
+        exit: 1,
+        last: { is: "could not connect", code: "ECONNREFUSED" },
+        absent: ["127.0.0.1", String(port)],
+      };
+      cases.push({ label: "control: --seat-limit 0", args: [...ID, "--seat-limit", "0", ...BY], want: refusedConnection });
+      cases.push({ label: "control: --seat-limit 9999", args: [...ID, "--seat-limit", "9999", ...BY], want: refusedConnection });
+      cases.push({
+        label: 'control: --by " \\u200Fم "',
+        args: [...ID, ...LIMIT, "--by", " \u200Fم "],
+        want: refusedConnection,
+      });
+      expect(cases.length, "fixture: the number of F20 cases").toBe(32);
+
+      const all = tally();
+      for (const c of cases) all.add(c.label, await start(c.args, env), c.want);
+      all.settle("F20");
+    },
+    NO_SERVER_MS,
+  );
+
+  it(
+    "F21: a seat-limit run exits 1 and writes nothing for an unknown clinic, for the app role's URL, and on a database without 0012, saying which",
+    () =>
+      withMigratedDb("f21", async ({ db, defer }) => {
+        // Each run is judged first (exit 1, the last line, the target line);
+        // only then is SQL read.
+        // On main (a) exits 2 ("unknown option"), not 1.
+        const admin = await sessionUser(db);
+        const before = await readRows(db);
+        const SET_C1 = seatLimitArgs("c1", "3", "x");
+
+        // (a)
+        await fails("F21(a)", ownerEnv(db.ownerUrl), seatLimitArgs("no-such", "3", "x"), {
+          exit: 1,
+          last: { is: "no clinic", id: "no-such" },
+        });
+        expect({ rows: await readRows(db), events: await eventsOf(db) }, "F21(a): the rows and seat_limit_events").toEqual({
+          rows: before,
+          events: [backfill(admin)],
+        });
+
+        // (b)
+        const target = await fails("F21(b)", ownerEnv(db.url), SET_C1, { exit: 1, last: { is: "permission denied" } });
+        expect(target, "F21(b): the target line names the role").toContain(APP_ROLE);
+        expect({ rows: await readRows(db), events: await eventsOf(db) }, "F21(b): the rows and seat_limit_events").toEqual({
+          rows: before,
+          events: [backfill(admin)],
+        });
+
+        // (c) 0001–0011 applied as admin: no seat_limit column, no
+        // seat_limit_events.
+        const c = await freshDb(defer);
+        await applyAll(c.ownerUrl, BEFORE_0012);
+        const cBefore = await readRows(c);
+        await fails("F21(c)", ownerEnv(c.ownerUrl), SET_C1, { exit: 1, last: { is: "not migrated" } });
+        expect(await readRows(c), "F21(c): the rows").toEqual(cBefore);
       }),
     MIGRATED_MS,
   );

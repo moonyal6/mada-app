@@ -50,6 +50,9 @@ import {
 //
 // #70 (PR 70-0, tests only): S1's ledger gains 0011_staff_events.sql. Red on
 // main until 70a merges, by design: on main the ledger stops at 0010.
+//
+// #109 (PR 109-0, tests only): S1's ledger gains 0012_seat_limit.sql. Red on
+// main until 109a merges, by design: on main the ledger stops at 0011.
 
 /**
  * The name sessions with an empty "therapistName" displayed before #48, which
@@ -231,6 +234,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0011_staff_events.sql (#70, PR 70-0): red on main until 70a
           // merges, by design.
           "0011_staff_events.sql",
+          // 0012_seat_limit.sql (#109, PR 109-0): red on main until 109a
+          // merges, by design.
+          "0012_seat_limit.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,
