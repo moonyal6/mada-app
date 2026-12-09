@@ -277,7 +277,11 @@ zeros. `--by` is who is changing it, under the same rules as `--owner-name`,
 and is recorded with the change. On exit 0 stdout is one line:
 `{"clinic":{"id":"c1","name":"…","created":false},"seatLimit":{"old":5,"new":8}}`.
 Setting the current value exits 0 with `old` equal to `new` and records
-nothing. The limit isn't enforced yet (#110).
+nothing. The limit is enforced where an owner adds or reactivates a
+therapist (`0013_seat_enforce.sql`, #110): both are refused once the clinic's
+seats in use reach its limit. Nothing else is limited, and lowering the limit
+deactivates no one (see "Adding, deactivating and reactivating therapists"
+below).
 
 **`seat_limit_events`** has one row per clinic created and per change of its
 limit: `old_limit` (null for a new clinic), `new_limit`, `actor`, `db_role`
@@ -456,6 +460,20 @@ account changes nothing. Only the account's own clinic can reactivate it, and
 only a therapist account can be reactivated: an owner deactivated by hand is
 fixed by hand.
 
+**Seat limit.** Adding a therapist and reactivating one each take a seat, so
+both are refused with 409 `seat_limit_reached` once the clinic's active
+memberships (owners included) reach its seat limit, and `/staff` says so in
+Arabic in the add drawer or the reactivate dialog. A refusal writes nothing:
+no account, membership or `staff_events` row, no session revoked, no login
+code retired. Two requests sent at the same moment can't both take the last
+seat: each waits its turn on the clinic's row (`0013_seat_enforce.sql`).
+Deactivating a therapist frees a seat at once, for the very next request.
+Lowering the limit below the seats in use deactivates no one and signs no one
+out; it only refuses adds and reactivations until the seats in use are below
+the limit. `founder.mjs` adding an owner isn't checked against the limit and
+takes no lock on the clinic's row, so it can put a clinic over its limit,
+also while an add is in flight.
+
 **Who did it.** Each add, deactivation and reactivation also writes one row
 to `staff_events` (`0011_staff_events.sql`): the clinic, the account, the
 kind, the owner who acted, and the time, which is the change's own clock
@@ -486,17 +504,20 @@ answer is `Cache-Control: no-store`:
   seat limit.
 - `POST /api/staff` with `{"name": …, "identifier": "<phone or email>"}`:
   201 `{"staff": {...}}`; 400 `invalid_json`, `invalid_name` or
-  `invalid_identifier`, checked in that order; 409 `identifier_deactivated`
-  when every account holding that phone or email is a deactivated therapist
-  of this clinic (reactivate it instead; a re-add never reactivates),
-  otherwise 409 `identifier_taken` when any account, in any clinic, active
-  or not, has it.
+  `invalid_identifier`, checked in that order; then 409 `seat_limit_reached`
+  when the clinic has no free seat, whatever the phone or email; then 409
+  `identifier_deactivated` when every account holding that phone or email is
+  a deactivated therapist of this clinic (reactivate it instead; a re-add
+  never reactivates), otherwise 409 `identifier_taken` when any account, in
+  any clinic, active or not, has it.
 - `POST /api/staff/<id>/deactivate`: 200 `{"ok":true}`, also when the
   account already was; 404 `not_found` for an account outside the clinic;
   409 `not_therapist` for an owner.
 - `POST /api/staff/<id>/reactivate`: 200 `{"ok":true}`, also when the
   account was already active; 404 `not_found` for an account outside the
-  clinic; 409 `not_therapist` for an owner. The body is ignored.
+  clinic; 409 `not_therapist` for an owner; after those, 409
+  `seat_limit_reached` for a deactivated therapist when the clinic has no
+  free seat. The body is ignored.
 
 Production can't send login codes until #50, so an added therapist can sign
 in only locally or on staging for now.
