@@ -202,6 +202,11 @@ async function fixtureDb(defer: Defer, tag: string): Promise<Db> {
   const db = await copyOf(await migratedTemplate(), tag);
   defer(db.drop);
   await db.query(`INSERT INTO clinics(id, name, "createdAt") VALUES ($1, $2, $3)`, ["c2", C2_NAME, CREATED_AT]);
+  // #110 (PR 110-0): from 0013 an add is refused at the seat limit, and O1,
+  // O11, O12 and O22 add more than one therapist to c1, which this fixture
+  // leaves at 4 of 5. These tests aren't about seats, so both clinics get
+  // room. The limit's own tests are in pg-seats.test.ts.
+  await db.query(`UPDATE clinics SET seat_limit = 50 WHERE id IN ('c1', 'c2')`);
   for (const a of ACCOUNTS) {
     await db.query(`INSERT INTO staff(id, name, phone, email, "createdAt") VALUES ($1, $2, $3, $4, $5)`, [
       a.id,
@@ -2971,7 +2976,12 @@ describe("the owner adds and removes therapists (#49)", () => {
 
         for (const [i, f] of functions.entries()) {
           const [row] = await db.query(`SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure($1)`, [f.signature]);
-          const src = (row?.prosrc as string | null | undefined) ?? "";
+          const live = (row?.prosrc as string | null | undefined) ?? "";
+          // #110 (PR 110-0): the compared body is 0011's own, read from its
+          // file, not the live prosrc. From 0013 the live staff_add and
+          // staff_reactivate are 0011's plus the seat lines; SE9 in
+          // pg-seats.test.ts compares the live bodies with 0011's.
+          const src = functionBody("0011_staff_events.sql", f.name);
           const now = linesOf(src);
           const [first, second] = ADDED_LINES[f.name];
           const at = now.flatMap((l, j) => (l === first && now[j + 1] === second ? [j] : []));
@@ -2982,7 +2992,7 @@ describe("the owner adds and removes therapists (#49)", () => {
               "times the second line appears": now.filter((l) => l === second).length,
               "the line after them": at.length === 1 ? (now[at[0] + 2] ?? null) : null,
             },
-            `${f.name}: its two ADDED_LINES in prosrc: ${src}`,
+            `${f.name}: its two ADDED_LINES in migrations/0011_staff_events.sql: ${src}`,
           ).toEqual({
             "times the two lines appear together": 1,
             "times the first line appears": 1,
@@ -2990,15 +3000,15 @@ describe("the owner adds and removes therapists (#49)", () => {
             "the line after them": `RETURN '${f.result}';`,
           });
           const rest = [...now.slice(0, at[0]), ...now.slice(at[0] + 2)];
-          expect(rest, `${f.name}: prosrc without its two ADDED_LINES, against migrations/${f.file}`).toEqual(oldBodies[i]);
+          expect(rest, `${f.name}: 0011's body without its two ADDED_LINES, against migrations/${f.file}`).toEqual(oldBodies[i]);
           expect(
             {
-              "contains public.staff_events": src.includes("public.staff_events"),
+              "contains public.staff_events": live.includes("public.staff_events"),
               "has FROM, JOIN, INTO or UPDATE followed directly by a bare staff_events": /\b(?:from|join|into|update)\s+"?staff_events\b/i.test(
-                src,
+                live,
               ),
             },
-            `${f.name}: staff_events is schema-qualified`,
+            `${f.name}: staff_events is schema-qualified in the live prosrc`,
           ).toEqual({
             "contains public.staff_events": true,
             "has FROM, JOIN, INTO or UPDATE followed directly by a bare staff_events": false,
