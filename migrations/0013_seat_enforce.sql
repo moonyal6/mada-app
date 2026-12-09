@@ -66,9 +66,10 @@
 --
 -- Known risk, not guarded: FOR NO KEY UPDATE needs the UPDATE privilege on
 -- clinics for the functions' owner. The role that runs the migrations created
--- clinics and owns it, so it holds. A BYPASSRLS role that runs this file
--- without owning clinics would pass the guard, and every add and reactivation
--- by an owner would then fail with 42501 (a 500, nothing written).
+-- clinics and owns it, so it holds. If the functions' owner (kept by CREATE
+-- OR REPLACE) has no UPDATE privilege on clinics, the guard still passes and
+-- every add and reactivation by an owner fails with 42501 (a 500, nothing
+-- written).
 
 DO $$
 BEGIN
