@@ -1190,7 +1190,13 @@ export async function authSessionRevoke(tokenHash: string): Promise<boolean> {
 // Seats (#109): a seat is an active membership of the clinic (deactivated_at
 // IS NULL), owners included, counted from memberships and never from staff.
 // The limit is a column on clinics that only the owner role can write (0012).
-// Enforcing the limit (#110) must count with the same predicate.
+// staff_add and staff_reactivate enforce it (0013, #110): each locks the
+// clinic's clinics row, then counts with this predicate, and answers
+// 'seat_limit_reached' when used >= limit, with nothing written. Each must
+// stay one autocommit statement on the pool, never inside transaction() or
+// inClinic(), for the reason the login-code comment above gives: under READ
+// COMMITTED the count's snapshot is taken after the lock, and under
+// REPEATABLE READ two calls sent together would both get the last seat.
 
 /** The columns of one listed account; `$1` is the clinic. */
 const STAFF_SELECT = `SELECT s.id, s.name, s.phone, s.email, m.role, m."createdAt",
@@ -1252,15 +1258,18 @@ FROM clinics c WHERE c.id = $1`,
  * A new therapist account in `clinicId`, added by `actorId`. 'forbidden'
  * unless the actor is an active owner of that clinic; when the phone or email
  * belongs to an account, 'taken_deactivated' if every account holding it is
- * a deactivated therapist of this clinic (#69), otherwise 'taken'. A
- * database error is rethrown with its SQLSTATE only: a pg error's detail can
- * hold the whole row.
+ * a deactivated therapist of this clinic (#69), otherwise 'taken'. Before
+ * either of those, 'seat_limit_reached' when the clinic has no free seat
+ * (#110). A database error is rethrown with its SQLSTATE only: a pg error's
+ * detail can hold the whole row.
  */
 export async function addTherapist(
   clinicId: string,
   actorId: string,
   input: { name: string; phone: string | null; email: string | null },
-): Promise<{ status: "added"; staff: StaffMember } | { status: "forbidden" | "taken" | "taken_deactivated" }> {
+): Promise<
+  { status: "added"; staff: StaffMember } | { status: "forbidden" | "seat_limit_reached" | "taken" | "taken_deactivated" }
+> {
   const id = uid("u");
   await ready();
   let result: unknown;
@@ -1280,7 +1289,9 @@ export async function addTherapist(
     const code = (e as { code?: unknown } | null)?.code;
     throw new Error(`staff_add failed: ${typeof code === "string" ? code : "unknown"}`);
   }
-  if (result === "forbidden" || result === "taken" || result === "taken_deactivated") return { status: result };
+  if (result === "forbidden" || result === "seat_limit_reached" || result === "taken" || result === "taken_deactivated") {
+    return { status: result };
+  }
   if (result !== "added") throw new Error("staff_add returned an unexpected result");
   const [r] = await rows(clinicId, `${STAFF_SELECT} AND m.staff_id = $2`, [clinicId, id]);
   if (!r) throw new Error("staff_add's account is missing after it was added");
@@ -1320,13 +1331,14 @@ export async function deactivateStaff(
 /**
  * Reactivates a deactivated therapist of `clinicId`, as `actorId` (#69): the
  * same account, with every session it still has revoked and its unused login
- * codes retired first. 'already' (an active account) changes nothing.
+ * codes retired first. 'already' (an active account) changes nothing, and
+ * neither does 'seat_limit_reached', when the clinic has no free seat (#110).
  */
 export async function reactivateStaff(
   clinicId: string,
   actorId: string,
   staffId: string,
-): Promise<"reactivated" | "already" | "forbidden" | "not_found" | "not_therapist"> {
+): Promise<"reactivated" | "already" | "forbidden" | "not_found" | "not_therapist" | "seat_limit_reached"> {
   await ready();
   const [r] = (
     await pool().query<{ result: unknown }>("SELECT public.staff_reactivate($1, $2, $3) AS result", [
@@ -1341,7 +1353,8 @@ export async function reactivateStaff(
     result === "already" ||
     result === "forbidden" ||
     result === "not_found" ||
-    result === "not_therapist"
+    result === "not_therapist" ||
+    result === "seat_limit_reached"
   ) {
     return result;
   }
