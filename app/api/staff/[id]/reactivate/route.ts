@@ -11,8 +11,9 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * account, with every session it still had revoked and its unused codes
  * retired, so it signs in afresh. The body is ignored. 401, then 403 for a
  * therapist; then 200 `{"ok":true}` (also when it was already active), 404
- * not_found for an account outside the clinic, or 409 not_therapist for an
- * owner.
+ * not_found for an account outside the clinic, 409 not_therapist for an
+ * owner, or, for a deactivated therapist when the clinic has no free seat,
+ * 409 seat_limit_reached with nothing changed (#110).
  */
 export async function POST(
   _request: Request,
@@ -28,6 +29,9 @@ export async function POST(
   if (result === "not_found") return Response.json({ error: "not_found" }, { status: 404, headers: NO_STORE });
   if (result === "not_therapist") {
     return Response.json({ error: "not_therapist" }, { status: 409, headers: NO_STORE });
+  }
+  if (result === "seat_limit_reached") {
+    return Response.json({ error: "seat_limit_reached" }, { status: 409, headers: NO_STORE });
   }
   return Response.json({ ok: true }, { headers: NO_STORE });
 }

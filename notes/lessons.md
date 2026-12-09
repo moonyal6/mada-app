@@ -234,3 +234,14 @@ not `liveIdRef` (which moves before the new row lands) (#96). The key is also
 needed for plain local state a reply sets (a suggestion panel, spinner or error
 line), and a patch from an async reply goes through the wizard's
 `updateFor(forId, patch)`, never the bare `update` (#97).
+
+## A scan script written by the agent gets its backslash-u escapes decoded: write code points as numbers
+In 110a (#110) the invisible-character scan had a regex class built from
+backslash-u ranges. The file on disk held the literal characters instead, the
+line separator among them, which ends a line inside a regex literal: `node`
+stopped with "missing /". Had it parsed, it would have scanned for whatever
+the decoding left. Fix that worked: no escape and no literal invisible
+character in the script. Ranges are hex numbers (`[0x2000, 0x200f]`) compared
+with `codePointAt`, the class is `new RegExp("\\p{Cf}", "u")`, the planted
+controls come from `String.fromCodePoint`, and `LC_ALL=C grep` confirms the
+script is pure ASCII before its result is trusted.
