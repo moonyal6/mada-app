@@ -636,7 +636,11 @@ describe("row-level security (#10)", () => {
             // 0014_audit_events.sql (#111, PR 111-0): the app role appends
             // to the audit record and can't read, change or delete it. Red
             // on main until 111a merges, by design.
-            "public.audit_events": "INSERT",
+            // 0016_audit_reads.sql (#113, PR 113-0): it may also read its
+            // clinic's rows, for the owner's audit view; it still can't
+            // change or delete one. Red on main until 113a merges, by
+            // design.
+            "public.audit_events": "INSERT,SELECT",
           },
           "column grants": [],
           "schema grants": { public: "USAGE" },

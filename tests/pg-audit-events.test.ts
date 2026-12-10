@@ -46,6 +46,16 @@ import {
 // `ask`'s expected rows may be a function of the answer. Red on main until
 // 112a merges, by design: the create writes no row.
 //
+// #113 (PR 113-0, tests only) edits AE3 and AE6. 0016_audit_reads.sql grants
+// mada_app SELECT on the table, for the owner's audit view, so AE3 (b) now
+// expects the role to read its clinic's rows and to get its new row's id
+// back from RETURNING, (f) expects that RETURNING row to be kept (asApp
+// commits) and SELECT among the role's privileges. AE6 asks the new handler,
+// GET /api/patients/x/audit: as th1 it is 403 forbidden with no row, as own1
+// 200 with one audit_opened row, and the document /patients/p1/audit as
+// own1 is 200 with no row. Both are red on main until 113a merges, by
+// design: AE3 at (b) (42501), AE6 at the th1 ask (404, no route).
+//
 // In each test the step that is red on main has its own `expect`, before the
 // test goes on. The steps after it are noted one by one and compared all at
 // once at the end, so a failure after 111a shows the whole sequence.
@@ -909,7 +919,7 @@ describe("the audit record of who opens a patient's data (#111)", () => {
   );
 
   it(
-    "AE3: mada_app can insert a valid row for its own clinic and nothing else: no SELECT, RETURNING, UPDATE, DELETE or TRUNCATE, no row for another clinic or with no clinic context, and every foreign key and check holds",
+    "AE3: mada_app can insert a valid row for its own clinic and nothing else: no UPDATE, DELETE or TRUNCATE, no row for another clinic or with no clinic context, and every foreign key and check holds",
     () =>
       withCleanup(async (defer) => {
         // Done-when 2 (D5, D6, D7, D8). No server of its own. On main (a)'s
@@ -930,9 +940,10 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         const s = steps();
         const inC1 = async (statement: Statement) => outcomeOf(await asApp(db, "c1", [statement]));
 
-        // (b) It can't read the table, not even its own new row's id.
-        s.note("(b) SELECT count(*) FROM audit_events", await inC1(`SELECT count(*) FROM audit_events`), "42501");
-        s.note("(b) the insert with RETURNING id", await inC1({ sql: `${INSERT_EVENT} RETURNING id`, params: A1 }), "42501");
+        // (b) Since #113 (0016) the role reads its clinic's rows, its own
+        // new row's id included. The RETURNING insert commits a third row.
+        s.note("(b) SELECT count(*) FROM audit_events", await inC1(`SELECT count(*) FROM audit_events`), "ok");
+        s.note("(b) the insert with RETURNING id", await inC1({ sql: `${INSERT_EVENT} RETURNING id`, params: A1 }), "ok");
 
         // (c) Append-only: a constant and no WHERE, so the statement reads no
         // column and is refused for the missing UPDATE privilege alone.
@@ -982,7 +993,7 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         );
 
         // (f) As admin: what is there, and what the role holds.
-        s.note("(f) events: exactly (a)'s two rows", await events(db), [A1, A2]);
+        s.note("(f) events: exactly (a)'s two rows and (b)'s RETURNING row", await events(db), [A1, A2, A1]);
 
         const PRIVILEGES = ["INSERT", "SELECT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
         const held: Record<string, unknown> = {};
@@ -991,7 +1002,7 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         }
         s.note("(f) mada_app's privileges on audit_events", held, {
           INSERT: true,
-          SELECT: false,
+          SELECT: true,
           UPDATE: false,
           DELETE: false,
           TRUNCATE: false,
@@ -1364,6 +1375,14 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         await ask(null, "document GET /session?id=sA", get("/session?id=sA"), 200);
         await ask(null, "document GET /session", get("/session"), 200);
         await ask(null, "document GET /patients/p1", get("/patients/p1"), 200);
+
+        // The owner's audit view (#113): refused to a therapist with no row,
+        // one audit_opened row for the owner, and the document records none.
+        await ask("GET /api/patients/x/audit", "GET /api/patients/p1/audit as th1", get("/api/patients/p1/audit"), 403, [], "forbidden");
+        await ask("GET /api/patients/x/audit", "GET /api/patients/p1/audit as own1", get("/api/patients/p1/audit", cookie.own1), 200, [
+          ["c1", "own1", "p1", "audit_opened", null],
+        ]);
+        await ask(null, "document GET /patients/p1/audit as own1", get("/patients/p1/audit", cookie.own1), 200);
 
         // The two by-id opens.
         await ask("GET /api/patients/x", "GET /api/patients/p1", get("/api/patients/p1"), 200, [patientOpened("c1", "th1", "p1")]);

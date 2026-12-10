@@ -92,6 +92,14 @@ import {
 // names (six more kinds) and adds no table, column, key or index, so no
 // other constant changes. Red on main until 112a merges, by design: on main
 // the ledger stops at 0014.
+//
+// For #113 (PR 113-0, tests only) the ledger gains 0016_audit_reads.sql,
+// which allows a ninth kind in the two CHECK constraints of `audit_events`
+// (audit_opened), grants mada_app SELECT on it and adds one index,
+// `audit_events_patient_idx` on (patient_id, clinic_id, at). INDEXES gains
+// that index; no table, column or key changes. Red on main until 113a
+// merges, by design: on main the index is missing and the ledger stops at
+// 0015.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -424,7 +432,7 @@ const UNIQUE = [
   "auth_sessions(token_hash)",
 ].sort();
 
-/** The fifteen migrations, in the order the runner applies them. */
+/** The sixteen migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -441,15 +449,18 @@ const LEDGER = [
   "0013_seat_enforce.sql",
   "0014_audit_events.sql",
   "0015_audit_changes.sql",
+  "0016_audit_reads.sql",
 ];
 
 /**
  * Indexes that back no constraint, in sorted order: the three from 0001, the
  * four 0005 (#45) adds for the account's codes, the two caps and the prune,
- * the two 0006 (#46) adds for the prune and an account's sessions, and the
- * one 0011 (#70) adds for an account's events.
+ * the two 0006 (#46) adds for the prune and an account's sessions, the one
+ * 0011 (#70) adds for an account's events, and the one 0016 (#113) adds for
+ * a patient's audit rows.
  */
 const INDEXES = [
+  "audit_events_patient_idx: audit_events(patient_id, clinic_id, at)",
   "auth_sessions_expires_at_idx: auth_sessions(expires_at)",
   "auth_sessions_staff_id_idx: auth_sessions(staff_id)",
   "idx_appts_date: appointments(date)",
@@ -678,14 +689,15 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly fifteen migrations, 0001_init.sql,
+        // choice, but it holds exactly sixteen migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
         // 0009_invoice_amounts.sql (#26), 0010_reactivate_staff.sql (#69),
         // 0011_staff_events.sql (#70), 0012_seat_limit.sql (#109),
-        // 0013_seat_enforce.sql (#110), 0014_audit_events.sql (#111) and
-        // 0015_audit_changes.sql (#112), one row each.
+        // 0013_seat_enforce.sql (#110), 0014_audit_events.sql (#111),
+        // 0015_audit_changes.sql (#112) and 0016_audit_reads.sql (#113), one
+        // row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),

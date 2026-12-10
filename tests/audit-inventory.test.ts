@@ -26,6 +26,17 @@ import { INVENTORY, auditProblems, readTree, type AuditClass, type Inventory, ty
 // design, before and after 112a: the three handlers already import their
 // functions, and rule k's counts are main's.
 //
+// #113 (PR 113-0, tests only): the inventory gains a recorded class,
+// audit_opened, with its gate (openPatientAudit), the handler GET
+// /api/patients/x/audit and the page app/(clinic)/patients/[id]/audit/page.tsx,
+// and rule j now wants FROM before the table's name exactly once in db.ts (the
+// one reader). AI1 is red on main by design, until 113a merges, with exactly
+// four problems: rule a (stale handler GET /api/patients/x/audit), rule b
+// (stale file app/(clinic)/patients/[id]/audit/page.tsx), rule d (stale db
+// export openPatientAudit) and rule j (no FROM audit_events in db.ts). AI2
+// gains two doctorings, 21 and 22, so twenty-two in all; it stays green on
+// main and after 113a.
+//
 // A doctoring changes a copy of the tree or of the inventory in memory.
 // Nothing is written to disk. A doctoring that edits an existing file throws
 // when that file isn't in the tree, so a rename can't make a case pass
@@ -121,6 +132,7 @@ export const sessionCount = async (clinicId: string) => (await listSessions(clin
 const STT_ROUTE = "app/api/stt/route.ts";
 const PATIENTS_ROUTE = "app/api/patients/route.ts";
 const DASHBOARD_ROUTE = "app/api/dashboard/route.ts";
+const PATIENT_ROUTE = "app/api/patients/[id]/route.ts";
 
 const UI_FILE = "components/ui/x.tsx";
 const UI_FILE_TEXT = `import { listPatients } from "@/lib/server/db";
@@ -145,7 +157,7 @@ describe("the audit inventory: every route and server page is classified (#111)"
     expect(auditProblems(readTree(ROOT), INVENTORY)).toEqual([]);
   });
 
-  it("AI2: each of twenty kinds of drift, applied to the real tree or inventory, adds exactly its named problems", () => {
+  it("AI2: each of twenty-two kinds of drift, applied to the real tree or inventory, adds exactly its named problems", () => {
     // Done-when 3's negative case. Green on main by design.
     const tree = readTree(ROOT);
     const own = auditProblems(tree, INVENTORY);
@@ -186,6 +198,12 @@ describe("the audit inventory: every route and server page is classified (#111)"
       "20. a DELETE FROM sessions statement in the dashboard route": added(
         appended(tree, DASHBOARD_ROUTE, 'const Q = "DELETE FROM sessions WHERE id = $1";'),
       ),
+      "21. two FROM audit_events statements appended to db.ts": added(
+        appended(tree, DB, 'const Q1 = "SELECT 1 FROM audit_events"; const Q2 = "SELECT 2 FROM audit_events";'),
+      ),
+      "22. the patient route importing openPatientAudit": added(
+        prepended(tree, PATIENT_ROUTE, 'import { openPatientAudit } from "@/lib/server/db";'),
+      ),
     }).toEqual({
       "1. a new route with a GET importing listSessions": ["rule a: unlisted handler: GET /api/exports"],
       "2. the same, listed none": ["rule f: listed none but imports a patient source: GET /api/exports imports listSessions"],
@@ -214,6 +232,8 @@ describe("the audit inventory: every route and server page is classified (#111)"
       "18. a fourth UPDATE sessions statement in db.ts": [`rule k: UPDATE sessions occurs 4 times in ${DB}, not 3`],
       "19. the dashboard route importing finishSession": [`rule i: finishSession imported by another file under app/: ${DASHBOARD_ROUTE}`],
       "20. a DELETE FROM sessions statement in the dashboard route": [`rule k: DELETE FROM sessions written outside ${DB}: ${DASHBOARD_ROUTE}`],
+      "21. two FROM audit_events statements appended to db.ts": [`rule j: FROM audit_events occurs more than once in ${DB}`],
+      "22. the patient route importing openPatientAudit": [`rule i: openPatientAudit imported by another file under app/: ${PATIENT_ROUTE}`],
     });
   });
 });

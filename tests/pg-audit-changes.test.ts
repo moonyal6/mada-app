@@ -1657,7 +1657,7 @@ describe("the audit record of clinical changes (#112)", () => {
   );
 
   it(
-    "AC9: mada_app can insert each of the six change kinds for its own clinic, a session kind needs a session and patient_created takes none, an unknown kind is refused, and it still can't read, change or remove a row or write one for another clinic",
+    "AC9: mada_app can insert each of the six change kinds for its own clinic, a session kind needs a session and patient_created takes none, an unknown kind is refused, and it still can't change or remove a row or write one for another clinic",
     () =>
       withCleanup(async (defer) => {
         // The schema (review:deep). No server of its own. On main (a)'s
@@ -1705,7 +1705,10 @@ describe("the audit record of clinical changes (#112)", () => {
           "23503 audit_events_session_fkey",
         );
         s.note("(d) no context, a valid c1 row", outcomeOf(await asApp(db, null, [insertEvent(SIX[1])])), "42501");
-        s.note("(d) SELECT count(*) FROM audit_events", await inC1(`SELECT count(*) FROM audit_events`), "42501");
+        // Since #113 (0016) the role reads its clinic's rows; AV7 in
+        // pg-audit-view.test.ts checks what it reads. Red on main until 113a
+        // merges, by design.
+        s.note("(d) SELECT count(*) FROM audit_events", await inC1(`SELECT count(*) FROM audit_events`), "ok");
         s.note("(d) UPDATE audit_events SET at = '2000-01-01'", await inC1(`UPDATE audit_events SET at = '2000-01-01'`), "42501");
         s.note("(d) DELETE FROM audit_events", await inC1(`DELETE FROM audit_events`), "42501");
         s.note("(d) TRUNCATE audit_events", await inC1(`TRUNCATE audit_events`), "42501");
