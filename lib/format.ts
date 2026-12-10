@@ -11,6 +11,21 @@ export function fmtDate(iso: string | null | undefined): string {
   });
 }
 
+/**
+ * A moment rendered in Arabic, in the clinic's timezone (Asia/Riyadh) whatever
+ * the browser's: Gregorian date, then the time (#113 D9).
+ */
+export function fmtDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("ar-SA-u-ca-gregory", {
+    timeZone: "Asia/Riyadh",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function money(n: number): string {
   return toAr(n) + " ر.س";
 }
