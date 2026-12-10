@@ -1086,6 +1086,127 @@ export async function lastLogAt(clinicId: string, sessionId: string): Promise<st
   return t ?? null;
 }
 
+/* ─── Audit record (#111) ─────────────────────────────────────────────── */
+// Who opened a patient's data (0014). The three gates below are the only
+// writers. Each reads what its route hands over and inserts the record's
+// rows in one transaction acting for the account's clinic, so data is never
+// returned without a committed row. The app role may only insert: nothing in
+// the app reads, changes or removes a row.
+//
+// If a row can't be written the gate answers `unrecorded` with nothing it
+// read, and the route refuses the request (#111 D11). Only the insert's own
+// error is caught. A failed read, COMMIT or connection stays an error, and a
+// 500, as everywhere else in this file.
+
+/** The signed-in account an open is recorded for: the request's sign-in, never a value the request sent. */
+type Opener = { staffId: string; clinicId: string };
+
+/**
+ * Inserts one row of the audit record on the open's own transaction and says
+ * whether it was written. This is the only statement that names the table.
+ *
+ * A failed insert leaves the Postgres transaction aborted: the caller returns
+ * at once and runs nothing more on `db` (any statement would throw 25P02 and
+ * turn the refusal into a 500). `transaction()` then sends COMMIT, which
+ * Postgres answers with ROLLBACK, so no row of this request is kept. Every
+ * failure is treated alike, whatever its SQLSTATE. The log line carries the
+ * code and nothing else: a pg error's detail can hold the row.
+ */
+async function recordOpen(
+  db: Queryable,
+  opener: Opener,
+  patientId: string,
+  kind: "patient_opened" | "session_opened",
+  sessionId: string | null,
+): Promise<boolean> {
+  try {
+    await db.query(
+      "INSERT INTO audit_events(clinic_id, staff_id, patient_id, kind, session_id, at) VALUES ($1, $2, $3, $4, $5, clock_timestamp())",
+      [opener.clinicId, opener.staffId, patientId, kind, sessionId],
+    );
+    return true;
+  } catch (e) {
+    const code = (e as { code?: unknown } | null)?.code;
+    console.error(`[access] audit_events insert failed: ${typeof code === "string" ? code : "unknown"}`);
+    return false;
+  }
+}
+
+/**
+ * Opens one patient for `opener`: reads the row and records the open in one
+ * transaction. An unknown id, or another clinic's, is `not_found` and records
+ * nothing. The read comes first, so it stays `not_found` when no row can be
+ * written.
+ */
+export async function openPatient(
+  opener: Opener,
+  patientId: string,
+): Promise<{ status: "opened"; patient: Patient } | { status: "not_found" } | { status: "unrecorded" }> {
+  return inClinic(opener.clinicId, async (db) => {
+    const patient = await patientOn(db, opener.clinicId, patientId);
+    if (!patient) return { status: "not_found" };
+    if (!(await recordOpen(db, opener, patient.id, "patient_opened", null))) return { status: "unrecorded" };
+    return { status: "opened", patient };
+  });
+}
+
+/**
+ * Opens one session for `opener`: reads the session and its patient and
+ * records the open in one transaction. The row's patient and session ids both
+ * come from the session row read here; no constraint binds a session to its
+ * patient in the record (#111 D7).
+ */
+export async function openSession(
+  opener: Opener,
+  sessionId: string,
+): Promise<
+  { status: "opened"; session: ClinicalSession; patient: Patient } | { status: "not_found" } | { status: "unrecorded" }
+> {
+  return inClinic(opener.clinicId, async (db) => {
+    const [r] = (await db.query("SELECT * FROM sessions WHERE id=$1 AND clinic_id=$2", [sessionId, opener.clinicId]))
+      .rows;
+    if (!r) return { status: "not_found" };
+    const session = toSession(r);
+    const patient = await patientOn(db, opener.clinicId, session.patientId);
+    // Unreachable while sessions' foreign key to patients holds.
+    if (!patient) throw new Error("A session's patient is missing from its clinic.");
+    if (!(await recordOpen(db, opener, session.patientId, "session_opened", session.id))) {
+      return { status: "unrecorded" };
+    }
+    return { status: "opened", session, patient };
+  });
+}
+
+/**
+ * Lists sessions for `opener` as `listSessions` does (the same two queries,
+ * the same choice between them: an empty `patientId` is the whole list) and
+ * records one patient open for each distinct patient listed, in ascending
+ * patient-id order, all in one transaction: every row is kept or none is. An
+ * empty list records nothing. The first failed insert ends the loop.
+ */
+export async function openSessionList(
+  opener: Opener,
+  patientId?: string,
+): Promise<{ status: "opened"; sessions: ClinicalSession[] } | { status: "unrecorded" }> {
+  return inClinic(opener.clinicId, async (db) => {
+    const list = patientId
+      ? await db.query(
+          `SELECT * FROM sessions WHERE clinic_id=$1 AND "patientId"=$2 ORDER BY "createdAt" COLLATE "C" DESC`,
+          [opener.clinicId, patientId],
+        )
+      : await db.query(`SELECT * FROM sessions WHERE clinic_id=$1 ORDER BY "createdAt" COLLATE "C" DESC`, [
+          opener.clinicId,
+        ]);
+    const sessions = list.rows.map(toSession);
+    // Plain string comparison, not the locale's: the order is the same on every host.
+    const patientIds = [...new Set(sessions.map((s) => s.patientId))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const id of patientIds) {
+      if (!(await recordOpen(db, opener, id, "patient_opened", null))) return { status: "unrecorded" };
+    }
+    return { status: "opened", sessions };
+  });
+}
+
 /* ─── Login codes (#45) ───────────────────────────────────────────────── */
 // login_code_issue and login_code_check (0005) are SECURITY DEFINER: the app
 // role has no access to their tables. Each is called as one statement on the

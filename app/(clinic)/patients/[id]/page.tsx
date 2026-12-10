@@ -4,6 +4,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiGet, apiSend } from "@/lib/api";
+import { OPEN_REFUSED, isOpenRefused } from "@/lib/openRefused";
 import { toAr } from "@/lib/arabic";
 import { caseLabel, fmtDate, money } from "@/lib/format";
 import { Icon } from "@/components/icons";
@@ -40,14 +41,24 @@ export default function PatientDetailPage({
   const refreshNav = useNavRefresh();
   const [data, setData] = useState<Detail | null>(null);
   const [missing, setMissing] = useState(false);
+  // The server refused the open because it could not be recorded (#111).
+  // Checked before `data` in render, so a refused re-fetch also hides what an
+  // earlier load showed. The next successful load clears it.
+  const [refused, setRefused] = useState(false);
   const [drawer, setDrawer] = useState<"appt" | "invoice" | null>(null);
   const [allPatients, setAllPatients] = useState<Patient[]>([]);
   const [starting, setStarting] = useState(false);
 
   const load = useCallback(() => {
     apiGet<Detail>(`/api/patients/${id}`)
-      .then(setData)
-      .catch(() => setMissing(true));
+      .then((d) => {
+        setData(d);
+        setRefused(false);
+      })
+      .catch((e: unknown) => {
+        if (isOpenRefused(e)) setRefused(true);
+        else setMissing(true);
+      });
   }, [id]);
 
   useEffect(load, [load]);
@@ -57,11 +68,11 @@ export default function PatientDetailPage({
       .catch(() => {});
   }, []);
 
-  if (missing) {
+  if (refused || missing) {
     return (
       <div className="card">
         <Empty icon="patients">
-          المريض غير موجود.
+          {refused ? OPEN_REFUSED : "المريض غير موجود."}
           <div style={{ marginTop: 14 }}>
             <Link href="/patients" className="btn btn-primary btn-sm">
               فتح سجل المرضى
