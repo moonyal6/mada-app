@@ -35,6 +35,18 @@ export function accessNotRecorded(): Response {
   );
 }
 
+/**
+ * The answer a recorded change gives when its audit row can't be written
+ * (#112 D10): the change isn't saved either, nothing to cache, and a code of
+ * its own, so no screen reads a refused save as a refused open.
+ */
+export function changeNotRecorded(): Response {
+  return Response.json(
+    { error: "change_not_recorded" },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 /** The answer an owner-only API route gives a signed-in account that is not an owner (#49). */
 export function forbidden(): Response {
   return Response.json(

@@ -522,15 +522,18 @@ answer is `Cache-Control: no-store`:
 Production can't send login codes until #50, so an added therapist can sign
 in only locally or on staging for now.
 
-### Who opened a patient's data
+### Who opened or changed a patient's data
 
-Opening a patient's data writes a row to `audit_events`
-(`0014_audit_events.sql`): the clinic, the signed-in account, the patient,
-the kind, the session (for a session open) and the time, which is the
-database's clock at the insert. The account is always the request's sign-in;
-nothing in the URL, headers or body can name another.
+Opening a patient's data, and each clinical change listed below, writes a row
+to `audit_events` (`0014_audit_events.sql`, widened by
+`0015_audit_changes.sql`): the clinic, the signed-in account, the patient,
+the kind, the session (for every kind but `patient_opened` and
+`patient_created`) and the time, which is the database's clock at the insert.
+The account is always the request's sign-in; nothing in the URL, headers or
+body can name another. A row holds no value: it says that something was
+opened or changed, by whom and when, never what the text was or became.
 
-**What writes a row.** A 200 answer of three requests, and nothing else:
+**Opens.** A 200 answer of three requests:
 
 - `GET /api/patients/<id>` (the patient screen): one `patient_opened` row.
 - `GET /api/sessions/<id>` (the session screen): one `session_opened` row,
@@ -548,13 +551,49 @@ route that transaction commits before the appointments, sessions, invoices
 and adherence are read; if one of those then fails, the answer is 500 and the
 row stays.
 
+**Changes (#112).** Six kinds, each written in the transaction of the change
+it records, so both are kept or neither is:
+
+- `POST /api/patients`: one `patient_created` row for every 201.
+- `PATCH /api/sessions/<id>` (the wizard's autosave), one row for each of
+  these whose stored value differs after the save from before it, in this
+  order, so at most three per save:
+  - `diagnosis_changed`: the approved diagnosis (`dx`) differs. Set, changed
+    and cleared alike; there is no separate approve action.
+  - `report_changed`: the report differs, however the text came (generated,
+    pasted or typed; a generated draft is stored by the next autosave like
+    any other edit).
+  - `report_sealed`: the report is sealed and wasn't, or its seal's date
+    changed while it stayed sealed.
+  - `report_unsealed`: the report was sealed and no longer is.
+- `POST /api/sessions/<id>/finish`: one `session_finished` row for the first
+  finish. A repeat changes nothing and writes none.
+
+A change is a difference in the stored row, not a field present in the
+request: the wizard sends all 17 draft fields on every save, and the values
+are compared (plain string inequality, no trimming) under the row's lock, so
+a save that waited behind another compares against what that one committed.
+A save that changes none of the three writes no row. Typing in the diagnosis
+or the report writes one row per save that changed it, at most one per 0.8 s
+pause, with no de-duplication. A 401, 404, 400 or 409 writes none. A sealed
+report's text can still be changed by a direct `PATCH`; that is recorded as
+`report_changed`, not prevented.
+
+**Changes that are not recorded.** Starting a session, consent, every other
+draft field (the dialogue, the assessment, the plan, the exercises, the
+step), recordings, appointments, invoices and the handout's logs. The model's
+suggestion (`suggestedDx`) stays on the session row and has no kind: a save
+that only stores it writes no row, and neither do `suggest` and
+`POST /api/report`. Nothing in the app edits a patient, so there is no kind
+for that either.
+
 **What doesn't, and why.** Every other route and server page that returns
 patient data is exempt, by the owner's decision on #111:
 
 - The three patient lists (`GET /api/patients`, `/api/dashboard`,
   `/api/followup`): they name no single patient and load on every visit.
-- Replies to a change (`POST /api/patients`, `POST /api/sessions`, `PATCH
-  /api/sessions/<id>`, `consent`, `finish`): changes are #112's.
+- Replies to a change #112 doesn't record (`POST /api/sessions` and
+  `consent`): they return the session with no row.
 - Requests the session screen sends after its open (`suggest` and the
   recording routes): autosave and the recorder's poll would write a row every
   second.
@@ -564,13 +603,15 @@ patient data is exempt, by the owner's decision on #111:
 - The `/session` page: it reads the session list only to find the latest
   draft's id.
 
-So a member who calls a change or in-session request directly gets that
-session's data with no row, and the lists show every patient's name and
-phone with no row. `tests/audit-inventory.ts` lists every handler and every
+So a member who calls one of those two, or an in-session request, directly
+gets that session's data with no row. So does a `PATCH` that changes nothing
+recorded (an empty body is enough) and a repeat `finish`: their reply is the
+session, and only a change writes a row. The lists show every patient's name
+and phone with no row. `tests/audit-inventory.ts` lists every handler and every
 other file under `app/` as recorded or exempt, and a new one fails
 `audit-inventory.test.ts` until someone classifies it there.
 
-**If the row can't be written, nothing is shown.** The request answers 503
+**If an open's row can't be written, nothing is shown.** The request answers 503
 `{"error":"access_not_recorded"}` with `Cache-Control: no-store` and no
 patient data, and no row of that request is kept (for the session list: one
 refused patient refuses the whole list). An unknown id is still 404, and a
@@ -583,6 +624,26 @@ error has no code). Sentry sees nothing: a returned 503 isn't an exception.
 While the insert is broken, every patient and session screen is refused and
 the lists still load.
 
+**If a change's row can't be written, the change isn't saved.** The request
+answers 503 `{"error":"change_not_recorded"}` with `Cache-Control: no-store`,
+and nothing of it is kept: no patient; no field of the save (one that changes
+the dialogue and the diagnosis together is refused whole, and so is one whose
+second or third row is refused); for a finish, the session stays a draft and
+no invoice is created. The log line is the same one. Each screen shows what
+it already shows for a failed save:
+
+- The patient form: `تعذّر حفظ المريض`.
+- The session wizard: the hint `تعذّر الحفظ — يُعاد تلقائياً`, and it retries
+  4.8 s after each failed save (a 4 s timer, then the 0.8 s debounce).
+- Finishing: `تعذّر حفظ الجلسة`, and the wizard stays open.
+
+Only a request that needs a row can be refused. With the insert broken, a
+save that changes nothing recorded (the dialogue alone, an empty body), a
+repeat finish, and every 401, 404, 400 and 409 answer as they always do. But
+the wizard sends every field each time, so once a diagnosis or report edit is
+pending in a tab, that tab's later saves are refused with it, the dialogue
+included, until the insert works again.
+
 **Append-only.** The app role (`mada_app`) may only `INSERT`, and only rows of
 the clinic it is acting for (row-level security, enabled and forced). It has
 no `SELECT`, `UPDATE`, `DELETE` or `TRUNCATE`, so the app can't read, change
@@ -590,13 +651,17 @@ or remove the record. The role that runs migrations is not restrained.
 
 **No screen yet.** Nothing in the app reads the record; the owner's screen is
 #113. Until then, read it as the owner role, for example
-`SELECT kind, count(*) FROM audit_events GROUP BY 1`. Nothing from before
-0014 is backfilled, and rows are never pruned.
+`SELECT kind, count(*) FROM audit_events GROUP BY 1`. Nothing is backfilled:
+no open from before 0014 and no change from before 0015. Rows are never
+pruned.
 
 **Pinned rows.** Once an account has a row, its membership can't be deleted
 or have its `staff_id` or `clinic_id` changed by hand, and the same goes for
 a patient or a session that has rows: Postgres refuses with 23503, because
-the foreign keys from `audit_events` have no action.
+the foreign keys from `audit_events` have no action. Since 0015 that starts
+at a patient's creation: a patient added through the app has its
+`patient_created` row from its first transaction, and the account that added
+it is pinned with it.
 
 ## How the core loop is built
 

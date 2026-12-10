@@ -1,6 +1,6 @@
 import { getSession, openSession, patchSession } from "@/lib/server/db";
 import { currentSignIn } from "@/lib/server/authSession";
-import { accessNotRecorded, currentClinicId, signedOut } from "@/lib/server/clinic";
+import { accessNotRecorded, changeNotRecorded, signedOut } from "@/lib/server/clinic";
 import type { SessionDraftPatch } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -45,15 +45,22 @@ const STRING_FIELDS = [
  * Draft autosave. Only whitelisted fields ever reach the row. A finished
  * session refuses any PATCH with 409 not_draft, after the 401, 404 and
  * invalid_json checks (#27).
+ *
+ * A save that changes the stored diagnosis, the report or the report's seal
+ * is recorded for the signed-in account (#112): `patchSession` writes the
+ * change and its audit rows in one transaction. Nothing in the request
+ * chooses the account. If a row can't be written the answer is 503 and
+ * nothing of the save is kept, the other fields included. A save that changes
+ * none of the three needs no row and is never refused for one.
  */
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const clinicId = await currentClinicId();
-  if (!clinicId) return signedOut();
-  if (!(await getSession(clinicId, id))) {
+  const signIn = await currentSignIn();
+  if (!signIn) return signedOut();
+  if (!(await getSession(signIn.clinicId, id))) {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
   let body: Record<string, unknown>;
@@ -80,11 +87,9 @@ export async function PATCH(
     );
   }
 
-  const result = await patchSession(clinicId, id, patch);
-  if (result.status !== "patched") {
-    return result.status === "not_draft"
-      ? Response.json({ error: "not_draft" }, { status: 409 })
-      : Response.json({ error: "not_found" }, { status: 404 });
-  }
-  return Response.json({ session: result.session });
+  const result = await patchSession(signIn, id, patch);
+  if (result.status === "patched") return Response.json({ session: result.session });
+  if (result.status === "unrecorded") return changeNotRecorded();
+  if (result.status === "not_draft") return Response.json({ error: "not_draft" }, { status: 409 });
+  return Response.json({ error: "not_found" }, { status: 404 });
 }
