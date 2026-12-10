@@ -5,6 +5,8 @@ import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import type {
   Appointment,
+  AuditEntry,
+  AuditKind,
   ClinicalSession,
   InventoryItem,
   Invoice,
@@ -1143,33 +1145,23 @@ export async function lastLogAt(clinicId: string, sessionId: string): Promise<st
   return t ?? null;
 }
 
-/* ─── Audit record (#111, #112) ───────────────────────────────────────── */
-// Who opened a patient's data (0014) and who changed it (0015). The three
-// open gates below, and `createPatient`, `patchSession` and `finishSession`
-// above, are the only writers. An open gate reads what its route hands over
-// and inserts the record's rows in one transaction acting for the account's
-// clinic, so data is never returned without a committed row. A change is
-// written and its rows inserted in one such transaction, the inserts last, so
-// a change is never kept without its row, nor a row without its change. The
-// app role may only insert: nothing in the app reads, changes or removes a
-// row.
+/* ─── Audit record (#111, #112, #113) ─────────────────────────────────── */
+// Who opened a patient's data (0014), who changed it (0015), and who viewed
+// its record (0016). The four open gates below, and `createPatient`,
+// `patchSession` and `finishSession` above, are the only writers. An open
+// gate reads what its route hands over and inserts the record's rows in one
+// transaction acting for the account's clinic, so data is never returned
+// without a committed row. A change is written and its rows inserted in one
+// such transaction, the inserts last, so a change is never kept without its
+// row, nor a row without its change. The app role may insert and, since
+// 0016, read its own clinic's rows under row-level security. The app reads
+// them through `openPatientAudit` alone, and still changes or removes none.
 //
 // If a row can't be written the function answers `unrecorded`, with nothing
 // it read and nothing it wrote kept, and the route refuses the request (#111
 // D11, #112 D10). Only the insert's own error is caught. A failed read, a
 // failed change, COMMIT or connection stays an error, and a 500, as
 // everywhere else in this file.
-
-/** The kinds of row in the audit record: the two opens (0014) and the six changes (0015). */
-type AuditKind =
-  | "patient_opened"
-  | "session_opened"
-  | "patient_created"
-  | "diagnosis_changed"
-  | "report_changed"
-  | "report_sealed"
-  | "report_unsealed"
-  | "session_finished";
 
 /** The signed-in account a row is recorded for: the request's sign-in, never a value the request sent. */
 type Actor = { staffId: string; clinicId: string };
@@ -1178,8 +1170,15 @@ type Actor = { staffId: string; clinicId: string };
 type Opener = Actor;
 
 /**
+ * The clinic's owner, as the audit view's gate takes it. `role` is the
+ * literal "owner", so a route has to refuse every other role before it can
+ * call the gate (#113 D2). The gate doesn't check the role again (D18).
+ */
+type Viewer = { staffId: string; clinicId: string; role: "owner" };
+
+/**
  * Inserts one row of the audit record on the caller's own transaction and
- * says whether it was written. This is the only statement that names the
+ * says whether it was written. This is the only statement that writes the
  * table.
  *
  * A failed insert leaves the Postgres transaction aborted: the caller returns
@@ -1282,6 +1281,45 @@ export async function openSessionList(
       if (!(await recordEvent(db, opener,id, "patient_opened", null))) return { status: "unrecorded" };
     }
     return { status: "opened", sessions };
+  });
+}
+
+/**
+ * Opens one patient's audit record for its clinic's owner (#113): reads the
+ * patient, records the view as an `audit_opened` row, then reads every row of
+ * the patient's record in the viewer's clinic, newest first, all in one
+ * transaction. The answer therefore holds the row just written, first. An
+ * unknown id, or another clinic's, is `not_found` and records nothing; the
+ * read comes first, so it stays `not_found` when no row can be written. A
+ * failed read of the entries, COMMIT or connection is not caught: a 500, and
+ * the view's row rolls back with it. This is the only reader of the record.
+ */
+export async function openPatientAudit(
+  viewer: Viewer,
+  patientId: string,
+): Promise<
+  | { status: "viewed"; patient: { id: string; name: string }; entries: AuditEntry[] }
+  | { status: "not_found" }
+  | { status: "unrecorded" }
+> {
+  return inClinic(viewer.clinicId, async (db) => {
+    const patient = await patientOn(db, viewer.clinicId, patientId);
+    if (!patient) return { status: "not_found" };
+    if (!(await recordEvent(db, viewer, patient.id, "audit_opened", null))) return { status: "unrecorded" };
+    const entries = (
+      await db.query<AuditEntry>(
+        `SELECT to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at,
+                e.kind, e.staff_id AS "staffId", s.name AS "staffName",
+                e.session_id AS "sessionId", x.date AS "sessionDate"
+         FROM audit_events e
+         LEFT JOIN staff s ON s.id = e.staff_id
+         LEFT JOIN sessions x ON x.id = e.session_id AND x.clinic_id = e.clinic_id
+         WHERE e.clinic_id = $1 AND e.patient_id = $2
+         ORDER BY e.at DESC, e.id DESC`,
+        [viewer.clinicId, patient.id],
+      )
+    ).rows;
+    return { status: "viewed", patient: { id: patient.id, name: patient.name }, entries };
   });
 }
 
