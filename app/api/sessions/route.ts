@@ -1,15 +1,25 @@
-import { createSession, getPatient, listSessions } from "@/lib/server/db";
-import { currentClinicId, signedOut } from "@/lib/server/clinic";
+import { createSession, getPatient, openSessionList } from "@/lib/server/db";
+import { accessNotRecorded, signedOut } from "@/lib/server/clinic";
 import { currentSignIn } from "@/lib/server/authSession";
 
 export const runtime = "nodejs";
 
+/**
+ * The clinic's sessions, or one patient's with `?patientId=`. A 200 is
+ * recorded as an open of each distinct patient listed, by the signed-in
+ * account (#111): `openSessionList` reads the list and writes the rows in
+ * one transaction, all or none. An empty list is 200 and records nothing.
+ * `patientId` only filters the list; nothing in the request chooses the
+ * account. If a row can't be written the answer is 503 with no data.
+ */
 export async function GET(request: Request) {
-  const clinicId = await currentClinicId();
-  if (!clinicId) return signedOut();
+  const signIn = await currentSignIn();
+  if (!signIn) return signedOut();
   const patientId =
     new URL(request.url).searchParams.get("patientId") ?? undefined;
-  return Response.json({ sessions: await listSessions(clinicId, patientId) });
+  const opened = await openSessionList(signIn, patientId);
+  if (opened.status === "unrecorded") return accessNotRecorded();
+  return Response.json({ sessions: opened.sessions });
 }
 
 /**
