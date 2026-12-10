@@ -27,6 +27,7 @@ export type AuditClass =
   | "patient_created" // one patient_created row for every 201 (#112)
   | "session-change" // a row for each of the diagnosis, the report and its seal whose stored value changed, none otherwise (#112)
   | "session_finished" // one session_finished row for the first finish, none for a repeat (#112)
+  | "audit_opened" // one audit_opened row for every 200 of the owner's audit view (#113)
   // Exempt: returns patient data and writes no row, by the owner's decision (Q2).
   | "protected-screen" // appointments and invoices (the issue: out of scope)
   | "handout" // the patient's own page, reached by its token (the issue: out of scope)
@@ -47,6 +48,7 @@ export const RECORDED_CLASSES: AuditClass[] = [
   "patient_created",
   "session-change",
   "session_finished",
+  "audit_opened",
 ];
 
 /** The classes that return patient data and write no row. */
@@ -77,7 +79,7 @@ export type Inventory = {
   otherServerModules: string[];
 };
 
-/** The db.ts exports that read or write a patient's data. The last three are #111's. */
+/** The db.ts exports that read or write a patient's data. The last four are #111's three open gates and #113's openPatientAudit. */
 export const PATIENT_FUNCTIONS = [
   "listPatients",
   "getPatient",
@@ -111,6 +113,7 @@ export const PATIENT_FUNCTIONS = [
   "openPatient",
   "openSession",
   "openSessionList",
+  "openPatientAudit",
 ];
 
 /** The db.ts exports that touch no patient's data. */
@@ -140,7 +143,7 @@ export const OTHER_EXPORTS = [
   "reactivateStaff",
 ];
 
-/** The inventory: 39 handlers in 31 route files, and the 18 other files under app/. */
+/** The inventory: 40 handlers in 32 route files, and the 19 other files under app/. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -152,6 +155,8 @@ export const INVENTORY: Inventory = {
     "POST /api/patients": "patient_created",
     "PATCH /api/sessions/x": "session-change",
     "POST /api/sessions/x/finish": "session_finished",
+    // The owner's audit view (#113).
+    "GET /api/patients/x/audit": "audit_opened",
 
     // Exempt.
     "GET /api/appointments": "protected-screen",
@@ -203,6 +208,7 @@ export const INVENTORY: Inventory = {
     "app/page.tsx": "none",
     "app/(clinic)/layout.tsx": "none",
     "app/(clinic)/staff/page.tsx": "none",
+    "app/(clinic)/patients/[id]/audit/page.tsx": "none",
     "app/debug/sentry/page.tsx": "none",
     "app/signin/page.tsx": "none",
     "app/signout/page.tsx": "none",
@@ -254,6 +260,7 @@ const GATES: [AuditClass, string][] = [
   ["patient_created", "createPatient"],
   ["session-change", "patchSession"],
   ["session_finished", "finishSession"],
+  ["audit_opened", "openPatientAudit"],
 ];
 
 /**
@@ -491,11 +498,11 @@ const sorted = (list: Iterable<string>) => [...new Set(list)].sort();
  *     imports from lib/server/; no file under a root pages/ or src/.
  *  i. Each recorded handler's file imports its gate (openPatient,
  *     openSession, openSessionList, createPatient, patchSession,
- *     finishSession), no other file under app/ does, and the session-list
- *     handler's file doesn't import listSessions.
+ *     finishSession, openPatientAudit), no other file under app/ does, and
+ *     the session-list handler's file doesn't import listSessions.
  *  j. The table's name appears in no file but db.ts; there `INTO` comes
- *     directly before it exactly once, and FROM, UPDATE, JOIN, TRUNCATE or
- *     TABLE never.
+ *     directly before it exactly once, FROM exactly once (#113's one
+ *     reader), and UPDATE, JOIN, TRUNCATE or TABLE never.
  *  k. The statements that write `patients` and `sessions` (#112), read as
  *     text the way rule j reads: in db.ts, `INTO patients` and `INTO sessions`
  *     occur exactly once each and `UPDATE sessions` exactly three times;
@@ -685,7 +692,10 @@ export function auditProblems(tree: Tree, inventory: Inventory): string[] {
   if (DB_FILE in tree) {
     const inserts = [...tree[DB_FILE].matchAll(new RegExp(`\\bINTO\\s+${NAME}`, "gi"))].length;
     if (inserts !== 1) problems.push(`rule j: INTO ${TABLE} occurs ${inserts} times in ${DB_FILE}, not once`);
-    for (const m of tree[DB_FILE].matchAll(new RegExp(`\\b(FROM|UPDATE|JOIN|TRUNCATE|TABLE)\\s+${NAME}`, "gi"))) {
+    const reads = [...tree[DB_FILE].matchAll(new RegExp(`\\bFROM\\s+${NAME}`, "gi"))].length;
+    if (reads === 0) problems.push(`rule j: no FROM ${TABLE} in ${DB_FILE}`);
+    if (reads > 1) problems.push(`rule j: FROM ${TABLE} occurs more than once in ${DB_FILE}`);
+    for (const m of tree[DB_FILE].matchAll(new RegExp(`\\b(UPDATE|JOIN|TRUNCATE|TABLE)\\s+${NAME}`, "gi"))) {
       problems.push(`rule j: ${m[1].toUpperCase()} directly before ${TABLE} in ${DB_FILE}`);
     }
   }
