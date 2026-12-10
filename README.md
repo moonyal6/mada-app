@@ -522,6 +522,82 @@ answer is `Cache-Control: no-store`:
 Production can't send login codes until #50, so an added therapist can sign
 in only locally or on staging for now.
 
+### Who opened a patient's data
+
+Opening a patient's data writes a row to `audit_events`
+(`0014_audit_events.sql`): the clinic, the signed-in account, the patient,
+the kind, the session (for a session open) and the time, which is the
+database's clock at the insert. The account is always the request's sign-in;
+nothing in the URL, headers or body can name another.
+
+**What writes a row.** A 200 answer of three requests, and nothing else:
+
+- `GET /api/patients/<id>` (the patient screen): one `patient_opened` row.
+- `GET /api/sessions/<id>` (the session screen): one `session_opened` row,
+  with the session and its patient.
+- `GET /api/sessions`, bare or with `?patientId=`: one `patient_opened` row
+  for each distinct patient among the sessions it returns, in patient-id
+  order, all in one transaction. An empty list writes nothing and is still
+  200. No screen sends this request.
+
+There is one row per 200 and no de-duplication: a reload, the patient
+screen's re-fetch after a new appointment or invoice, and a `HEAD` each write
+another. A 401 or a 404 writes none. The read and the insert share one
+transaction, so data never leaves without a committed row. On the patient
+route that transaction commits before the appointments, sessions, invoices
+and adherence are read; if one of those then fails, the answer is 500 and the
+row stays.
+
+**What doesn't, and why.** Every other route and server page that returns
+patient data is exempt, by the owner's decision on #111:
+
+- The three patient lists (`GET /api/patients`, `/api/dashboard`,
+  `/api/followup`): they name no single patient and load on every visit.
+- Replies to a change (`POST /api/patients`, `POST /api/sessions`, `PATCH
+  /api/sessions/<id>`, `consent`, `finish`): changes are #112's.
+- Requests the session screen sends after its open (`suggest` and the
+  recording routes): autosave and the recorder's poll would write a row every
+  second.
+- `POST /api/report`: it reads nothing stored.
+- The appointments and invoices routes, and the patient's own handout
+  (`/h/<token>`, `POST /api/handout/<token>/log`): out of scope for #111.
+- The `/session` page: it reads the session list only to find the latest
+  draft's id.
+
+So a member who calls a change or in-session request directly gets that
+session's data with no row, and the lists show every patient's name and
+phone with no row. `tests/audit-inventory.ts` lists every handler and every
+other file under `app/` as recorded or exempt, and a new one fails
+`audit-inventory.test.ts` until someone classifies it there.
+
+**If the row can't be written, nothing is shown.** The request answers 503
+`{"error":"access_not_recorded"}` with `Cache-Control: no-store` and no
+patient data, and no row of that request is kept (for the session list: one
+refused patient refuses the whole list). An unknown id is still 404, and a
+signed-out request still 401. Both screens then show
+`تعذّر فتح بيانات المريض الآن. حاول مرة أخرى بعد قليل.`
+in place of the patient or session. The only
+trace is one server log line with the Postgres error code and nothing else,
+such as `[access] audit_events insert failed: 42501` (`unknown` when the
+error has no code). Sentry sees nothing: a returned 503 isn't an exception.
+While the insert is broken, every patient and session screen is refused and
+the lists still load.
+
+**Append-only.** The app role (`mada_app`) may only `INSERT`, and only rows of
+the clinic it is acting for (row-level security, enabled and forced). It has
+no `SELECT`, `UPDATE`, `DELETE` or `TRUNCATE`, so the app can't read, change
+or remove the record. The role that runs migrations is not restrained.
+
+**No screen yet.** Nothing in the app reads the record; the owner's screen is
+#113. Until then, read it as the owner role, for example
+`SELECT kind, count(*) FROM audit_events GROUP BY 1`. Nothing from before
+0014 is backfilled, and rows are never pruned.
+
+**Pinned rows.** Once an account has a row, its membership can't be deleted
+or have its `staff_id` or `clinic_id` changed by hand, and the same goes for
+a patient or a session that has rows: Postgres refuses with 23503, because
+the foreign keys from `audit_events` have no action.
+
 ## How the core loop is built
 
 - **Voice capture** (`lib/voice/recorder.ts`): MediaRecorder is rotated every

@@ -245,3 +245,14 @@ character in the script. Ranges are hex numbers (`[0x2000, 0x200f]`) compared
 with `codePointAt`, the class is `new RegExp("\\p{Cf}", "u")`, the planted
 controls come from `String.fromCodePoint`, and `LC_ALL=C grep` confirms the
 script is pure ASCII before its result is trusted.
+
+## `COMMIT` on an aborted transaction resolves: catch a statement's error inside `transaction()` and every write is dropped without a throw
+In 111a (#111) the audit insert's error is caught inside `inClinic` so the
+route can answer 503 instead of 500. Ran on PG 18.6 with `pg`: after the
+caught error the next statement fails 25P02, and `COMMIT` resolves with
+`command: "ROLLBACK"`, no error. So `transaction()` returns normally and
+nothing was committed, earlier writes of the same callback included. That is
+what 111a wants (all rows or none). Anywhere else it is silent data loss: a
+callback that catches a query error must return a value that says so, and
+run nothing more on that client (a later statement throws 25P02 and turns
+the handled case into a 500).
