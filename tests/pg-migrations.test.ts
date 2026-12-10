@@ -77,6 +77,15 @@ import {
 // the seat limit) and adds no table, column or index, so no other constant
 // changes. Red on main until 110a merges, by design: on main the ledger
 // stops at 0012.
+//
+// For #111 (PR 111-0, tests only) its constants gain what
+// 0014_audit_events.sql builds: `audit_events`, an append-only record of who
+// opened a patient's data, with an identity id, a nullable session_id, three
+// composite FKs (the account to memberships, the patient to patients, the
+// session to sessions, each with the row's clinic) and no index. The ledger
+// gains 0014. UNIQUE and INDEXES are unchanged. Red on main until 111a
+// merges, by design: on main there is no `audit_events` and the ledger stops
+// at 0013.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -298,6 +307,19 @@ const TABLES: Record<string, Record<string, Col>> = {
     db_role: text(),
     at: tz,
   },
+  // 0014_audit_events.sql (#111): one row per open of a patient's data, with
+  // the account, the patient, what was opened and the time. session_id is
+  // NULL for a patient open; nothing else is nullable, and no default
+  // besides the identity id.
+  audit_events: {
+    id: { type: "bigint", notNull: true, identity: true },
+    clinic_id: text(),
+    staff_id: text(),
+    patient_id: text(),
+    kind: text(),
+    session_id: nullableText,
+    at: tz,
+  },
 };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
@@ -309,6 +331,7 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   auth_sessions: ["id"],
   staff_events: ["id"],
   seat_limit_events: ["id"],
+  audit_events: ["id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -369,6 +392,12 @@ const FOREIGN_KEYS = [
 
   // 0012_seat_limit.sql (#109): each event's clinic.
   `seat_limit_events(clinic_id) → clinics(id) ${NO_ACTION}`,
+
+  // 0014_audit_events.sql (#111): the account is a member of the row's
+  // clinic, and the patient and the session belong to it.
+  `audit_events(staff_id, clinic_id) → memberships(staff_id, clinic_id) ${NO_ACTION}`,
+  `audit_events(patient_id, clinic_id) → patients(id, clinic_id) ${NO_ACTION}`,
+  `audit_events(session_id, clinic_id) → sessions(id, clinic_id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -389,7 +418,7 @@ const UNIQUE = [
   "auth_sessions(token_hash)",
 ].sort();
 
-/** The thirteen migrations, in the order the runner applies them. */
+/** The fourteen migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -404,6 +433,7 @@ const LEDGER = [
   "0011_staff_events.sql",
   "0012_seat_limit.sql",
   "0013_seat_enforce.sql",
+  "0014_audit_events.sql",
 ];
 
 /**
@@ -641,13 +671,14 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly thirteen migrations, 0001_init.sql,
+        // choice, but it holds exactly fourteen migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
         // 0009_invoice_amounts.sql (#26), 0010_reactivate_staff.sql (#69),
-        // 0011_staff_events.sql (#70), 0012_seat_limit.sql (#109) and
-        // 0013_seat_enforce.sql (#110), one row each.
+        // 0011_staff_events.sql (#70), 0012_seat_limit.sql (#109),
+        // 0013_seat_enforce.sql (#110) and 0014_audit_events.sql (#111), one
+        // row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
