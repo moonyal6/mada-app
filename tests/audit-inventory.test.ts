@@ -18,6 +18,14 @@ import { INVENTORY, auditProblems, readTree, type AuditClass, type Inventory, ty
 //    design: it guards the checker, as G4 guards the handout. Main's own
 //    failure of AI1 is the seventeenth case.
 //
+// #112 (PR 112-0, tests only): the inventory gains three recorded classes
+// (patient_created, session-change, session_finished) with their gates
+// (createPatient, patchSession, finishSession), and rule k, a text count of
+// the statements that write `patients` and `sessions`. AI2 gains four
+// doctorings, 17 to 20, so twenty in all. Both tests are green on main by
+// design, before and after 112a: the three handlers already import their
+// functions, and rule k's counts are main's.
+//
 // A doctoring changes a copy of the tree or of the inventory in memory.
 // Nothing is written to disk. A doctoring that edits an existing file throws
 // when that file isn't in the tree, so a rename can't make a case pass
@@ -137,7 +145,7 @@ describe("the audit inventory: every route and server page is classified (#111)"
     expect(auditProblems(readTree(ROOT), INVENTORY)).toEqual([]);
   });
 
-  it("AI2: each of sixteen kinds of drift, applied to the real tree or inventory, adds exactly its named problems", () => {
+  it("AI2: each of twenty kinds of drift, applied to the real tree or inventory, adds exactly its named problems", () => {
     // Done-when 3's negative case. Green on main by design.
     const tree = readTree(ROOT);
     const own = auditProblems(tree, INVENTORY);
@@ -170,6 +178,14 @@ describe("the audit inventory: every route and server page is classified (#111)"
       "14. a new route.js with a GET": added(withNewFile(tree, JS_ROUTE, BARE_HANDLER)),
       "15. proxy.ts importing listSessions": added(prepended(tree, PROXY, 'import { listSessions } from "@/lib/server/db";')),
       "16. a new route under src/": added(withNewFile(tree, SRC_ROUTE, BARE_HANDLER)),
+      "17. an UPDATE patients statement in db.ts": added(appended(tree, DB, 'const Q = "UPDATE patients SET name = $1";')),
+      "18. a fourth UPDATE sessions statement in db.ts": added(appended(tree, DB, 'const Q = "UPDATE sessions SET step = 0 WHERE id = $1";')),
+      "19. the dashboard route importing finishSession": added(
+        prepended(tree, DASHBOARD_ROUTE, 'import { finishSession } from "@/lib/server/db";'),
+      ),
+      "20. a DELETE FROM sessions statement in the dashboard route": added(
+        appended(tree, DASHBOARD_ROUTE, 'const Q = "DELETE FROM sessions WHERE id = $1";'),
+      ),
     }).toEqual({
       "1. a new route with a GET importing listSessions": ["rule a: unlisted handler: GET /api/exports"],
       "2. the same, listed none": ["rule f: listed none but imports a patient source: GET /api/exports imports listSessions"],
@@ -194,6 +210,10 @@ describe("the audit inventory: every route and server page is classified (#111)"
       "14. a new route.js with a GET": [`rule b: script file under app/ that isn't .ts or .tsx: ${JS_ROUTE}`],
       "15. proxy.ts importing listSessions": [`rule h: root file imports server code: ${PROXY} imports lib/server/db`],
       "16. a new route under src/": [`rule h: file under src/: ${SRC_ROUTE}`],
+      "17. an UPDATE patients statement in db.ts": [`rule k: UPDATE patients occurs 1 time in ${DB}, not 0`],
+      "18. a fourth UPDATE sessions statement in db.ts": [`rule k: UPDATE sessions occurs 4 times in ${DB}, not 3`],
+      "19. the dashboard route importing finishSession": [`rule i: finishSession imported by another file under app/: ${DASHBOARD_ROUTE}`],
+      "20. a DELETE FROM sessions statement in the dashboard route": [`rule k: DELETE FROM sessions written outside ${DB}: ${DASHBOARD_ROUTE}`],
     });
   });
 });

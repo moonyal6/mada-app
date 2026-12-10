@@ -39,6 +39,13 @@ import {
 //    migrations/0014_audit_events.sql gives ENOENT, not "applied".
 //  - AE9: step 1's first `events` is { error: "42P01" }.
 //
+// #112 (PR 112-0, tests only) edits AE6 alone: three handlers that were
+// exempt now write rows. POST /api/patients expects one patient_created row
+// with the reply's patient id, a new PATCH {dx} expects one diagnosis_changed
+// row, and POST …/finish expects one session_finished row. For the first,
+// `ask`'s expected rows may be a function of the answer. Red on main until
+// 112a merges, by design: the create writes no row.
+//
 // In each test the step that is red on main has its own `expect`, before the
 // test goes on. The steps after it are noted one by one and compared all at
 // once at the end, so a failure after 111a shows the whole sequence.
@@ -1234,15 +1241,17 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         let seen = 0;
         /**
          * One request, then the rows it added. `handler` is its inventory
-         * key (null for a document). `error`, when given, is the answer's
-         * expected `error` code.
+         * key (null for a document). `rows` is the rows expected, or a
+         * function of the answer that gives them, called after the request
+         * (#112: a patient_created row carries the reply's id). `error`,
+         * when given, is the answer's expected `error` code.
          */
         const ask = async (
           handler: string | null,
           label: string,
           run: () => Promise<Answer>,
           status: number,
-          rows: EventRow[] = [],
+          rows: EventRow[] | ((a: Answer) => EventRow[]) = [],
           error?: string,
         ): Promise<Answer> => {
           if (handler !== null) requested.add(handler);
@@ -1254,7 +1263,7 @@ describe("the audit record of who opens a patient's data (#111)", () => {
           s.note(
             label,
             { status: a.status, ...(error === undefined ? {} : { error: code }), "new rows": fresh },
-            { status, ...(error === undefined ? {} : { error }), "new rows": rows },
+            { status, ...(error === undefined ? {} : { error }), "new rows": typeof rows === "function" ? rows(a) : rows },
           );
           return a;
         };
@@ -1276,12 +1285,19 @@ describe("the audit record of who opens a patient's data (#111)", () => {
           patientOpened("c1", "th1", "p1"),
         ]);
 
-        // Write replies.
-        await ask("POST /api/patients", "POST /api/patients", post("/api/patients", { name: "مريض جديد", caseKey: "back" }), 201);
+        // Changes. #112 records the create, a PATCH that changes the
+        // diagnosis and the finish (below); the session start, the other
+        // PATCHes and consent stay write replies with no row.
+        await ask("POST /api/patients", "POST /api/patients", post("/api/patients", { name: "مريض جديد", caseKey: "back" }), 201, (a) => [
+          ["c1", "th1", String(idIn(a, "patient") ?? "no-patient-id"), "patient_created", null],
+        ]);
         const created = await ask("POST /api/sessions", "POST /api/sessions {patientId: p1}", post("/api/sessions", { patientId: "p1" }), 201);
         const sN = String(idIn(created, "session") ?? "no-session-id");
         await ask("PATCH /api/sessions/x", "PATCH /api/sessions/sN {dialogue}", patch(`/api/sessions/${sN}`, { dialogue: "نص" }), 200);
         await ask("PATCH /api/sessions/x", "PATCH /api/sessions/sN {}", patch(`/api/sessions/${sN}`, {}), 200);
+        await ask("PATCH /api/sessions/x", "PATCH /api/sessions/sN {dx}", patch(`/api/sessions/${sN}`, { dx: "تشخيص" }), 200, [
+          ["c1", "th1", "p1", "diagnosis_changed", sN],
+        ]);
         await ask("POST /api/sessions/x/consent", "POST /api/sessions/sN/consent", post(`/api/sessions/${sN}/consent`), 200);
 
         // In-session requests. No model key in tests, so suggest is 502.
@@ -1323,7 +1339,9 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         // Model text from the request's own package: 503 with no model key.
         await ask("POST /api/report", "POST /api/report", post("/api/report", { pkg: "نص" }), 503, [], "not_configured");
 
-        await ask("POST /api/sessions/x/finish", "POST /api/sessions/sN/finish", post(`/api/sessions/${sN}/finish`), 200);
+        await ask("POST /api/sessions/x/finish", "POST /api/sessions/sN/finish", post(`/api/sessions/${sN}/finish`), 200, [
+          ["c1", "th1", "p1", "session_finished", sN],
+        ]);
 
         // The protected screens' routes.
         await ask("GET /api/appointments", "GET /api/appointments", get("/api/appointments"), 200);
