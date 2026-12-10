@@ -23,6 +23,18 @@ export function signedOut(): Response {
   );
 }
 
+/**
+ * The answer a recorded open gives when its audit row can't be written
+ * (#111 D11): no patient data, nothing to cache, and a code the screens turn
+ * into their own sentence.
+ */
+export function accessNotRecorded(): Response {
+  return Response.json(
+    { error: "access_not_recorded" },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 /** The answer an owner-only API route gives a signed-in account that is not an owner (#49). */
 export function forbidden(): Response {
   return Response.json(
