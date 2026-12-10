@@ -24,11 +24,14 @@ export type AuditClass =
   | "patient_opened" // one patient_opened row
   | "session_opened" // one session_opened row
   | "session-list" // one patient_opened row for each distinct patient in the answer, none for an empty answer
+  | "patient_created" // one patient_created row for every 201 (#112)
+  | "session-change" // a row for each of the diagnosis, the report and its seal whose stored value changed, none otherwise (#112)
+  | "session_finished" // one session_finished row for the first finish, none for a repeat (#112)
   // Exempt: returns patient data and writes no row, by the owner's decision (Q2).
   | "protected-screen" // appointments and invoices (the issue: out of scope)
   | "handout" // the patient's own page, reached by its token (the issue: out of scope)
   | "list" // the clinic's patient list, as its list screens load it on every visit: no patient id, no session row
-  | "write-reply" // a change; #112 records changes
+  | "write-reply" // a change #112 doesn't list; the reply returns the row (#123)
   | "in-session" // sent by the session screen after its open
   | "request-data-only" // model text made from the package the request sent; reads nothing stored
   | "renders-id-only" // reads the session list to find the latest draft, renders only its id
@@ -37,7 +40,14 @@ export type AuditClass =
   | "client"; // a "use client" file: it gets data only through the handlers above
 
 /** The classes whose requests write audit rows. */
-export const RECORDED_CLASSES: AuditClass[] = ["patient_opened", "session_opened", "session-list"];
+export const RECORDED_CLASSES: AuditClass[] = [
+  "patient_opened",
+  "session_opened",
+  "session-list",
+  "patient_created",
+  "session-change",
+  "session_finished",
+];
 
 /** The classes that return patient data and write no row. */
 export const EXEMPT_CLASSES: AuditClass[] = [
@@ -138,6 +148,10 @@ export const INVENTORY: Inventory = {
     "GET /api/sessions/x": "session_opened",
     // Both forms, bare and ?patientId=.
     "GET /api/sessions": "session-list",
+    // The changes #112 records.
+    "POST /api/patients": "patient_created",
+    "PATCH /api/sessions/x": "session-change",
+    "POST /api/sessions/x/finish": "session_finished",
 
     // Exempt.
     "GET /api/appointments": "protected-screen",
@@ -153,11 +167,8 @@ export const INVENTORY: Inventory = {
     "GET /api/dashboard": "list",
     "GET /api/followup": "list",
 
-    "POST /api/patients": "write-reply",
     "POST /api/sessions": "write-reply",
-    "PATCH /api/sessions/x": "write-reply",
     "POST /api/sessions/x/consent": "write-reply",
-    "POST /api/sessions/x/finish": "write-reply",
 
     "POST /api/sessions/x/suggest": "in-session",
     "POST /api/recordings": "in-session",
@@ -240,6 +251,22 @@ const GATES: [AuditClass, string][] = [
   ["patient_opened", "openPatient"],
   ["session_opened", "openSession"],
   ["session-list", "openSessionList"],
+  ["patient_created", "createPatient"],
+  ["session-change", "patchSession"],
+  ["session_finished", "finishSession"],
+];
+
+/**
+ * The statements that write `patients` and `sessions`, each with how many
+ * times lib/server/db.ts holds it (rule k). In any other file the count is 0.
+ */
+const WRITES: [verb: string, table: string, inDb: number][] = [
+  ["INTO", "patients", 1],
+  ["INTO", "sessions", 1],
+  ["UPDATE", "sessions", 3],
+  ["UPDATE", "patients", 0],
+  ["DELETE FROM", "patients", 0],
+  ["DELETE FROM", "sessions", 0],
 ];
 
 const TS_FILE = /\.tsx?$/;
@@ -463,11 +490,19 @@ const sorted = (list: Iterable<string>) => [...new Set(list)].sort();
  *     lib/server/; no "use server" directive anywhere; no root `.ts` file
  *     imports from lib/server/; no file under a root pages/ or src/.
  *  i. Each recorded handler's file imports its gate (openPatient,
- *     openSession, openSessionList), no other file under app/ does, and the
- *     session-list handler's file doesn't import listSessions.
+ *     openSession, openSessionList, createPatient, patchSession,
+ *     finishSession), no other file under app/ does, and the session-list
+ *     handler's file doesn't import listSessions.
  *  j. The table's name appears in no file but db.ts; there `INTO` comes
  *     directly before it exactly once, and FROM, UPDATE, JOIN, TRUNCATE or
  *     TABLE never.
+ *  k. The statements that write `patients` and `sessions` (#112), read as
+ *     text the way rule j reads: in db.ts, `INTO patients` and `INTO sessions`
+ *     occur exactly once each and `UPDATE sessions` exactly three times;
+ *     `UPDATE patients`, `DELETE FROM patients` and `DELETE FROM sessions`
+ *     never; in every other file, none of the six. A patient edit, or a
+ *     fourth write to a session, fails here until someone decides whether it
+ *     records.
  *
  * A patient source is a named import of a patientFunctions name from
  * lib/server/db, or any import of a patient module. Type-only imports count
@@ -652,6 +687,24 @@ export function auditProblems(tree: Tree, inventory: Inventory): string[] {
     if (inserts !== 1) problems.push(`rule j: INTO ${TABLE} occurs ${inserts} times in ${DB_FILE}, not once`);
     for (const m of tree[DB_FILE].matchAll(new RegExp(`\\b(FROM|UPDATE|JOIN|TRUNCATE|TABLE)\\s+${NAME}`, "gi"))) {
       problems.push(`rule j: ${m[1].toUpperCase()} directly before ${TABLE} in ${DB_FILE}`);
+    }
+  }
+
+  // Rule k: the writes to patients and sessions. Text, not syntax: comments
+  // count. Case-insensitive, with an optional `public.` and quotes as in rule
+  // j, and a word boundary after the name, so `sessions_archive` is not
+  // `sessions`.
+  for (const [verb, table, inDb] of WRITES) {
+    const statement = new RegExp(`\\b${verb.replace(" ", "\\s+")}\\s+(?:"?public"?\\s*\\.\\s*)?"?${table}\\b"?`, "gi");
+    for (const file of files) {
+      const times = [...tree[file].matchAll(statement)].length;
+      if (file === DB_FILE) {
+        if (times !== inDb) {
+          problems.push(`rule k: ${verb} ${table} occurs ${times} ${times === 1 ? "time" : "times"} in ${DB_FILE}, not ${inDb}`);
+        }
+      } else if (times > 0) {
+        problems.push(`rule k: ${verb} ${table} written outside ${DB_FILE}: ${file}`);
+      }
     }
   }
 
