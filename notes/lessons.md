@@ -256,3 +256,15 @@ what 111a wants (all rows or none). Anywhere else it is silent data loss: a
 callback that catches a query error must return a value that says so, and
 run nothing more on that client (a later statement throws 25P02 and turns
 the handled case into a 500).
+
+## A result member whose `status` is a union of literals isn't narrowed away one literal at a time: test the success status first
+In 112a (#112) `patchSession` returns `{ status: "patched"; session } |
+{ status: "not_draft" | "not_found" | "unrecorded" }`. In the route, one
+`if (result.status === "…") return` for each of the three failures, then
+`result.session`, fails `tsc` (TS2339): TypeScript drops a union member only
+when its whole discriminant is ruled out, and each check rules out one
+literal of the second member. `if (result.status === "patched") return …`
+first, then the failures, compiles. The other trap is on the return side:
+`Response.json` takes anything, so a caller left unconverted after a function
+starts returning a status object still compiles and sends the wrapper
+(`{ patient: { status, patient } }`). Only a test of the body catches it.
