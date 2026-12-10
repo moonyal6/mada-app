@@ -633,6 +633,10 @@ describe("row-level security (#10)", () => {
             // clinic's staff events and never writes them. Red on main until
             // 70a merges, by design.
             "public.staff_events": "SELECT",
+            // 0014_audit_events.sql (#111, PR 111-0): the app role appends
+            // to the audit record and can't read, change or delete it. Red
+            // on main until 111a merges, by design.
+            "public.audit_events": "INSERT",
           },
           "column grants": [],
           "schema grants": { public: "USAGE" },

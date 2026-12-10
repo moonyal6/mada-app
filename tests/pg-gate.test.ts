@@ -699,6 +699,12 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
         const A = await signInByCode(server, S1_PHONE, S1_PHONE);
         const b = await signIn(server.base, db, { clinicId: "c2", role: "therapist" });
         const B = b.cookie;
+        // #111 (PR 111-0): a second c2 therapist, for (e). From 111a, B's
+        // GET /api/sessions in (b) writes an audit row naming B, and a
+        // membership with audit rows can't be moved (the row's foreign key
+        // to memberships). `mover` requests only the patient list, which
+        // records nothing, so its membership still moves.
+        const mover = await signIn(server.base, db, { clinicId: "c2", role: "therapist" });
 
         /** A request that must answer `status`; returns its JSON. */
         const must = async (cookie: string, method: string, url: string, status: number, body?: unknown) => {
@@ -832,13 +838,21 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           B: "c2",
         });
 
-        // (e) Moving B's membership to c1 applies on the very next request.
-        await db.query(`UPDATE memberships SET clinic_id = 'c1' WHERE staff_id = $1`, [b.staffId]);
-        const moved = await call(server, "GET", "/api/patients", B);
+        // (e) Moving a c2 membership to c1 applies on the very next request.
+        // The account moved is `mover`, not B (#111, above): the same cookie
+        // sees c2 on one request and c1 on the next.
+        const unmoved = await call(server, "GET", "/api/patients", mover.cookie);
+        const unmovedIds = unmoved.status === 200 ? ids((unmoved.json as { patients: { id: string }[] }).patients) : [];
+        expect(
+          { status: unmoved.status, "contains p1": unmovedIds.includes("p1"), "contains B's patient": unmovedIds.includes(bPatient) },
+          "(e) GET /api/patients as mover, before its membership moves",
+        ).toEqual({ status: 200, "contains p1": false, "contains B's patient": true });
+        await db.query(`UPDATE memberships SET clinic_id = 'c1' WHERE staff_id = $1`, [mover.staffId]);
+        const moved = await call(server, "GET", "/api/patients", mover.cookie);
         const movedIds = moved.status === 200 ? ids((moved.json as { patients: { id: string }[] }).patients) : [];
         expect(
           { status: moved.status, "contains p1": movedIds.includes("p1"), "contains B's patient": movedIds.includes(bPatient) },
-          "(e) GET /api/patients as B, right after its membership moves to c1",
+          "(e) GET /api/patients as mover, right after its membership moves to c1",
         ).toEqual({ status: 200, "contains p1": true, "contains B's patient": false });
       }),
     ONE_SERVER_MS,
