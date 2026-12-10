@@ -456,13 +456,21 @@ async function patientOn(db: Queryable, clinicId: string, id: string): Promise<P
   return r ? toPatient(r) : null;
 }
 
+/**
+ * A new patient in `actor`'s clinic, recorded as created by `actor` (#112):
+ * the patient's row and its `patient_created` audit row in one transaction.
+ * `unrecorded` when the audit row can't be written; no patient is kept then.
+ */
 export async function createPatient(
-  clinicId: string,
+  actor: Actor,
   p: Omit<Patient, "id" | "createdAt">,
-): Promise<Patient> {
+): Promise<{ status: "created"; patient: Patient } | { status: "unrecorded" }> {
   const patient: Patient = { ...p, id: uid("p"), createdAt: nowIso() };
-  await inClinic(clinicId, (db) => insertPatient(db, clinicId, patient));
-  return patient;
+  return inClinic(actor.clinicId, async (db) => {
+    await insertPatient(db, actor.clinicId, patient);
+    if (!(await recordEvent(db, actor, patient.id, "patient_created", null))) return { status: "unrecorded" };
+    return { status: "created", patient };
+  });
 }
 
 /** Shared with the seed, which runs on startup's own client. */
@@ -779,17 +787,28 @@ const DRAFT_FIELDS = [
 ] as const;
 
 /**
- * Autosave: applies only whitelisted fields to a draft and returns the fresh
- * row. 'not_draft' when the session is finished: decided by the UPDATE's own
- * `status='draft'` row count, so a finish that commits first, or concurrently,
- * is never answered as saved (#27). A patch with no fields writes nothing and
- * reads the row instead.
+ * Autosave: applies only whitelisted fields to a draft and returns the row as
+ * saved, recording for `actor` what the save changed (#112). One transaction
+ * reads the row under a lock, updates it and compares the stored values
+ * before and after. The patch is never compared: the wizard sends every field
+ * on every save. One audit row is written for each of the diagnosis, the
+ * report and the report's seal whose stored value changed, in that order; a
+ * save that changes none of them writes none. `unrecorded` when a row can't
+ * be written: nothing of the save is kept then.
+ *
+ * 'not_draft' when the session is finished: decided under the row's lock, and
+ * again by the UPDATE's own `status='draft'` condition, so a finish that
+ * commits first, or concurrently, is never answered as saved (#27). A patch
+ * with no fields takes no lock, writes nothing and reads the row instead.
  */
 export async function patchSession(
-  clinicId: string,
+  actor: Actor,
   id: string,
   patch: SessionDraftPatch,
-): Promise<{ status: "patched"; session: ClinicalSession } | { status: "not_draft" | "not_found" }> {
+): Promise<
+  { status: "patched"; session: ClinicalSession } | { status: "not_draft" | "not_found" | "unrecorded" }
+> {
+  const clinicId = actor.clinicId;
   const sets: string[] = [];
   const params: unknown[] = [];
   for (const f of DRAFT_FIELDS) {
@@ -802,20 +821,49 @@ export async function patchSession(
     // `f` comes from DRAFT_FIELDS, never from the request; quoted for camelCase.
     sets.push(`"${f}"=$${params.length}`);
   }
-  let updated = 0;
-  if (sets.length) {
-    params.push(nowIso(), id, clinicId);
-    const n = params.length;
-    updated = await write(
-      clinicId,
-      `UPDATE sessions SET ${sets.join(",")}, "updatedAt"=$${n - 2} WHERE id=$${n - 1} AND clinic_id=$${n} AND status='draft'`,
-      params,
-    );
+  if (!sets.length) {
+    const session = await getSession(clinicId, id);
+    if (!session) return { status: "not_found" };
+    if (session.status !== "draft") return { status: "not_draft" };
+    return { status: "patched", session };
   }
-  const session = await getSession(clinicId, id);
-  if (!session) return { status: "not_found" };
-  if (sets.length ? updated === 0 : session.status !== "draft") return { status: "not_draft" };
-  return { status: "patched", session };
+  params.push(nowIso(), id, clinicId);
+  const n = params.length;
+  return inClinic(clinicId, async (db) => {
+    // The lock is the one the UPDATE below takes anyway. A second save of this
+    // session waits here and then compares against what the first committed.
+    // An open's audit insert holds only a key-share lock on this row, which
+    // this lock doesn't conflict with; FOR UPDATE would make saves wait for it.
+    const [before] = (
+      await db.query<Row>("SELECT * FROM sessions WHERE id=$1 AND clinic_id=$2 FOR NO KEY UPDATE", [id, clinicId])
+    ).rows;
+    if (!before) return { status: "not_found" };
+    if (before.status !== "draft") return { status: "not_draft" };
+    const [after] = (
+      await db.query<Row>(
+        `UPDATE sessions SET ${sets.join(",")}, "updatedAt"=$${n - 2} WHERE id=$${n - 1} AND clinic_id=$${n} AND status='draft' RETURNING *`,
+        params,
+      )
+    ).rows;
+    if (!after) return { status: "not_draft" };
+
+    // Plain string inequality on the stored text, with no trimming. A seal is
+    // recorded when the report becomes sealed, and when the date printed
+    // beside a seal changes while it stays sealed.
+    const kinds: AuditKind[] = [];
+    if (before.dx !== after.dx) kinds.push("diagnosis_changed");
+    if (before.report !== after.report) kinds.push("report_changed");
+    if (!!after.sealed && (!before.sealed || before.sealDate !== after.sealDate)) kinds.push("report_sealed");
+    if (!!before.sealed && !after.sealed) kinds.push("report_unsealed");
+    // The audit inserts are the transaction's last statements, and the first
+    // one that fails ends it: see `recordEvent`.
+    for (const kind of kinds) {
+      if (!(await recordEvent(db, actor, after.patientId as string, kind, after.id as string))) {
+        return { status: "unrecorded" };
+      }
+    }
+    return { status: "patched", session: toSession(after) };
+  });
 }
 
 export async function setSessionConsent(
@@ -831,31 +879,40 @@ export async function setSessionConsent(
 }
 
 /**
- * Finish: marks final and creates the session invoice, atomically, in one
- * transaction acting for the clinic.
+ * Finish: marks final, creates the session invoice and records the finish for
+ * `actor` (#112), atomically, in one transaction acting for the clinic. A
+ * session that is already final changes nothing: no invoice and no audit row.
+ * `unrecorded` when the audit row can't be written: the session stays a draft
+ * and no invoice is kept. The session in the answer is read after the
+ * transaction, and is null for an unknown id.
  */
 export async function finishSession(
-  clinicId: string,
+  actor: Actor,
   id: string,
-): Promise<ClinicalSession | null> {
-  await inClinic(clinicId, async (client) => {
+): Promise<{ status: "done"; session: ClinicalSession | null } | { status: "unrecorded" }> {
+  const clinicId = actor.clinicId;
+  const recorded = await inClinic(clinicId, async (client) => {
     const at = nowIso();
-    const res = await client.query(
-      `UPDATE sessions SET status='final', "finishedAt"=$1, "updatedAt"=$2 WHERE id=$3 AND clinic_id=$4 AND status='draft'`,
-      [at, at, id, clinicId],
+    const [finished] = (
+      await client.query<{ patientId: string }>(
+        `UPDATE sessions SET status='final', "finishedAt"=$1, "updatedAt"=$2 WHERE id=$3 AND clinic_id=$4 AND status='draft' RETURNING "patientId"`,
+        [at, at, id, clinicId],
+      )
+    ).rows;
+    if (!finished) return true;
+    // Same behaviour as the prototype: an unpaid invoice per finished
+    // session. Patient and clinic come from the session row.
+    await client.query(
+      `INSERT INTO invoices(id,"patientId",date,items,total,paid,clinic_id)
+       SELECT $1::text, "patientId", $2::text, $3::text, $4::numeric, 0, clinic_id
+       FROM sessions WHERE id=$5 AND clinic_id=$6`,
+      [uid("i"), clinicToday(), JSON.stringify([{ desc: "جلسة علاج طبيعي", amount: 300 }]), 300, id, clinicId],
     );
-    if ((res.rowCount ?? 0) > 0) {
-      // Same behaviour as the prototype: an unpaid invoice per finished
-      // session. Patient and clinic come from the session row.
-      await client.query(
-        `INSERT INTO invoices(id,"patientId",date,items,total,paid,clinic_id)
-         SELECT $1::text, "patientId", $2::text, $3::text, $4::numeric, 0, clinic_id
-         FROM sessions WHERE id=$5 AND clinic_id=$6`,
-        [uid("i"), clinicToday(), JSON.stringify([{ desc: "جلسة علاج طبيعي", amount: 300 }]), 300, id, clinicId],
-      );
-    }
+    // The transaction's last statement: see `recordEvent`.
+    return recordEvent(client, actor, finished.patientId, "session_finished", id);
   });
-  return getSession(clinicId, id);
+  if (!recorded) return { status: "unrecorded" };
+  return { status: "done", session: await getSession(clinicId, id) };
 }
 
 /* ─── Recordings & segments ───────────────────────────────────────────── */
@@ -1086,43 +1143,64 @@ export async function lastLogAt(clinicId: string, sessionId: string): Promise<st
   return t ?? null;
 }
 
-/* ─── Audit record (#111) ─────────────────────────────────────────────── */
-// Who opened a patient's data (0014). The three gates below are the only
-// writers. Each reads what its route hands over and inserts the record's
-// rows in one transaction acting for the account's clinic, so data is never
-// returned without a committed row. The app role may only insert: nothing in
-// the app reads, changes or removes a row.
+/* ─── Audit record (#111, #112) ───────────────────────────────────────── */
+// Who opened a patient's data (0014) and who changed it (0015). The three
+// open gates below, and `createPatient`, `patchSession` and `finishSession`
+// above, are the only writers. An open gate reads what its route hands over
+// and inserts the record's rows in one transaction acting for the account's
+// clinic, so data is never returned without a committed row. A change is
+// written and its rows inserted in one such transaction, the inserts last, so
+// a change is never kept without its row, nor a row without its change. The
+// app role may only insert: nothing in the app reads, changes or removes a
+// row.
 //
-// If a row can't be written the gate answers `unrecorded` with nothing it
-// read, and the route refuses the request (#111 D11). Only the insert's own
-// error is caught. A failed read, COMMIT or connection stays an error, and a
-// 500, as everywhere else in this file.
+// If a row can't be written the function answers `unrecorded`, with nothing
+// it read and nothing it wrote kept, and the route refuses the request (#111
+// D11, #112 D10). Only the insert's own error is caught. A failed read, a
+// failed change, COMMIT or connection stays an error, and a 500, as
+// everywhere else in this file.
 
-/** The signed-in account an open is recorded for: the request's sign-in, never a value the request sent. */
-type Opener = { staffId: string; clinicId: string };
+/** The kinds of row in the audit record: the two opens (0014) and the six changes (0015). */
+type AuditKind =
+  | "patient_opened"
+  | "session_opened"
+  | "patient_created"
+  | "diagnosis_changed"
+  | "report_changed"
+  | "report_sealed"
+  | "report_unsealed"
+  | "session_finished";
+
+/** The signed-in account a row is recorded for: the request's sign-in, never a value the request sent. */
+type Actor = { staffId: string; clinicId: string };
+
+/** The same account, as the open gates name it. */
+type Opener = Actor;
 
 /**
- * Inserts one row of the audit record on the open's own transaction and says
- * whether it was written. This is the only statement that names the table.
+ * Inserts one row of the audit record on the caller's own transaction and
+ * says whether it was written. This is the only statement that names the
+ * table.
  *
  * A failed insert leaves the Postgres transaction aborted: the caller returns
  * at once and runs nothing more on `db` (any statement would throw 25P02 and
  * turn the refusal into a 500). `transaction()` then sends COMMIT, which
- * Postgres answers with ROLLBACK, so no row of this request is kept. Every
- * failure is treated alike, whatever its SQLSTATE. The log line carries the
- * code and nothing else: a pg error's detail can hold the row.
+ * Postgres answers with ROLLBACK, so nothing of this request is kept: no row,
+ * and no change made earlier in the same transaction. Every failure is
+ * treated alike, whatever its SQLSTATE. The log line carries the code and
+ * nothing else: a pg error's detail can hold the row.
  */
-async function recordOpen(
+async function recordEvent(
   db: Queryable,
-  opener: Opener,
+  actor: Actor,
   patientId: string,
-  kind: "patient_opened" | "session_opened",
+  kind: AuditKind,
   sessionId: string | null,
 ): Promise<boolean> {
   try {
     await db.query(
       "INSERT INTO audit_events(clinic_id, staff_id, patient_id, kind, session_id, at) VALUES ($1, $2, $3, $4, $5, clock_timestamp())",
-      [opener.clinicId, opener.staffId, patientId, kind, sessionId],
+      [actor.clinicId, actor.staffId, patientId, kind, sessionId],
     );
     return true;
   } catch (e) {
@@ -1145,7 +1223,7 @@ export async function openPatient(
   return inClinic(opener.clinicId, async (db) => {
     const patient = await patientOn(db, opener.clinicId, patientId);
     if (!patient) return { status: "not_found" };
-    if (!(await recordOpen(db, opener, patient.id, "patient_opened", null))) return { status: "unrecorded" };
+    if (!(await recordEvent(db, opener,patient.id, "patient_opened", null))) return { status: "unrecorded" };
     return { status: "opened", patient };
   });
 }
@@ -1170,7 +1248,7 @@ export async function openSession(
     const patient = await patientOn(db, opener.clinicId, session.patientId);
     // Unreachable while sessions' foreign key to patients holds.
     if (!patient) throw new Error("A session's patient is missing from its clinic.");
-    if (!(await recordOpen(db, opener, session.patientId, "session_opened", session.id))) {
+    if (!(await recordEvent(db, opener,session.patientId, "session_opened", session.id))) {
       return { status: "unrecorded" };
     }
     return { status: "opened", session, patient };
@@ -1201,7 +1279,7 @@ export async function openSessionList(
     // Plain string comparison, not the locale's: the order is the same on every host.
     const patientIds = [...new Set(sessions.map((s) => s.patientId))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     for (const id of patientIds) {
-      if (!(await recordOpen(db, opener, id, "patient_opened", null))) return { status: "unrecorded" };
+      if (!(await recordEvent(db, opener,id, "patient_opened", null))) return { status: "unrecorded" };
     }
     return { status: "opened", sessions };
   });
