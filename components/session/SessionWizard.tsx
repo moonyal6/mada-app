@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError, apiGet, apiSend } from "@/lib/api";
+import { OPEN_REFUSED, isOpenRefused } from "@/lib/openRefused";
 import { toAr } from "@/lib/arabic";
 import { caseLabel } from "@/lib/format";
 import { therapistOf } from "@/lib/therapist";
@@ -56,6 +57,11 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
   const [session, setSession] = useState<ClinicalSession | null>(null);
   const [patient, setPatient] = useState<Patient | null>(null);
   const [missing, setMissing] = useState(false);
+  // The session whose open the server refused because it could not be
+  // recorded (#111). Kept as an id and compared with `sessionId` in render:
+  // the wizard stays mounted across a switch (#82), and a refusal of one
+  // session must not show on another. A successful load clears it.
+  const [refusedId, setRefusedId] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [retryTick, setRetryTick] = useState(0);
   const [finishing, setFinishing] = useState(false);
@@ -80,14 +86,17 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
     )
       .then(({ session: s, patient: p }) => {
         if (cancelled) return;
+        setRefusedId(null);
         lastSavedRef.current = JSON.stringify(draftPayload(s));
         setSession(s);
         setLateEditsLost(false);
         setSaveState("idle");
         setPatient(p);
       })
-      .catch(() => {
-        if (!cancelled) setMissing(true);
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        if (isOpenRefused(e)) setRefusedId(sessionId);
+        else setMissing(true);
       });
     return () => {
       cancelled = true;
@@ -214,11 +223,12 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
     return () => window.removeEventListener("pagehide", flush);
   }, [session]);
 
-  if (missing) {
+  const refused = refusedId === sessionId;
+  if (refused || missing) {
     return (
       <div className="card">
         <Empty icon="session">
-          الجلسة غير موجودة.
+          {refused ? OPEN_REFUSED : "الجلسة غير موجودة."}
           <div style={{ marginTop: 14 }}>
             <Link href="/patients" className="btn btn-primary btn-sm">
               فتح سجل المرضى
