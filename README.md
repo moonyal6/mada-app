@@ -670,13 +670,13 @@ account that isn't an owner, whatever the patient; 404 `not_found` for an
 unknown or another clinic's patient; 503 `access_not_recorded` when the view's
 own `audit_opened` row can't be written; otherwise 200
 `{ patient: { id, name }, entries }`. A 401, 403 or 404 writes no row. The
-answer includes its own row, and it is the first entry: the insert and the
-read share one transaction. That holds under concurrent requests too: the
-read runs in READ COMMITTED, so it also sees rows other requests committed
-in the meantime, and one of those can carry the same or a later `at` than
-this view's row (the database's clock is read at each insert, and commits can
-land out of order). So "first" is "newest by `at`, then id", not "the row this
-request wrote" when two writes race. A read that fails after the insert is a
+answer always includes its own row, because the insert and the read share one
+transaction. It is the first entry unless requests overlap: the read runs in
+READ COMMITTED, so it also sees rows other requests committed in the meantime,
+and one of those can carry the same or a later `at` than this view's row (the
+database's clock is read at each insert, and commits can land out of order).
+Entries are ordered newest by `at`, then id, so when two writes race the first
+entry may be another request's row, not the one this request wrote. A read that fails after the insert is a
 500, and the row rolls back with it. A `HEAD` writes a row too, as on #111's
 routes.
 
