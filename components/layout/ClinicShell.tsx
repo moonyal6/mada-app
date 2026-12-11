@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { BrandMark } from "@/components/BrandMark";
 import { Icon, type IconName } from "@/components/icons";
 import { NavRefreshContext } from "./nav-refresh";
+import { OwnerContext } from "./owner";
 import { toAr } from "@/lib/arabic";
 import { initialsOf } from "@/lib/therapist";
 import { apiGet } from "@/lib/api";
@@ -83,6 +84,7 @@ export function ClinicShell({
 
   return (
     <NavRefreshContext.Provider value={refreshNav}>
+      <OwnerContext.Provider value={isOwner}>
       <div className="app">
         <aside className={`side${menuOpen ? " show" : ""}`}>
           <div className="brand">
@@ -161,6 +163,7 @@ export function ClinicShell({
       {menuOpen ? (
         <div className="scrim show" onClick={() => setMenuOpen(false)} />
       ) : null}
+      </OwnerContext.Provider>
     </NavRefreshContext.Provider>
   );
 }

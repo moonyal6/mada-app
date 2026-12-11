@@ -212,3 +212,34 @@ export type StaffMember = {
  * its active memberships, owners included; `limit` is its seat limit.
  */
 export type SeatUsage = { used: number; limit: number };
+
+/**
+ * The kinds of row in the audit record: the two opens (0014), the six
+ * changes (0015) and the owner's view of a patient's record (0016, #113).
+ */
+export type AuditKind =
+  | "patient_opened"
+  | "session_opened"
+  | "patient_created"
+  | "diagnosis_changed"
+  | "report_changed"
+  | "report_sealed"
+  | "report_unsealed"
+  | "session_finished"
+  | "audit_opened";
+
+/**
+ * One row of a patient's audit record as the owner's view lists it (#113).
+ * `at` is the database's time of the row, ISO UTC with milliseconds.
+ * `staffName` is the account's current name, null if none was found.
+ * `sessionId` is null for the kinds that carry no session, and `sessionDate`
+ * is that session's date (YYYY-MM-DD), null when there is no session.
+ */
+export type AuditEntry = {
+  at: string;
+  kind: AuditKind;
+  staffId: string;
+  staffName: string | null;
+  sessionId: string | null;
+  sessionDate: string | null;
+};

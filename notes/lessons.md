@@ -268,3 +268,11 @@ first, then the failures, compiles. The other trap is on the return side:
 `Response.json` takes anything, so a caller left unconverted after a function
 starts returning a status object still compiles and sends the wrapper
 (`{ patient: { status, patient } }`). Only a test of the body catches it.
+
+## A failed `npm run build` keeps the old `.next`: a throwaway row then tests the previous mutation
+In 113a (#113) two THROWAWAY rows' builds failed on the Google font fetch,
+and the loop ran their tests anyway. `next start` served the `.next` left by
+the row before (already reverted in git), so both rows went red for that
+row's reason, not their own. Only the build log showed it. Fix that worked:
+retry the build, and skip the row's test unless the build exited 0; then
+rerun the skipped rows. Check each row's build exit, not just its test result.

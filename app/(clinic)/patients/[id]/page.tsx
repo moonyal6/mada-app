@@ -13,6 +13,7 @@ import { Empty, StatusBadge } from "@/components/ui/bits";
 import { AppointmentForm } from "@/components/forms/AppointmentForm";
 import { InvoiceForm } from "@/components/forms/InvoiceForm";
 import { useNavRefresh } from "@/components/layout/nav-refresh";
+import { useIsOwner } from "@/components/layout/owner";
 import { useToast } from "@/components/ui/ToastProvider";
 import type {
   AdherenceSummary,
@@ -39,6 +40,7 @@ export default function PatientDetailPage({
   const router = useRouter();
   const toast = useToast();
   const refreshNav = useNavRefresh();
+  const isOwner = useIsOwner();
   const [data, setData] = useState<Detail | null>(null);
   const [missing, setMissing] = useState(false);
   // The server refused the open because it could not be recorded (#111).
@@ -175,6 +177,11 @@ export default function PatientDetailPage({
               فاتورة جديدة
             </button>
           </div>
+          {isOwner ? (
+            <Link href={`/patients/${p.id}/audit`} className="btn btn-ghost btn-sm btn-block" style={{ marginTop: 10 }}>
+              سجل الاطلاع والتعديل
+            </Link>
+          ) : null}
         </div>
         <div>
           <div className="card">
