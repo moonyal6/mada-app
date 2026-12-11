@@ -526,14 +526,15 @@ in only locally or on staging for now.
 
 Opening a patient's data, and each clinical change listed below, writes a row
 to `audit_events` (`0014_audit_events.sql`, widened by
-`0015_audit_changes.sql`): the clinic, the signed-in account, the patient,
-the kind, the session (for every kind but `patient_opened` and
-`patient_created`) and the time, which is the database's clock at the insert.
+`0015_audit_changes.sql` and `0016_audit_reads.sql`): the clinic, the
+signed-in account, the patient, the kind, the session (for every kind but
+`patient_opened`, `patient_created` and `audit_opened`) and the time, which
+is the database's clock at the insert.
 The account is always the request's sign-in; nothing in the URL, headers or
 body can name another. A row holds no value: it says that something was
 opened or changed, by whom and when, never what the text was or became.
 
-**Opens.** A 200 answer of three requests:
+**Opens.** A 200 answer of four requests:
 
 - `GET /api/patients/<id>` (the patient screen): one `patient_opened` row.
 - `GET /api/sessions/<id>` (the session screen): one `session_opened` row,
@@ -542,6 +543,8 @@ opened or changed, by whom and when, never what the text was or became.
   for each distinct patient among the sessions it returns, in patient-id
   order, all in one transaction. An empty list writes nothing and is still
   200. No screen sends this request.
+- `GET /api/patients/<id>/audit` (the owner's view of the record, #113): one
+  `audit_opened` row.
 
 There is one row per 200 and no de-duplication: a reload, the patient
 screen's re-fetch after a new appointment or invoice, and a `HEAD` each write
@@ -644,16 +647,45 @@ the wizard sends every field each time, so once a diagnosis or report edit is
 pending in a tab, that tab's later saves are refused with it, the dialogue
 included, until the insert works again.
 
-**Append-only.** The app role (`mada_app`) may only `INSERT`, and only rows of
-the clinic it is acting for (row-level security, enabled and forced). It has
-no `SELECT`, `UPDATE`, `DELETE` or `TRUNCATE`, so the app can't read, change
-or remove the record. The role that runs migrations is not restrained.
+**Append-only.** The app role (`mada_app`) may `INSERT` and, since 0016,
+`SELECT`, and only rows of the clinic it is acting for (row-level security,
+enabled and forced). It has no `UPDATE`, `DELETE` or `TRUNCATE`, so the app
+can't change or remove the record. Only `openPatientAudit` in
+`lib/server/db.ts` reads it, for the owner's screen below. The role that runs
+migrations is not restrained.
 
-**No screen yet.** Nothing in the app reads the record; the owner's screen is
-#113. Until then, read it as the owner role, for example
-`SELECT kind, count(*) FROM audit_events GROUP BY 1`. Nothing is backfilled:
-no open from before 0014 and no change from before 0015. Rows are never
-pruned.
+**The owner's screen (#113).** On a patient's screen the clinic's owner sees
+one more button, `سجل الاطلاع والتعديل`, which opens `/patients/<id>/audit`:
+every row of that patient's record, newest first (the database's time, then
+the row's id), with the time in the clinic's zone (Asia/Riyadh), the account's
+current name, the kind in Arabic and, for a session's kinds, the session's
+date. There is no cap, no paging and no grouping: each autosave's
+`report_changed` row is listed. The page sends a therapist to `/dashboard`
+and a signed-out request to `/signin`; it reads no patient data itself, and an
+unknown id shows `المريض غير موجود.` rather than a 404.
+
+Its API, `GET /api/patients/<id>/audit`, answers in this order, every answer
+with `Cache-Control: no-store`: 401 `signed_out`; 403 `forbidden` for any
+account that isn't an owner, whatever the patient; 404 `not_found` for an
+unknown or another clinic's patient; 503 `access_not_recorded` when the view's
+own `audit_opened` row can't be written; otherwise 200
+`{ patient: { id, name }, entries }`. A 401, 403 or 404 writes no row. The
+answer includes its own row, and it is the first entry: the insert and the
+read share one transaction. That holds under concurrent requests too: the
+read runs in READ COMMITTED, so it also sees rows other requests committed
+in the meantime, and one of those can carry the same or a later `at` than
+this view's row (the database's clock is read at each insert, and commits can
+land out of order). So "first" is "newest by `at`, then id", not "the row this
+request wrote" when two writes race. A read that fails after the insert is a
+500, and the row rolls back with it. A `HEAD` writes a row too, as on #111's
+routes.
+
+The screen always shows this note:
+`يبدأ هذا السجل من تاريخ تفعيله في العيادة ولا يشمل ما قبله. ولا يشمل عرض القوائم أو المواعيد أو الفواتير أو نشرة المريض، ولا تعديل التقييم أو الخطة أو التمارين، ولا موافقة المريض على التسجيل، ولا ما يعود من بيانات بعد الحفظ.`
+Nothing is backfilled: no open from before 0014, no change from before 0015
+and no view from before 0016. Rows are never pruned. To read the whole
+clinic's record, use the owner role, for example
+`SELECT kind, count(*) FROM audit_events GROUP BY 1`.
 
 **Pinned rows.** Once an account has a row, its membership can't be deleted
 or have its `staff_id` or `clinic_id` changed by hand, and the same goes for
