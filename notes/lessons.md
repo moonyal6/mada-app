@@ -276,3 +276,10 @@ the row before (already reverted in git), so both rows went red for that
 row's reason, not their own. Only the build log showed it. Fix that worked:
 retry the build, and skip the row's test unless the build exited 0; then
 rerun the skipped rows. Check each row's build exit, not just its test result.
+
+## On PG 15+ a non-superuser can't attach a function-level SET for a custom GUC
+`CREATE FUNCTION … SET mada.some_setting = 'x'` fails with 42501 unless the
+owner is a superuser or holds SET on that parameter. Why it mattered: a
+migration draft passed on a superuser dev role and would have failed for the
+real owner. Use save, `set_config(…, true)`, restore inside the function, and
+try migration DDL as a NOSUPERUSER BYPASSRLS owner before pushing.
