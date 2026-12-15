@@ -18,7 +18,7 @@ import {
 } from "./pg/harness.mjs";
 
 // SB1–SB9 of #129 (every clinic has a subscription), written before the
-// implementation, in a separate session, from the approved spec (v2) and the
+// implementation, in a separate session, from the approved spec (v3) and the
 // review's clarification for SB9. PR 129-0 ships them with no migration, so
 // every one is red on main by design, until 129a merges. The edits E1–E4 are
 // in pg-migrations (T1), pg-clinic-schema (S1), pg-rls (R4) and pg-seats
@@ -33,7 +33,9 @@ import {
 //  - SB3: the first read, c1's row in `subscriptions`, fails 42P01.
 //  - SB4: (a) fails 42P01 reading `subscriptions`. (b)'s founder run exits 0,
 //    then reading `subscriptions` fails 42P01. (c)'s UPDATE fails 42P01, not
-//    22023. (d)'s DISABLE TRIGGER fails 42704 (no such trigger).
+//    22023. (d)'s DISABLE TRIGGER fails 42704 (no such trigger). (e)'s
+//    insert succeeds (no trigger), then reading `subscription_events` fails
+//    42P01.
 //  - SB5, SB6, SB7, SB8, SB9: the first read of `subscriptions` as admin
 //    fails 42P01.
 //
@@ -822,7 +824,7 @@ describe("every clinic has a subscription (#129)", () => {
           mada_app_may_execute: false,
         });
         expect(functions, "the subscription_* functions").toEqual([
-          { proname: "subscription_create_default", ...invoker(["mada.subscription_cause=clinic_created", pinned]) },
+          { proname: "subscription_create_default", ...invoker([pinned]) },
           { proname: "subscription_guard", ...invoker([pinned]) },
           { proname: "subscription_record", ...invoker([pinned]) },
           { proname: "subscription_refuse", ...invoker([pinned]) },
@@ -832,7 +834,7 @@ describe("every clinic has a subscription (#129)", () => {
   );
 
   it(
-    "SB4: a clinic created after the migration gets one comped subscription and one `clinic_created` event, also through founder.mjs, without the cause leaking into the rest of the transaction; with the trigger disabled it gets none",
+    "SB4: a clinic created after the migration gets one comped subscription and one `clinic_created` event, also through founder.mjs, without the cause leaking into the rest of the transaction, and a cause set beforehand is restored (e); with the trigger disabled it gets none",
     () =>
       withCleanup(async (defer) => {
         // Done-when "every new clinic has one" (D8). Template copies, no
@@ -931,6 +933,33 @@ describe("every clinic has a subscription (#129)", () => {
         await d.query(`ALTER TABLE clinics DISABLE TRIGGER clinics_subscription_created`);
         await d.query(`INSERT INTO clinics(id, name, "createdAt") VALUES ('cQ', 'عيادة ق', $1)`, [CREATED_AT]);
         expect(await clinicsWithoutSubscription(d), "(d) with the trigger disabled, cQ has no subscription").toEqual(["cQ"]);
+
+        // (e) The cause is restored: a cause set beforehand survives the
+        // insert (not left as clinic_created, not reset to ''). One admin
+        // transaction on a pg.Client, since (ii) must read inside it.
+        const e = await templateCopy(defer, "sb4e");
+        const eClient = new pg.Client({ connectionString: e.ownerUrl });
+        await eClient.connect();
+        let restored: { inserted: unknown; current: unknown; updated: unknown };
+        try {
+          await eClient.query("BEGIN");
+          await eClient.query(`SELECT set_config('mada.subscription_cause', 'founder', true)`);
+          await eClient.query(`INSERT INTO clinics(id, name, "createdAt") VALUES ('cR', 'عيادة ر', $1)`, [CREATED_AT]);
+          const insertedCause = (await eClient.query(`SELECT cause FROM subscription_events WHERE clinic_id = 'cR' ORDER BY id DESC LIMIT 1`)).rows[0]?.cause;
+          const currentCause = (await eClient.query(`SELECT current_setting('mada.subscription_cause', true) AS v`)).rows[0]?.v;
+          await eClient.query(`UPDATE subscriptions SET seats = 6, reason = $1 WHERE clinic_id = 'cR'`, [FOUNDER_REASON]);
+          await eClient.query("COMMIT");
+          const updatedCause = (await eClient.query(`SELECT cause FROM subscription_events WHERE clinic_id = 'cR' ORDER BY id DESC LIMIT 1`)).rows[0]?.cause;
+          restored = { inserted: insertedCause, current: currentCause, updated: updatedCause };
+        } catch (err) {
+          await eClient.query("ROLLBACK").catch(() => {});
+          throw err;
+        } finally {
+          await eClient.end();
+        }
+        expect(restored.inserted, "(e)(i) cR's event cause is clinic_created").toBe("clinic_created");
+        expect(restored.current, "(e)(ii) the cause set beforehand reads founder after the insert").toBe("founder");
+        expect(restored.updated, "(e)(iii) the later UPDATE is recorded with cause founder").toBe("founder");
       }),
     ONE_SERVER_MS,
   );
