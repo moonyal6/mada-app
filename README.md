@@ -68,7 +68,7 @@ proxy (Caddy, nginx) in front when demoing over the LAN.
 | `WHISPER_SERVER`, `WHISPER_MODEL`, `WHISPER_PORT`, `FFMPEG_PATH` | no | Paths for the local whisper.cpp provider (defaults under `vendor/whisper-cpp/`, `ffmpeg` on PATH). |
 | `MADA_CLAUDE_MODEL` | no | Override the Claude model id. |
 | `DATABASE_URL` | yes | Postgres connection string as the app role `mada_app`. All data except audio lives here. Unset or empty → every request that needs the database fails. A superuser, a `BYPASSRLS` role or a table owner here → the server refuses to serve. Put `sslmode` in the URL if the server needs it. |
-| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, and to set a clinic's seat limit (see "Creating a clinic and its owner" below). |
+| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, to set a clinic's seat limit, and to create or retire plan versions (see "Creating a clinic and its owner" below). |
 | `MADA_DATA_DIR` | no | Recordings only, under `recordings/` (default `./data`). |
 | `SENTRY_DSN` | no | Server error tracking. Empty → the SDK is never initialised. |
 | `NEXT_PUBLIC_SENTRY_DSN` | no | Browser error tracking, same DSN. Inlined at **build** time. The only `NEXT_PUBLIC_` variable: a DSN can only submit events, so it is public by design. |
@@ -235,12 +235,16 @@ sign in as anyone there.
 `scripts/founder.mjs` is the only way to create a clinic for now: there is no
 self-signup. A person runs it as the database owner. In one transaction it
 creates a clinic with its owner account, gives an existing clinic (such as
-`c1`) an owner, or sets an existing clinic's seat limit.
+`c1`) an owner, or sets an existing clinic's seat limit. Two more forms
+create a plan version with its price per seat, or retire one (see "Plans"
+below).
 
 ```bash
 node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]
 node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]
 node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>
+node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <halalas> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>
+node scripts/founder.mjs --retire-plan <code> --plan-version <n>
 ```
 
 Give at least one of `--phone` and `--email`. The phone is used exactly as
@@ -282,6 +286,36 @@ therapist (`0013_seat_enforce.sql`, #110): both are refused once the clinic's
 seats in use reach its limit. Nothing else is limited, and lowering the limit
 deactivates no one (see "Adding, deactivating and reactivating therapists"
 below).
+
+**Plans.** Each plan version (`0017_plans.sql`, #128) is one row of `plans`:
+a code (`individual`, `clinic` or `enterprise`), a version number, the
+Arabic and English names, the price per seat, the least and most seats, the
+report allowance per seat (`unlimited` is stored as null), the features, and
+whether it is active and public. The price is a whole number of halalas
+(1 SAR = 100 halalas), typed as ASCII digits: no point, no sign. The two plan
+forms above can't be combined with any option of the other forms. Giving
+`--plan-code` creates the next version of that code, and in the same
+transaction retires the code's current active version, so one version of each
+code is active. A version's price, seats, allowance, features and key can't be
+changed afterwards; to change one, create a new version. Only the names,
+`public` and `active` can change. `--retire-plan` with `--plan-version`
+retires one version and nothing else; one that is already retired exits 0 and
+changes nothing. A tier has rules the command checks before it connects: an
+individual version has exactly 1 seat and a numeric allowance; a clinic
+version has at least 2 seats, an unlimited allowance and the
+`impact_dashboard` feature; an enterprise version is never public.
+`--features` is `none` or a comma-separated list of known names.
+
+Before connecting, a create run prints the price in SAR as its first stderr
+line, for example `founder: price per seat: <sar> SAR per month (<halalas>
+halalas). …`. On exit 0, stdout is one line of JSON with the stored version
+(`plan`, including `pricePerSeatSar`) and `retiredVersion` (null when none
+was active); a retire run prints `{"plan":{"code":"…","version":n},"active":{"old":true,"new":false}}`.
+**Check the SAR line and `pricePerSeatSar` against the price you meant before
+you announce the version.** If the connection drops during `COMMIT`, the last
+line says the outcome is not known; look at the `plans` table as the owner
+before running again. Nothing seeds a plan: a database has none until this
+command creates one.
 
 **`seat_limit_events`** has one row per clinic created and per change of its
 limit: `old_limit` (null for a new clinic), `new_limit`, `actor`, `db_role`

@@ -1,12 +1,15 @@
 // Founder command (#44): creates a clinic with its owner account, gives an
 // existing clinic (such as c1) an owner, or sets an existing clinic's seat
-// limit (#109). It is the only way to create a clinic for now: there is no
-// self-signup. A person runs it with the database owner's login; the app
-// role can't write these tables.
+// limit (#109), or creates a plan version or retires one (#128). It is the
+// only way to create a clinic for now: there is no self-signup, and the only
+// way to enter a plan's price. A person runs it with the database owner's
+// login; the app role can't write these tables.
 //
 //   node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]
 //   node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]
 //   node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>
+//   node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <n> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>
+//   node scripts/founder.mjs --retire-plan <code> --plan-version <n>
 //
 // The connection is the DATABASE_OWNER_URL variable of the process
 // environment and nothing else. No env file is loaded, there is no fallback
@@ -14,7 +17,8 @@
 // this process before pg can read them. The README ("Creating a clinic and
 // its owner") shows how to set it for one command without exporting it.
 //
-// Exit 0: committed. stdout is one line of JSON; stderr has the target line.
+// Exit 0: committed. stdout is one line of JSON; stderr has the target line
+//         (and, in the plan-version mode, the price in SAR before it).
 // Exit 1: the database could not be reached, refused, or failed. The last
 //         stderr line says why and ends "Nothing was written." The exception
 //         is a failed COMMIT: then the outcome is not known, and it says so.
@@ -33,13 +37,25 @@
 //    hold a piece of the password. Only an error's `code` is printed, with
 //    wording written here.
 //  - No message repeats an argument, apart from the clinic id that wasn't
-//    found. That is why the argument parser's own messages aren't printed.
+//    found, the plan code and version that weren't found, the plan code in
+//    the tier and dashboard messages, and the SAR line, which repeats the
+//    price and the code by design so the person sees what they typed in SAR
+//    before anything is written. That is why the argument parser's own
+//    messages aren't printed.
 //  - The command creates no table, runs no migration, grants nothing and
 //    sets no clinic context: the owner role is not subject to the policies.
 //  - In the seat-limit mode it sets one transaction-local setting,
 //    mada.seat_limit_by, through set_config(…, true) with the stored --by as
 //    a bound parameter. The trigger on clinics (0012) reads it as the actor
 //    of the seat_limit_events row it writes.
+//  - The plan-version mode creates the next version of a plan code and
+//    retires the code's active version in the same transaction. It takes a
+//    SHARE ROW EXCLUSIVE lock on the plans table first, so two runs at once
+//    take turns and neither loses to the one-active-version index. Its price
+//    is a string of ASCII digits in halalas (1 SAR = 100) from the argument to
+//    the bound parameter: never a number, never a float, never in SQL text.
+//  - The retire mode sets one version's active flag to false and nothing
+//    else. A version already retired exits 0 and is not written.
 
 import { randomUUID } from "node:crypto";
 import process from "node:process";
@@ -52,6 +68,8 @@ const USAGE = [
   "usage: node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]",
   "       node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]",
   "       node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>",
+  "       node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <n> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>",
+  "       node scripts/founder.mjs --retire-plan <code> --plan-version <n>",
   "       Each option once, and at least one of --phone and --email.",
 ].join("\n");
 
@@ -64,6 +82,17 @@ const OPTIONS = /** @type {const} */ ({
   email: { type: "string", multiple: true },
   "seat-limit": { type: "string", multiple: true },
   by: { type: "string", multiple: true },
+  "plan-code": { type: "string", multiple: true },
+  "name-ar": { type: "string", multiple: true },
+  "name-en": { type: "string", multiple: true },
+  "price-halalas": { type: "string", multiple: true },
+  "min-seats": { type: "string", multiple: true },
+  "max-seats": { type: "string", multiple: true },
+  "report-allowance": { type: "string", multiple: true },
+  features: { type: "string", multiple: true },
+  public: { type: "string", multiple: true },
+  "retire-plan": { type: "string", multiple: true },
+  "plan-version": { type: "string", multiple: true },
 });
 
 /** E.164, exactly as typed: no trimming, no digit conversion, no country-code guessing. */
@@ -119,9 +148,52 @@ const NOTHING = "Nothing was written.";
  */
 
 /**
+ * What to create in the plan-version mode, validated. `price` is the digit
+ * string as typed, never a number. `allowance` is null for unlimited.
+ * @typedef {{
+ *   code: string,
+ *   nameAr: string,
+ *   nameEn: string,
+ *   price: string,
+ *   minSeats: string,
+ *   maxSeats: string,
+ *   allowance: string | null,
+ *   features: string[],
+ *   isPublic: boolean,
+ * }} PlanInput
+ */
+
+/**
+ * What a committed plan-version run wrote: the success JSON, built from the
+ * stored row.
+ * @typedef {{
+ *   plan: {
+ *     code: string, version: number, nameAr: string, nameEn: string,
+ *     pricePerSeatHalalas: number, pricePerSeatSar: string, minSeats: number, maxSeats: number,
+ *     reportAllowancePerSeat: number | null, features: string[], active: boolean, public: boolean,
+ *   },
+ *   retiredVersion: number | null,
+ * }} PlanWritten
+ */
+
+/**
+ * What to retire in the retire mode, validated.
+ * @typedef {{ code: string, version: string }} RetireInput
+ */
+
+/**
+ * What a committed retire run did: the success JSON. `old` is the flag read
+ * under FOR NO KEY UPDATE, before the change.
+ * @typedef {{
+ *   plan: { code: string, version: number },
+ *   active: { old: boolean, new: false },
+ * }} RetireWritten
+ */
+
+/**
  * How a run that got past its checks ended. `last` is the last stderr line,
  * without its `founder: ` prefix.
- * @typedef {{ exit: 0, written: Written | SeatLimitWritten } | { exit: 1, last: string }} Outcome
+ * @typedef {{ exit: 0, written: Written | SeatLimitWritten | PlanWritten | RetireWritten } | { exit: 1, last: string }} Outcome
  */
 
 /** An id in the shape of `uid()` in lib/server/db.ts: the prefix and 12 hex digits. @param {string} prefix */
@@ -211,12 +283,204 @@ function readSeatLimit(values) {
   return { seatLimit: { clinicId, limit: Number(limitTyped), by } };
 }
 
+/** The three tiers: the codes `plans_code_check` (0017) allows. */
+const PLAN_CODES = /** @type {const} */ (["individual", "clinic", "enterprise"]);
+/** The feature names `plans_features_check` (0017) allows, in the order they are stored. */
+const KNOWN_FEATURES = /** @type {const} */ (["impact_dashboard"]);
+const DASHBOARD = "impact_dashboard";
+
+/** A whole number of halalas of 1 to 9 ASCII digits: no sign, point, spaces or leading zeros. The same cap as the integer column. */
+const PLAN_AMOUNT = /^[1-9][0-9]{0,8}$/;
+/** A count of seats: 1 to 9999. */
+const PLAN_SEATS = /^[1-9][0-9]{0,3}$/;
+/** Reports per seat: 1 to 999999. */
+const PLAN_ALLOWANCE = /^[1-9][0-9]{0,5}$/;
+
+/** The options of the plan-version mode. */
+const PLAN_CREATE_OPTIONS = /** @type {const} */ ([
+  "plan-code",
+  "name-ar",
+  "name-en",
+  "price-halalas",
+  "min-seats",
+  "max-seats",
+  "report-allowance",
+  "features",
+  "public",
+]);
+/** The options of the retire mode. */
+const PLAN_RETIRE_OPTIONS = /** @type {const} */ (["retire-plan", "plan-version"]);
+/** The options of the other modes, which both plan modes refuse. */
+const NOT_WITH_PLAN = /** @type {const} */ ([
+  "clinic-name",
+  "clinic-id",
+  "owner-name",
+  "phone",
+  "email",
+  "seat-limit",
+  "by",
+]);
+
+/**
+ * An amount in SAR from its digits in halalas: pad to three digits, then put
+ * the point before the last two. A string all the way, so no float rounds it.
+ * @param {string} digits
+ */
+function sarOf(digits) {
+  const padded = digits.padStart(3, "0");
+  return `${padded.slice(0, -2)}.${padded.slice(-2)}`;
+}
+
+/**
+ * The retire mode's checks, after the given-twice check. Nothing here touches
+ * the database.
+ * @param {ReturnType<typeof parse>} values
+ * @returns {{ retire: RetireInput } | { problem: string }}
+ */
+function readRetire(values) {
+  const foreign = [...NOT_WITH_PLAN, ...PLAN_CREATE_OPTIONS].some((name) => values[name] !== undefined);
+  const code = values["retire-plan"]?.[0];
+  const version = values["plan-version"]?.[0];
+  if (foreign) {
+    return {
+      problem:
+        "--retire-plan retires one version of a plan and can't be combined with any other option than --plan-version.",
+    };
+  }
+  if (code === undefined || version === undefined) return { problem: "--retire-plan needs --plan-version: give both." };
+  if (!PLAN_CODES.some((known) => known === code)) {
+    return { problem: "--retire-plan must be exactly individual, clinic or enterprise." };
+  }
+  if (!PLAN_AMOUNT.test(version)) {
+    return { problem: "--plan-version must be a whole number of 1 to 9 ASCII digits, with no sign, spaces or leading zeros." };
+  }
+  return { retire: { code, version } };
+}
+
+/**
+ * The plan-version mode's checks, after the given-twice check, in the order of
+ * the table's columns. Nothing here touches the database.
+ * @param {ReturnType<typeof parse>} values
+ * @returns {{ plan: PlanInput } | { problem: string }}
+ */
+function readPlan(values) {
+  if (NOT_WITH_PLAN.some((name) => values[name] !== undefined)) {
+    return {
+      problem:
+        "--plan-code creates a plan version and can't be combined with " +
+        "--clinic-name, --clinic-id, --owner-name, --phone, --email, --seat-limit or --by.",
+    };
+  }
+  const code = values["plan-code"]?.[0];
+  const nameArTyped = values["name-ar"]?.[0];
+  const nameEnTyped = values["name-en"]?.[0];
+  const price = values["price-halalas"]?.[0];
+  const minSeats = values["min-seats"]?.[0];
+  const maxSeats = values["max-seats"]?.[0];
+  const allowanceTyped = values["report-allowance"]?.[0];
+  const featuresTyped = values.features?.[0];
+  const publicTyped = values.public?.[0];
+  if (
+    code === undefined ||
+    nameArTyped === undefined ||
+    nameEnTyped === undefined ||
+    price === undefined ||
+    minSeats === undefined ||
+    maxSeats === undefined ||
+    allowanceTyped === undefined ||
+    featuresTyped === undefined ||
+    publicTyped === undefined
+  ) {
+    return {
+      problem:
+        "--plan-code needs --name-ar, --name-en, --price-halalas, --min-seats, --max-seats, " +
+        "--report-allowance, --features and --public: give all nine.",
+    };
+  }
+  if (!PLAN_CODES.some((known) => known === code)) {
+    return { problem: "--plan-code must be exactly individual, clinic or enterprise." };
+  }
+  const nameAr = storedName(nameArTyped);
+  if (nameAr === null) return { problem: `--name-ar ${NAME_RULE}` };
+  const nameEn = storedName(nameEnTyped);
+  if (nameEn === null) return { problem: `--name-en ${NAME_RULE}` };
+  if (!PLAN_AMOUNT.test(price)) {
+    return {
+      problem:
+        "--price-halalas must be a whole number of halalas (1 SAR = 100 halalas), 1 to 9 ASCII digits, " +
+        "with no sign, point, spaces or leading zeros.",
+    };
+  }
+  if (!PLAN_SEATS.test(minSeats)) {
+    return { problem: "--min-seats must be a whole number from 1 to 9999, in ASCII digits with no sign, spaces or leading zeros." };
+  }
+  if (!PLAN_SEATS.test(maxSeats)) {
+    return { problem: "--max-seats must be a whole number from 1 to 9999, in ASCII digits with no sign, spaces or leading zeros." };
+  }
+  if (Number(maxSeats) < Number(minSeats)) return { problem: "--max-seats must not be less than --min-seats." };
+  const unlimited = allowanceTyped === "unlimited";
+  if (!unlimited && !PLAN_ALLOWANCE.test(allowanceTyped)) {
+    return {
+      problem:
+        "--report-allowance must be unlimited, or a whole number from 1 to 999999 in ASCII digits " +
+        "with no sign, spaces or leading zeros.",
+    };
+  }
+  /** @type {string[]} */
+  let typedFeatures = [];
+  if (featuresTyped !== "none") {
+    typedFeatures = featuresTyped.split(",");
+    const known = /** @type {readonly string[]} */ (KNOWN_FEATURES);
+    if (typedFeatures.some((name) => !known.includes(name)) || new Set(typedFeatures).size !== typedFeatures.length) {
+      return {
+        problem:
+          `--features must be none, or a comma-separated list of: ${KNOWN_FEATURES.join(", ")}. ` +
+          "No empty item and no repeated name.",
+      };
+    }
+  }
+  if (publicTyped !== "yes" && publicTyped !== "no") return { problem: "--public must be yes or no." };
+
+  // The tier rules, as plans_tier_check has them.
+  const tier = (/** @type {string} */ what) => ({ problem: `--plan-code ${code}: ${what}` });
+  if (code === "individual" && (minSeats !== "1" || maxSeats !== "1" || unlimited)) {
+    return tier("an individual version has 1 seat (--min-seats 1 and --max-seats 1) and a report allowance that is a number.");
+  }
+  if (code === "clinic" && (Number(minSeats) < 2 || !unlimited)) {
+    return tier("a clinic version has at least 2 seats and an unlimited report allowance.");
+  }
+  if (code === "enterprise" && publicTyped === "yes") return tier("an enterprise version is never public: give --public no.");
+  // The dashboard rule, as plans_dashboard_check has it.
+  const hasDashboard = typedFeatures.includes(DASHBOARD);
+  if (code === "clinic" && !hasDashboard) {
+    return { problem: `--features for plan ${code} must include ${DASHBOARD}.` };
+  }
+  if (code === "individual" && hasDashboard) {
+    return { problem: `--features for plan ${code} must not include ${DASHBOARD}.` };
+  }
+  return {
+    plan: {
+      code,
+      nameAr,
+      nameEn,
+      price,
+      minSeats,
+      maxSeats,
+      allowance: unlimited ? null : allowanceTyped,
+      // Stored in the order of the known list.
+      features: KNOWN_FEATURES.filter((name) => typedFeatures.includes(name)),
+      isPublic: publicTyped === "yes",
+    },
+  };
+}
+
 /**
  * Reads and validates the arguments. Nothing here touches the database.
- * `--seat-limit` or `--by` selects the seat-limit mode; otherwise the
- * clinic-and-owner checks run.
+ * `--retire-plan` or `--plan-version` selects the retire mode, then any
+ * plan-version option selects that mode; `--seat-limit` or `--by` selects
+ * the seat-limit mode; otherwise the clinic-and-owner checks run.
  * @param {string[]} args
- * @returns {{ input: Input } | { seatLimit: SeatLimitInput } | { problem: string }}
+ * @returns {{ input: Input } | { seatLimit: SeatLimitInput } | { plan: PlanInput } | { retire: RetireInput } | { problem: string }}
  */
 function readArguments(args) {
   /** @type {ReturnType<typeof parse>} */
@@ -230,6 +494,8 @@ function readArguments(args) {
   for (const [name, given] of Object.entries(values)) {
     if (given.length > 1) return { problem: `--${name} was given more than once.` };
   }
+  if (PLAN_RETIRE_OPTIONS.some((name) => values[name] !== undefined)) return readRetire(values);
+  if (PLAN_CREATE_OPTIONS.some((name) => values[name] !== undefined)) return readPlan(values);
   if (values["seat-limit"] !== undefined || values.by !== undefined) return readSeatLimit(values);
 
   const clinicNameTyped = values["clinic-name"]?.[0];
@@ -486,6 +752,136 @@ async function writeSeatLimit(client, input) {
   }
 }
 
+/**
+ * The plan-version mode: connects, prints the target line, and in one
+ * transaction takes the table lock, retires the code's active version (if
+ * any) and creates the next one. Every value is a bound parameter; the
+ * statement text holds only the database clock. Never throws: every way it
+ * can end is an Outcome.
+ * @param {pg.Client} client
+ * @param {PlanInput} input
+ * @returns {Promise<Outcome>}
+ */
+async function writePlan(client, input) {
+  const failed = await connect(client);
+  if (failed !== null) return failed;
+
+  let commitSent = false;
+  try {
+    await client.query("BEGIN");
+    // Two runs at once take turns here, so neither meets the index that
+    // allows one active version per code. Plain reads and the app role's
+    // SELECT don't wait on it.
+    await client.query("LOCK TABLE plans IN SHARE ROW EXCLUSIVE MODE");
+    const next = await client.query("SELECT coalesce(max(version), 0) + 1 AS v FROM plans WHERE code = $1", [input.code]);
+    const retired = await client.query("UPDATE plans SET active = false WHERE code = $1 AND active RETURNING version", [
+      input.code,
+    ]);
+    const made = await client.query(
+      "INSERT INTO plans(code, version, name_ar, name_en, price_per_seat_halalas, min_seats, max_seats, report_allowance_per_seat, features, active, public, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, clock_timestamp()) RETURNING *",
+      [
+        input.code,
+        next.rows[0].v,
+        input.nameAr,
+        input.nameEn,
+        input.price,
+        input.minSeats,
+        input.maxSeats,
+        input.allowance,
+        input.features,
+        true,
+        input.isPublic,
+      ],
+    );
+    const row = made.rows[0];
+
+    commitSent = true;
+    await client.query("COMMIT");
+    return {
+      exit: 0,
+      written: {
+        plan: {
+          code: row.code,
+          version: row.version,
+          nameAr: row.name_ar,
+          nameEn: row.name_en,
+          pricePerSeatHalalas: row.price_per_seat_halalas,
+          pricePerSeatSar: sarOf(String(row.price_per_seat_halalas)),
+          minSeats: row.min_seats,
+          maxSeats: row.max_seats,
+          reportAllowancePerSeat: row.report_allowance_per_seat,
+          features: row.features,
+          active: row.active,
+          public: row.public,
+        },
+        retiredVersion: retired.rows.length === 0 ? null : retired.rows[0].version,
+      },
+    };
+  } catch (e) {
+    if (commitSent) {
+      // As in write(): the server may have committed before the failure
+      // reached us.
+      return {
+        exit: 1,
+        last:
+          `COMMIT failed (${codeOf(e) ?? "no error code"}). It is not known whether the plan version was created. ` +
+          "Look at the plans table, as the owner, before running this again (README, Creating a clinic and its owner).",
+      };
+    }
+    await client.query("ROLLBACK").catch(() => {});
+    return { exit: 1, last: `${explain(e)} ${NOTHING}` };
+  }
+}
+
+/**
+ * The retire mode: connects, prints the target line, and sets one version's
+ * active flag to false in one transaction. A version that is already retired
+ * is left alone and is not an error. Never throws: every way it can end is an
+ * Outcome.
+ * @param {pg.Client} client
+ * @param {RetireInput} input
+ * @returns {Promise<Outcome>}
+ */
+async function writeRetire(client, input) {
+  const failed = await connect(client);
+  if (failed !== null) return failed;
+
+  let commitSent = false;
+  try {
+    await client.query("BEGIN");
+    const found = await client.query("SELECT active FROM plans WHERE code = $1 AND version = $2 FOR NO KEY UPDATE", [
+      input.code,
+      input.version,
+    ]);
+    if (found.rows.length === 0) {
+      await client.query("ROLLBACK").catch(() => {});
+      return { exit: 1, last: `no plan ${JSON.stringify(input.code)} version ${input.version}. ${NOTHING}` };
+    }
+    const was = found.rows[0].active === true;
+    if (was) {
+      await client.query("UPDATE plans SET active = false WHERE code = $1 AND version = $2", [input.code, input.version]);
+    }
+
+    commitSent = true;
+    await client.query("COMMIT");
+    return {
+      exit: 0,
+      written: { plan: { code: input.code, version: Number(input.version) }, active: { old: was, new: false } },
+    };
+  } catch (e) {
+    if (commitSent) {
+      return {
+        exit: 1,
+        last:
+          `COMMIT failed (${codeOf(e) ?? "no error code"}). It is not known whether the plan version was retired. ` +
+          "Look at the plans table, as the owner, before running this again (README, Creating a clinic and its owner).",
+      };
+    }
+    await client.query("ROLLBACK").catch(() => {});
+    return { exit: 1, last: `${explain(e)} ${NOTHING}` };
+  }
+}
+
 /** @returns {Promise<number>} the exit code */
 async function main() {
   // Everything is checked before any connection is opened.
@@ -495,12 +891,28 @@ async function main() {
   if ("problem" in owner) return refuse(owner.problem);
   const { client } = owner;
 
+  // The plan-version mode shows its price in SAR before it connects, and only
+  // once everything above has passed: a refused run prints no such line.
+  if ("plan" in read) {
+    stderr.write(
+      `founder: price per seat: ${sarOf(read.plan.price)} SAR per month (${read.plan.price} halalas). ` +
+        `This creates a new version of plan ${JSON.stringify(read.plan.code)} and retires its current active version.\n`,
+    );
+  }
+
   // pg emits "error" on the client when its connection drops. With no
   // listener Node would throw that error and print it whole. Every failure
   // is reported by the call that was waiting on it instead.
   client.on("error", () => {});
 
-  const outcome = "seatLimit" in read ? await writeSeatLimit(client, read.seatLimit) : await write(client, read.input);
+  const outcome =
+    "seatLimit" in read
+      ? await writeSeatLimit(client, read.seatLimit)
+      : "plan" in read
+        ? await writePlan(client, read.plan)
+        : "retire" in read
+          ? await writeRetire(client, read.retire)
+          : await write(client, read.input);
   // The outcome is printed before the connection is closed, so a slow close
   // can't hold it back.
   if (outcome.exit === 0) stdout.write(`${JSON.stringify(outcome.written)}\n`);
