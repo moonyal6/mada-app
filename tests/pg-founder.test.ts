@@ -383,15 +383,17 @@ type Last =
   | { is: "commit failed" }
   /** Any other database error: its SQLSTATE. */
   | { is: "sqlstate"; code: string }
+  /** F24(1), a retire of a plan version that doesn't exist: `no plan "<code>" version <n>`. */
+  | { is: "no plan"; code: string; version: string }
   /** Only what every exit 1 must look like. */
   | { is: "refused" };
 
 type Want =
   | { exit: 0 }
   /** `absent`: texts stderr must not contain (amendment 5). */
-  | { exit: 1; last: Last; absent?: string[] }
-  /** `first`: texts the first stderr line must contain. `anywhere`: texts stderr must contain. */
-  | { exit: 2; first?: string[]; anywhere?: string[] };
+  | { exit: 1; last: Last; absent?: string[]; first?: string[] }
+  /** `first`: texts the first stderr line must contain. `anywhere`: texts stderr must contain. `absent`: texts stderr must not contain. */
+  | { exit: 2; first?: string[]; anywhere?: string[]; absent?: string[] };
 
 type Refusal = Exclude<Want, { exit: 0 }>;
 
@@ -493,7 +495,10 @@ function told(ran: Ran, want: Want) {
       lastContains(l.code);
     } else if (l.is === "sqlstate") {
       lastContains(l.code);
+    } else if (l.is === "no plan") {
+      lastContains(`no plan "${l.code}" version ${l.version}`);
     }
+    for (const text of want.first ?? []) check(`the first stderr line contains ${text}`, first.includes(text));
     for (const text of want.absent ?? []) check(`stderr contains ${text}`, ran.stderr.includes(text), false);
     if (l.is === "could not connect") notConnected();
     else connected();
@@ -506,6 +511,7 @@ function told(ran: Ran, want: Want) {
     );
     for (const text of want.first ?? []) check(`the first stderr line contains ${text}`, first.includes(text));
     for (const text of want.anywhere ?? []) check(`stderr contains ${text}`, ran.stderr.includes(text));
+    for (const text of want.absent ?? []) check(`stderr contains ${text}`, ran.stderr.includes(text), false);
     notConnected();
   }
   return { actual, expected, json, target: targets[0] ?? "" };
@@ -1683,6 +1689,16 @@ describe("founder script: create a clinic and its owner (#44)", () => {
     "0011_staff_events.sql",
   ];
 
+  /** The migrations before 0017, in the runner's order (#128). */
+  const BEFORE_0017 = [
+    ...BEFORE_0012,
+    "0012_seat_limit.sql",
+    "0013_seat_enforce.sql",
+    "0014_audit_events.sql",
+    "0015_audit_changes.sql",
+    "0016_audit_reads.sql",
+  ];
+
   it(
     "F19: --clinic-id --seat-limit --by sets an existing clinic's limit, prints the old and new value as one JSON line, changes nothing else, and records one event with --by as the actor, none for the same value; create and add-owner runs are unchanged, a new clinic getting 5",
     () =>
@@ -1898,6 +1914,627 @@ describe("founder script: create a clinic and its owner (#44)", () => {
         const cBefore = await readRows(c);
         await fails("F21(c)", ownerEnv(c.ownerUrl), SET_C1, { exit: 1, last: { is: "not migrated" } });
         expect(await readRows(c), "F21(c): the rows").toEqual(cBefore);
+      }),
+    MIGRATED_MS,
+  );
+
+  /* ─── #128: plan versions ────────────────────────────────────────────── */
+
+  // F22–F25 of #128 (plans with per-seat prices, created and retired by the
+  // founder script), written before the implementation, in a separate
+  // session, from the approved spec (v2, with the approval's nits N1–N5).
+  // PR 128-0 ships them with no migration and no script change, so each is
+  // red on main by design, until 128a merges. The plan modes are
+  //   --plan-code … (create a version, retiring the code's active one)
+  //   --retire-plan <code> --plan-version <n>
+  // and print one JSON line (see PlanCreated, PlanRetired).
+  //
+  // What each does on main, where founder.mjs has no plan modes and there is
+  // no `plans` table:
+  //  - F22: the first run exits 2 ("unknown option"), not 0. Every run is
+  //    judged (exit code, JSON, target line) before any read of `plans`, as
+  //    F19 and F21 do, so the first red is the exit code and never 42P01.
+  //  - F23: every refusal's first line is "unknown option…", which doesn't
+  //    contain the expected text, and the four controls exit 2, not 1.
+  //  - F24: fails with 42P01 (relation "plans" does not exist) in its own
+  //    admin setup, before the founder runs.
+  //  - F25: (a) and (b) exit 2 ("unknown option"), not 1. (c) is last and
+  //    fails with 42P01 in its own admin setup, before the founder runs.
+  //
+  // F22 compares times in SQL, as F19 does. F23 follows F20's pattern: no
+  // database, a URL whose port nothing listens on.
+
+  /** U+200F (right-to-left mark), never written as a character. */
+  const RLM = String.fromCodePoint(0x200f);
+
+  /** The first stderr line of a plan-creating run, up to the price (D18). */
+  const SAR_PREFIX = "founder: price per seat: ";
+
+  /** What a create run prints (spec: Create success JSON). */
+  type PlanShape = {
+    code: string;
+    version: number;
+    nameAr: string;
+    nameEn: string;
+    pricePerSeatHalalas: number;
+    pricePerSeatSar: string;
+    minSeats: number;
+    maxSeats: number;
+    reportAllowancePerSeat: number | null;
+    features: string[];
+    active: boolean;
+    public: boolean;
+  };
+  type PlanCreated = { plan: PlanShape; retiredVersion: number | null };
+  type PlanRetired = { plan: { code: string; version: number }; active: { old: boolean; new: boolean } };
+
+  /** Every plan version, as admin, in key order, keyed as the JSON is (without the price in SAR). */
+  const plansOf = async (db: Db) =>
+    (
+      await db.query(
+        `SELECT code, version, name_ar, name_en, price_per_seat_halalas, min_seats, max_seats,
+                report_allowance_per_seat, features, active, public, created_at::text AS created_at
+         FROM plans ORDER BY code, version`,
+      )
+    ).map((r) => ({
+      code: r.code as string,
+      version: r.version as number,
+      nameAr: r.name_ar as string,
+      nameEn: r.name_en as string,
+      pricePerSeatHalalas: r.price_per_seat_halalas as number,
+      minSeats: r.min_seats as number,
+      maxSeats: r.max_seats as number,
+      reportAllowancePerSeat: r.report_allowance_per_seat as number | null,
+      features: r.features as string[],
+      active: r.active as boolean,
+      public: r.public as boolean,
+      createdAt: r.created_at as string,
+    }));
+
+  /** The create JSON's `plan` without its SAR string, or a stored row without its time: the fields both hold. */
+  const withoutSar = (p: Omit<PlanShape, "pricePerSeatSar">) => ({
+    code: p.code,
+    version: p.version,
+    nameAr: p.nameAr,
+    nameEn: p.nameEn,
+    pricePerSeatHalalas: p.pricePerSeatHalalas,
+    minSeats: p.minSeats,
+    maxSeats: p.maxSeats,
+    reportAllowancePerSeat: p.reportAllowancePerSeat,
+    features: p.features,
+    active: p.active,
+    public: p.public,
+  });
+
+  /** `plan_subscriber_standin` rows, as text. */
+  const standinText = async (db: Db) => (await db.query(`SELECT s::text AS r FROM plan_subscriber_standin s ORDER BY 1`)).map((r) => r.r);
+
+  /** The stand-in for a later subscription (as in pg-plans.test.ts). */
+  const STANDIN_SQL = `CREATE TABLE plan_subscriber_standin(
+    clinic_id text NOT NULL REFERENCES clinics(id),
+    plan_code text NOT NULL,
+    plan_version integer NOT NULL,
+    PRIMARY KEY (clinic_id, plan_code, plan_version),
+    FOREIGN KEY (plan_code, plan_version) REFERENCES plans(code, version)
+  )`;
+
+  /** A clinic plan version written as admin, with bound parameters for what varies. */
+  const seedClinicPlan = (db: Db, version: number, active: boolean) =>
+    db.query(
+      `INSERT INTO plans(code, version, name_ar, name_en, price_per_seat_halalas, min_seats, max_seats,
+                         report_allowance_per_seat, features, active, public, created_at)
+       VALUES ('clinic', $1, 'عيادة', 'Clinic', 2000, 2, 50, NULL, ARRAY['impact_dashboard']::text[], $2, true, '2026-01-01T00:00:00.000Z')`,
+      [version, active],
+    );
+
+  /** The create mode's arguments. */
+  const planArgs = (p: {
+    code: string;
+    nameAr: string;
+    nameEn: string;
+    price: string;
+    min: string;
+    max: string;
+    allowance: string;
+    features: string;
+    isPublic: string;
+  }) => [
+    "--plan-code",
+    p.code,
+    "--name-ar",
+    p.nameAr,
+    "--name-en",
+    p.nameEn,
+    "--price-halalas",
+    p.price,
+    "--min-seats",
+    p.min,
+    "--max-seats",
+    p.max,
+    "--report-allowance",
+    p.allowance,
+    "--features",
+    p.features,
+    "--public",
+    p.isPublic,
+  ];
+
+  /** The retire mode's arguments. */
+  const retireArgs = (code: string, version: string) => ["--retire-plan", code, "--plan-version", version];
+
+  /** The first stderr line of a run. */
+  const firstLine = (ran: Ran) => (ran.stderr === "" ? "" : ran.stderr.split("\n")[0]);
+
+  /** What the first stderr line of a create run must be: the SAR line, with the price in SAR and halalas and the plan's code. */
+  const sarLineOf = (ran: Ran, sar: string, halalas: string, code: string) => {
+    const line = firstLine(ran);
+    return {
+      "starts with the SAR prefix": line.startsWith(SAR_PREFIX),
+      [`has ${sar} SAR`]: line.includes(`${sar} SAR`),
+      [`has ${halalas} halalas`]: line.includes(`${halalas} halalas`),
+      [`has "${code}"`]: line.includes(`"${code}"`),
+    };
+  };
+  const sarLineWanted = (sar: string, halalas: string, code: string) => ({
+    "starts with the SAR prefix": true,
+    [`has ${sar} SAR`]: true,
+    [`has ${halalas} halalas`]: true,
+    [`has "${code}"`]: true,
+  });
+
+  it(
+    "F22: --plan-code creates a plan version, prints the price in SAR first and the stored version as one JSON line, retires the code's active version, and changes no other table",
+    () =>
+      withMigratedDb("f22", async ({ db }) => {
+        // Done-when "the founder can create versions of the three tiers".
+        // On main the first run exits 2 ("unknown option"), not 0.
+        const env = ownerEnv(db.ownerUrl);
+        const rows0 = await readRows(db);
+        const events0 = await eventsOf(db);
+
+        /**
+         * One create run, judged first (exit 0, one JSON line, one target
+         * line, the SAR line first); only then does anything read `plans`.
+         */
+        const creates = async (tag: string, args: string[], sar: string, halalas: string, code: string) => {
+          const t0 = await dbClock(db);
+          const ran = await start(args, env);
+          const t1 = await dbClock(db);
+          const { json } = judgeSuccess(tag, ran);
+          expect(sarLineOf(ran, sar, halalas, code), `${tag}: the first stderr line: ${firstLine(ran)}`).toEqual(sarLineWanted(sar, halalas, code));
+          return { out: json as unknown as PlanCreated, t0, t1 };
+        };
+
+        /** The stored row of `out`'s plan, which must be what `want` says and what the JSON printed. */
+        const stored = async (tag: string, c: { out: PlanCreated; t0: string; t1: string }, want: PlanShape) => {
+          expect(c.out, `${tag}: the JSON on stdout`).toEqual({ plan: want, retiredVersion: tag === "F22(d)" ? 1 : null });
+          const row = (await plansOf(db)).find((r) => r.code === want.code && r.version === want.version);
+          expect(row, `${tag}: the stored row`).toBeDefined();
+          expect(row && withoutSar(row), `${tag}: the stored row, as the JSON prints it`).toEqual(withoutSar(want));
+          const [within] = await db.query(`SELECT $1::timestamptz BETWEEN $2::timestamptz AND $3::timestamptz AS "in"`, [
+            row?.createdAt,
+            c.t0,
+            c.t1,
+          ]);
+          expect(within.in, `${tag}: created_at ${row?.createdAt} lies in [${c.t0}, ${c.t1}]`).toBe(true);
+        };
+
+        // (a) Individual, with a format character and spaces around the names.
+        const a = await creates(
+          "F22(a)",
+          planArgs({
+            code: "individual",
+            nameAr: `  ${RLM}خطة فردية  `,
+            nameEn: "  Individual  ",
+            price: "12345",
+            min: "1",
+            max: "1",
+            allowance: "30",
+            features: "none",
+            isPublic: "yes",
+          }),
+          "123.45",
+          "12345",
+          "individual",
+        );
+        await stored("F22(a)", a, {
+          code: "individual",
+          version: 1,
+          nameAr: "خطة فردية",
+          nameEn: "Individual",
+          pricePerSeatHalalas: 12345,
+          pricePerSeatSar: "123.45",
+          minSeats: 1,
+          maxSeats: 1,
+          reportAllowancePerSeat: 30,
+          features: [],
+          active: true,
+          public: true,
+        });
+
+        // (b) Clinic: unlimited allowance is NULL.
+        const clinicArgs = (price: string) =>
+          planArgs({
+            code: "clinic",
+            nameAr: "خطة العيادة",
+            nameEn: "Clinic",
+            price,
+            min: "2",
+            max: "50",
+            allowance: "unlimited",
+            features: "impact_dashboard",
+            isPublic: "yes",
+          });
+        const clinicShape = (version: number, price: number, sar: string): PlanShape => ({
+          code: "clinic",
+          version,
+          nameAr: "خطة العيادة",
+          nameEn: "Clinic",
+          pricePerSeatHalalas: price,
+          pricePerSeatSar: sar,
+          minSeats: 2,
+          maxSeats: 50,
+          reportAllowancePerSeat: null,
+          features: ["impact_dashboard"],
+          active: true,
+          public: true,
+        });
+        const b = await creates("F22(b)", clinicArgs("100"), "1.00", "100", "clinic");
+        await stored("F22(b)", b, clinicShape(1, 100, "1.00"));
+
+        // (c) Enterprise, not public.
+        const c = await creates(
+          "F22(c)",
+          planArgs({
+            code: "enterprise",
+            nameAr: "خطة المؤسسات",
+            nameEn: "Enterprise",
+            price: "1",
+            min: "1",
+            max: "9999",
+            allowance: "unlimited",
+            features: "impact_dashboard",
+            isPublic: "no",
+          }),
+          "0.01",
+          "1",
+          "enterprise",
+        );
+        await stored("F22(c)", c, {
+          code: "enterprise",
+          version: 1,
+          nameAr: "خطة المؤسسات",
+          nameEn: "Enterprise",
+          pricePerSeatHalalas: 1,
+          pricePerSeatSar: "0.01",
+          minSeats: 1,
+          maxSeats: 9999,
+          reportAllowancePerSeat: null,
+          features: ["impact_dashboard"],
+          active: true,
+          public: false,
+        });
+
+        // (d) Clinic again at a new price: version 2, version 1 retired and otherwise unchanged.
+        const before = await plansOf(db);
+        const d = await creates("F22(d)", clinicArgs("120"), "1.20", "120", "clinic");
+        await stored("F22(d)", d, clinicShape(2, 120, "1.20"));
+        const after = await plansOf(db);
+        expect(
+          after.filter((r) => !(r.code === "clinic" && r.version === 2)),
+          "F22(d): every earlier row, with clinic v1 retired and nothing else changed",
+        ).toEqual(before.map((r) => (r.code === "clinic" && r.version === 1 ? { ...r, active: false } : r)));
+        expect(
+          after.map((r) => `${r.code} v${r.version} ${r.active}`),
+          "F22(d): which versions are active",
+        ).toEqual(["clinic v1 false", "clinic v2 true", "enterprise v1 true", "individual v1 true"]);
+
+        // (f) mada_app reads all four rows.
+        expect(
+          (await runOn(db.url, `SELECT p::text AS r FROM plans p ORDER BY code, version`)).map((r) => r.r),
+          `F22(f): SELECT as ${APP_ROLE}`,
+        ).toEqual((await db.query(`SELECT p::text AS r FROM plans p ORDER BY code, version`)).map((r) => r.r));
+
+        // (g) No other table changed.
+        expect(await readRows(db), "F22(g): clinics, staff and memberships").toEqual(rows0);
+        expect(await eventsOf(db), "F22(g): seat_limit_events").toEqual(events0);
+      }),
+    MIGRATED_MS,
+  );
+
+  it(
+    "F23: a plan run with a missing or foreign option, a bad code, name, price, seat count, allowance, feature list, visibility or version, a tier or dashboard rule broken, or an option given twice exits 2 naming the option before any connection is tried, and valid ones print the SAR line and fail to connect",
+    async () => {
+      // 72 cases, F20's pattern: nothing listens on the URL's port, so exit
+      // 2 rather than 1 proves no connection was tried, and the four
+      // controls prove the port really refuses. Options are checked in the
+      // spec table's order, so --min-seats comes before --max-seats (N3).
+      // No refusal prints the SAR line; each control that creates does,
+      // first.
+      // On main every refusal's first line is "unknown option…", which
+      // doesn't contain the expected text, and the controls exit 2, not 1.
+      const port = await freePort();
+      const env = { DATABASE_OWNER_URL: `postgres://founder:${SECRET}@127.0.0.1:${port}/nodb` };
+
+      const IND = planArgs({ code: "individual", nameAr: "ع", nameEn: "X", price: "100", min: "1", max: "1", allowance: "30", features: "none", isPublic: "yes" });
+      const CLI = planArgs({ code: "clinic", nameAr: "ع", nameEn: "X", price: "100", min: "2", max: "5", allowance: "unlimited", features: "impact_dashboard", isPublic: "yes" });
+      const ENT = planArgs({ code: "enterprise", nameAr: "ع", nameEn: "X", price: "100", min: "1", max: "9999", allowance: "unlimited", features: "none", isPublic: "no" });
+      const RET = retireArgs("clinic", "1");
+
+      /** `args` with `name`'s value replaced. */
+      const set = (args: string[], name: string, value: string) => {
+        const i = args.indexOf(name);
+        if (i < 0) throw new Error(`fixture: no ${name} in ${JSON.stringify(args)}`);
+        return args.map((a, j) => (j === i + 1 ? value : a));
+      };
+      /** `args` without `name` and its value. */
+      const drop = (args: string[], name: string) => {
+        const i = args.indexOf(name);
+        if (i < 0) throw new Error(`fixture: no ${name} in ${JSON.stringify(args)}`);
+        return args.filter((_, j) => j !== i && j !== i + 1);
+      };
+
+      const cases: { label: string; args: string[]; want: Want }[] = [];
+      const refused = (label: string, args: string[], first: string) =>
+        cases.push({ label, args, want: { exit: 2, first: [first], absent: [SAR_PREFIX] } });
+
+      // Missing (11).
+      for (const name of ["--plan-code", "--name-ar", "--name-en", "--price-halalas", "--min-seats", "--max-seats", "--report-allowance", "--features", "--public"]) {
+        refused(`missing ${name}`, drop(CLI, name), "--plan-code");
+      }
+      refused("retire with only --retire-plan", ["--retire-plan", "clinic"], "--retire-plan");
+      refused("retire with only --plan-version", ["--plan-version", "1"], "--retire-plan");
+
+      // Mixed (8).
+      refused("create plus --clinic-name", [...CLI, "--clinic-name", "x"], "--plan-code");
+      refused("create plus --seat-limit", [...CLI, "--seat-limit", "5"], "--plan-code");
+      refused("create plus --by", [...CLI, "--by", "x"], "--plan-code");
+      refused("create plus --retire-plan", [...CLI, "--retire-plan", "clinic"], "--retire-plan");
+      refused("create plus --plan-version", [...CLI, "--plan-version", "1"], "--retire-plan");
+      refused("retire plus --plan-code", [...RET, "--plan-code", "clinic"], "--retire-plan");
+      refused("retire plus --clinic-id", [...RET, "--clinic-id", "c1"], "--retire-plan");
+      refused("retire plus --price-halalas", [...RET, "--price-halalas", "100"], "--retire-plan");
+
+      // Code (4).
+      for (const code of ["Clinic", "pro", ""]) refused(`--plan-code ${JSON.stringify(code)}`, set(IND, "--plan-code", code), "--plan-code");
+      refused("--retire-plan x", retireArgs("x", "1"), "--retire-plan");
+
+      // Price (12).
+      for (const price of ["10.50", "1.5", "0", "+5", "05", "1e3", "٥", " 5", "1000000000", "abc", ""]) {
+        refused(`--price-halalas ${JSON.stringify(price)}`, set(IND, "--price-halalas", price), "--price-halalas");
+      }
+      refused("--price-halalas=-1", [...drop(IND, "--price-halalas"), "--price-halalas=-1"], "--price-halalas");
+
+      // Seats (5).
+      refused("--min-seats 0", set(CLI, "--min-seats", "0"), "--min-seats");
+      refused("--max-seats 0", set(CLI, "--max-seats", "0"), "--max-seats");
+      refused("--max-seats 10000", set(CLI, "--max-seats", "10000"), "--max-seats");
+      refused("--min-seats 10000 --max-seats 10000", set(set(CLI, "--min-seats", "10000"), "--max-seats", "10000"), "--min-seats");
+      refused("--min-seats 5 --max-seats 3", set(set(CLI, "--min-seats", "5"), "--max-seats", "3"), "--max-seats");
+
+      // Allowance (6).
+      for (const allowance of ["0", "1.5", "Unlimited", "", "1000000"]) {
+        refused(`--report-allowance ${JSON.stringify(allowance)}`, set(IND, "--report-allowance", allowance), "--report-allowance");
+      }
+      refused("--report-allowance=-1", [...drop(IND, "--report-allowance"), "--report-allowance=-1"], "--report-allowance");
+
+      // Features (7).
+      for (const features of ["Impact_dashboard", "impact_dashboard,impact_dashboard", "x", "", "impact_dashboard,"]) {
+        refused(`--features ${JSON.stringify(features)}`, set(CLI, "--features", features), "--features");
+      }
+      refused("clinic with --features none (the dashboard is missing)", set(CLI, "--features", "none"), "--features");
+      refused("individual with --features impact_dashboard (the dashboard is refused)", set(IND, "--features", "impact_dashboard"), "--features");
+
+      // Public (3).
+      for (const isPublic of ["true", "YES", ""]) refused(`--public ${JSON.stringify(isPublic)}`, set(IND, "--public", isPublic), "--public");
+
+      // Tier (5).
+      refused("individual with --max-seats 2", set(IND, "--max-seats", "2"), "--plan-code");
+      refused("individual with --report-allowance unlimited", set(IND, "--report-allowance", "unlimited"), "--plan-code");
+      refused("clinic with --min-seats 1", set(CLI, "--min-seats", "1"), "--plan-code");
+      refused("clinic with --report-allowance 10", set(CLI, "--report-allowance", "10"), "--plan-code");
+      refused("enterprise with --public yes", set(ENT, "--public", "yes"), "--plan-code");
+
+      // Names (3).
+      refused('--name-ar ""', set(IND, "--name-ar", ""), "--name-ar");
+      refused("--name-ar U+200F only", set(IND, "--name-ar", RLM), "--name-ar");
+      refused("--name-en with a newline", set(IND, "--name-en", "a\nb"), "--name-en");
+
+      // Given twice (1).
+      refused("--price-halalas twice", [...IND, "--price-halalas", "200"], "--price-halalas");
+
+      // Retire version (3).
+      for (const version of ["0", "1.0", "1000000000"]) refused(`--plan-version ${version}`, retireArgs("clinic", version), "--plan-version");
+
+      // Controls (4): valid input reaches the connection attempt, which is
+      // refused. The line names neither the host nor the port.
+      const refusedConnection = (first?: string[], absent: string[] = []): Want => ({
+        exit: 1,
+        last: { is: "could not connect", code: "ECONNREFUSED" },
+        absent: ["127.0.0.1", String(port), ...absent],
+        ...(first === undefined ? {} : { first }),
+      });
+      for (const [label, args] of [
+        ["individual", IND],
+        ["clinic", CLI],
+        ["enterprise", ENT],
+      ] as const) {
+        cases.push({ label: `control: the ${label} base`, args, want: refusedConnection([SAR_PREFIX, "1.00 SAR"]) });
+      }
+      cases.push({ label: "control: the retire base", args: RET, want: refusedConnection(undefined, [SAR_PREFIX]) });
+
+      expect(cases.length, "fixture: the number of F23 cases").toBe(72);
+
+      const all = tally();
+      for (const c of cases) all.add(c.label, await start(c.args, env), c.want);
+      all.settle("F23");
+    },
+    NO_SERVER_MS,
+  );
+
+  it(
+    "F24: --retire-plan --plan-version sets only that version's active flag to false: an unknown version exits 1, and retiring twice, or a version that is already retired, exits 0 and changes nothing",
+    () =>
+      withMigratedDb("f24", async ({ db }) => {
+        // On main the admin setup fails: 42P01, relation "plans" does not exist.
+        // Clinic v1 (active) and v2 (retired) are written as admin, with a
+        // stand-in subscriber on v1. Steps in this order; each run is
+        // judged first, then the rows are read.
+        await seedClinicPlan(db, 1, true);
+        await seedClinicPlan(db, 2, false);
+        await db.query(STANDIN_SQL);
+        await db.query(`INSERT INTO plan_subscriber_standin(clinic_id, plan_code, plan_version) VALUES ('c1', 'clinic', 1)`);
+        const env = ownerEnv(db.ownerUrl);
+        const start0 = await plansOf(db);
+        const standin0 = await standinText(db);
+
+        // (1) A version that doesn't exist: the first step, so a run that ignores --plan-version exits 0.
+        await fails("F24(1)", env, retireArgs("clinic", "9"), { exit: 1, last: { is: "no plan", code: "clinic", version: "9" } });
+        expect({ plans: await plansOf(db), standin: await standinText(db) }, "F24(1): nothing was written").toEqual({
+          plans: start0,
+          standin: standin0,
+        });
+
+        // (2) Retire v1.
+        const two = judgeSuccess("F24(2)", await start(retireArgs("clinic", "1"), env));
+        expect(two.json as unknown as PlanRetired, "F24(2): the JSON on stdout").toEqual({
+          plan: { code: "clinic", version: 1 },
+          active: { old: true, new: false },
+        });
+        const retired = start0.map((r) => (r.version === 1 ? { ...r, active: false } : r));
+        expect({ plans: await plansOf(db), standin: await standinText(db) }, "F24(2): only v1's active changed").toEqual({
+          plans: retired,
+          standin: standin0,
+        });
+
+        // (3) Retire v1 again.
+        const three = judgeSuccess("F24(3)", await start(retireArgs("clinic", "1"), env));
+        expect(three.json as unknown as PlanRetired, "F24(3): the JSON on stdout").toEqual({
+          plan: { code: "clinic", version: 1 },
+          active: { old: false, new: false },
+        });
+        expect({ plans: await plansOf(db), standin: await standinText(db) }, "F24(3): nothing changed").toEqual({
+          plans: retired,
+          standin: standin0,
+        });
+
+        // (4) Retire v2, which is already inactive.
+        const four = judgeSuccess("F24(4)", await start(retireArgs("clinic", "2"), env));
+        expect(four.json as unknown as PlanRetired, "F24(4): the JSON on stdout").toEqual({
+          plan: { code: "clinic", version: 2 },
+          active: { old: false, new: false },
+        });
+        expect({ plans: await plansOf(db), standin: await standinText(db) }, "F24(4): nothing changed").toEqual({
+          plans: retired,
+          standin: standin0,
+        });
+      }),
+    MIGRATED_MS,
+  );
+
+  it(
+    "F25: both plan modes exit 1 and write nothing for the app role's URL and on a database without 0017, saying which, and two creates started together both succeed, one after the other",
+    () =>
+      withMigratedDb("f25", async ({ db, defer }) => {
+        // Each run is judged first (exit 1, the last line, the target line);
+        // only then is SQL read. Steps in this order: (a), (b), (c).
+        // On main (a) and (b) exit 2 ("unknown option"), not 1. (c) fails
+        // last, with 42P01 in its admin setup, before the founder runs.
+        const CLINIC_RUN = (price: string) =>
+          planArgs({
+            code: "clinic",
+            nameAr: "خطة العيادة",
+            nameEn: "Clinic",
+            price,
+            min: "2",
+            max: "50",
+            allowance: "unlimited",
+            features: "impact_dashboard",
+            isPublic: "yes",
+          });
+
+        // (a) The app role's URL: permission denied, naming the role.
+        const before = await readRows(db);
+        const createTarget = await fails("F25(a) create", ownerEnv(db.url), CLINIC_RUN("100"), { exit: 1, last: { is: "permission denied" } });
+        expect(createTarget, "F25(a) create: the target line names the role").toContain(APP_ROLE);
+        const retireTarget = await fails("F25(a) retire", ownerEnv(db.url), retireArgs("clinic", "1"), {
+          exit: 1,
+          last: { is: "permission denied" },
+        });
+        expect(retireTarget, "F25(a) retire: the target line names the role").toContain(APP_ROLE);
+        expect(
+          { rows: await readRows(db), plans: await plansOf(db) },
+          "F25(a): nothing was written (the database held no plan)",
+        ).toEqual({ rows: before, plans: [] });
+
+        // (b) 0001–0016 applied as admin: no `plans`.
+        const noPlans = await freshDb(defer);
+        await applyAll(noPlans.ownerUrl, BEFORE_0017);
+        const noPlansBefore = await readRows(noPlans);
+        await fails("F25(b) create", ownerEnv(noPlans.ownerUrl), CLINIC_RUN("100"), { exit: 1, last: { is: "not migrated" } });
+        await fails("F25(b) retire", ownerEnv(noPlans.ownerUrl), retireArgs("clinic", "1"), { exit: 1, last: { is: "not migrated" } });
+        expect(await readRows(noPlans), "F25(b): the rows").toEqual(noPlansBefore);
+
+        // (c) Two creates started while the admin holds ACCESS EXCLUSIVE on
+        // plans: both wait on the lock, and once it is released they take
+        // turns.
+        await seedClinicPlan(db, 1, true);
+        const holder = new pg.Client({ connectionString: db.ownerUrl });
+        await holder.connect();
+        let held = false;
+        const env = ownerEnv(db.ownerUrl);
+        let runs: Promise<Ran>[] = [];
+        try {
+          await holder.query("BEGIN");
+          await holder.query("LOCK TABLE plans IN ACCESS EXCLUSIVE MODE");
+          held = true;
+          runs = [start(CLINIC_RUN("100"), env), start(CLINIC_RUN("200"), env)];
+
+          // Wait, as admin on another connection, until both backends wait on a lock.
+          const waiting = async () =>
+            Number(
+              (
+                await db.query(
+                  `SELECT count(*) AS n FROM pg_stat_activity
+                   WHERE datname = $1 AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`,
+                  [db.name],
+                )
+              )[0].n,
+            );
+          const deadline = Date.now() + 20_000;
+          let seen = await waiting();
+          while (seen < 2 && Date.now() < deadline) {
+            await sleep(50);
+            seen = await waiting();
+          }
+          expect(seen, "F25(c): backends waiting on a lock while the admin holds ACCESS EXCLUSIVE on plans").toBe(2);
+          await holder.query("COMMIT");
+          held = false;
+        } finally {
+          if (held) await holder.query("ROLLBACK").catch(() => {});
+          await holder.end();
+        }
+
+        const ran = await Promise.all(runs);
+        const outs = ran.map((r, i) => judgeSuccess(`F25(c) run ${i + 1}`, r).json as unknown as PlanCreated);
+        const stored = await plansOf(db);
+        expect(
+          { versions: stored.map((r) => r.version), active: stored.filter((r) => r.active).length },
+          "F25(c): the versions stored, and how many are active",
+        ).toEqual({ versions: [1, 2, 3], active: 1 });
+        expect(
+          outs.map((o) => o.plan.version).sort(),
+          "F25(c): the versions the two runs printed",
+        ).toEqual([2, 3]);
+        for (const [i, o] of outs.entries()) {
+          const row = stored.find((r) => r.version === o.plan.version);
+          // The JSON is the row as inserted (active); the later run retires the earlier version.
+          expect(o.plan.active, `F25(c) run ${i + 1}: its JSON says active`).toBe(true);
+          expect({ plan: row && withoutSar(row), retiredVersion: o.retiredVersion }, `F25(c) run ${i + 1}: its JSON and its row`).toEqual({
+            plan: { ...withoutSar(o.plan), active: o.plan.version === 3 },
+            retiredVersion: o.plan.version - 1,
+          });
+        }
       }),
     MIGRATED_MS,
   );

@@ -641,6 +641,10 @@ describe("row-level security (#10)", () => {
             // change or delete one. Red on main until 113a merges, by
             // design.
             "public.audit_events": "INSERT,SELECT",
+            // 0017_plans.sql (#128, PR 128-0): the app role reads the plan
+            // versions (a global table) and never writes them. Red on main
+            // until 128a merges, by design.
+            "public.plans": "SELECT",
           },
           "column grants": [],
           "schema grants": { public: "USAGE" },

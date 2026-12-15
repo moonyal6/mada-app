@@ -100,6 +100,14 @@ import {
 // that index; no table, column or key changes. Red on main until 113a
 // merges, by design: on main the index is missing and the ledger stops at
 // 0015.
+//
+// For #128 (PR 128-0, tests only) its constants gain what 0017_plans.sql
+// builds: `plans`, the global table of plan versions, with a composite
+// primary key (code, version), a unique index on (code) for the one active
+// version per code, no foreign key and no other index. The ledger gains
+// 0017. FOREIGN_KEYS and INDEXES are unchanged. Red on main until 128a
+// merges, by design: on main there is no `plans` and the ledger stops at
+// 0016.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -334,6 +342,21 @@ const TABLES: Record<string, Record<string, Col>> = {
     session_id: nullableText,
     at: tz,
   },
+  // #128 (PR 128-0): 0017_plans.sql. A global table: no clinic_id, no RLS.
+  plans: {
+    code: text(),
+    version: int(),
+    name_ar: text(),
+    name_en: text(),
+    price_per_seat_halalas: int(),
+    min_seats: int(),
+    max_seats: int(),
+    report_allowance_per_seat: nullableInt,
+    features: { type: "text[]", notNull: true },
+    active: { type: "boolean", notNull: true },
+    public: { type: "boolean", notNull: true },
+    created_at: tz,
+  },
 };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
@@ -346,6 +369,8 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   staff_events: ["id"],
   seat_limit_events: ["id"],
   audit_events: ["id"],
+  // #128 (PR 128-0).
+  plans: ["code", "version"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -430,9 +455,11 @@ const UNIQUE = [
   "staff(email)",
   "memberships(staff_id)",
   "auth_sessions(token_hash)",
+  // #128 (PR 128-0): the partial unique index plans_one_active_per_code.
+  "plans(code)",
 ].sort();
 
-/** The sixteen migrations, in the order the runner applies them. */
+/** The seventeen migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -450,6 +477,8 @@ const LEDGER = [
   "0014_audit_events.sql",
   "0015_audit_changes.sql",
   "0016_audit_reads.sql",
+  // #128 (PR 128-0): red on main until 128a merges, by design.
+  "0017_plans.sql",
 ];
 
 /**
@@ -689,15 +718,15 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly sixteen migrations, 0001_init.sql,
+        // choice, but it holds exactly seventeen migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
         // 0009_invoice_amounts.sql (#26), 0010_reactivate_staff.sql (#69),
         // 0011_staff_events.sql (#70), 0012_seat_limit.sql (#109),
         // 0013_seat_enforce.sql (#110), 0014_audit_events.sql (#111),
-        // 0015_audit_changes.sql (#112) and 0016_audit_reads.sql (#113), one
-        // row each.
+        // 0015_audit_changes.sql (#112), 0016_audit_reads.sql (#113) and
+        // 0017_plans.sql (#128), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
