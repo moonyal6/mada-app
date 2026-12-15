@@ -962,6 +962,9 @@ describe("a seat limit per clinic (#109)", () => {
           "non-internal triggers on clinics": [
             { tgname: "clinics_seat_limit_changed", tgenabled: "O", proname: "seat_limit_record" },
             { tgname: "clinics_seat_limit_inserted", tgenabled: "O", proname: "seat_limit_record" },
+            // 0018_subscriptions.sql (#129, PR 129-0): red on main until
+            // 129a merges, by design.
+            { tgname: "clinics_subscription_created", tgenabled: "O", proname: "subscription_create_default" },
           ],
           seat_limit_record: {
             prosecdef: false,

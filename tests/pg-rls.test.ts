@@ -645,6 +645,11 @@ describe("row-level security (#10)", () => {
             // versions (a global table) and never writes them. Red on main
             // until 128a merges, by design.
             "public.plans": "SELECT",
+            // 0018_subscriptions.sql (#129, PR 129-0): the app role reads
+            // its clinic's subscription and never writes it; it has no
+            // privilege on subscription_events. Red on main until 129a
+            // merges, by design.
+            "public.subscriptions": "SELECT",
           },
           "column grants": [],
           "schema grants": { public: "USAGE" },
