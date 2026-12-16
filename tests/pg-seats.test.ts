@@ -74,6 +74,15 @@ import {
 // step (8b) says no function mada_app may execute writes clinics or
 // seat_limit_events. On main (8) gives [], so SL4 is red until 110a merges.
 //
+// #130 (PR 130-0) edits this file too, on purpose, each place marked "#130":
+// SL3 gains the clinics_seat_limit_guard trigger and SL4 (10) expects the guard
+// to refuse mada_app's update until the owner disables it; SL7 is rewritten for
+// a limit that moves only with the subscription's seats, with its source; SL8
+// (b) names `source` in every insert. These are red on main until 130a merges,
+// by design. The `setLimit` helper (used by SL5 (6) and (7) and by SE1–SE9)
+// becomes a dual write, and SE6's NULL-limit case disables every user trigger:
+// both are GREEN on main and on 130a.
+//
 // In SE1–SE10 the step that is red on main has its own `expect`, before the
 // test goes on. "Refused" over HTTP is 409 {"error":"seat_limit_reached"}
 // with no-store. "Seats" is `seats` from own1's GET /api/staff. A "direct
@@ -596,8 +605,30 @@ async function tablesText(db: Db, tables: string[]): Promise<Record<string, stri
 const activeIn = async (db: Db, clinic: string) =>
   (await db.query(`SELECT count(*)::int AS n FROM memberships WHERE clinic_id = $1 AND deactivated_at IS NULL`, [clinic]))[0].n as number;
 
-/** As admin, sets a clinic's seat limit. */
-const setLimit = (db: Db, clinic: string, limit: number) => db.query(`UPDATE clinics SET seat_limit = $2 WHERE id = $1`, [clinic, limit]);
+/**
+ * As admin, sets a clinic's seat limit, edited for #130 (PR 130-0) as a dual
+ * write in one transaction: the cause `founder`, `UPDATE subscriptions SET
+ * seats`, then `UPDATE clinics SET seat_limit`. On main the second write does
+ * the work. From 130a the first one moves the limit and the second is a
+ * no-op that passes the guard (its WHEN is false). GREEN on main and on
+ * 130a, by design.
+ */
+async function setLimit(db: Db, clinic: string, limit: number): Promise<void> {
+  const client = new pg.Client({ connectionString: db.ownerUrl });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT set_config('mada.subscription_cause', 'founder', true)`);
+    await client.query(`UPDATE subscriptions SET seats = $2, reason = 'اختبار' WHERE clinic_id = $1`, [clinic, limit]);
+    await client.query(`UPDATE clinics SET seat_limit = $2 WHERE id = $1`, [clinic, limit]);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    await client.end();
+  }
+}
 
 /** Every staff_events row, as admin, in id order. */
 const staffEventsOf = (db: Db) => db.query(`SELECT clinic_id, staff_id, kind, actor_id FROM staff_events ORDER BY id`);
@@ -961,6 +992,9 @@ describe("a seat limit per clinic (#109)", () => {
           events: [event("c1", null, STARTING_LIMIT, MIGRATION, admin)],
           "non-internal triggers on clinics": [
             { tgname: "clinics_seat_limit_changed", tgenabled: "O", proname: "seat_limit_record" },
+            // 0019_seat_limit_follows_subscription.sql (#130, PR 130-0): red
+            // on main until 130a merges, by design.
+            { tgname: "clinics_seat_limit_guard", tgenabled: "O", proname: "seat_limit_guard" },
             { tgname: "clinics_seat_limit_inserted", tgenabled: "O", proname: "seat_limit_record" },
             // 0018_subscriptions.sql (#129, PR 129-0): red on main until
             // 129a merges, by design.
@@ -984,7 +1018,7 @@ describe("a seat limit per clinic (#109)", () => {
   );
 
   it(
-    "SL4: mada_app can read the limit but can't update it (with or without a clinic context or the setting), insert a clinic, alter the column or disable a trigger, and may execute no function that names seat_limit except staff_add and staff_reactivate, and none that writes clinics or seat_limit_events; with the grants added on a copy the same update succeeds and is recorded",
+    "SL4: mada_app can read the limit but can't update it (with or without a clinic context or the setting), insert a clinic, alter the column or disable a trigger, and may execute no function that names seat_limit except staff_add and staff_reactivate, and none that writes clinics or seat_limit_events; with the grants added on a copy the same update is refused by the seat-limit guard, and succeeds and is recorded with the source owner only when the owner disables it",
     () =>
       withCleanup(async (defer) => {
         // Done-when "the app role can't change the limit" (D1). R4 (not
@@ -1080,18 +1114,35 @@ describe("a seat limit per clinic (#109)", () => {
           "(9) seat_limit_events": eventsBefore,
         });
 
-        // (10) Control, on the same copy: with the grants, (2) succeeds and
-        // is recorded, so the refusal above can fail.
+        // (10) Control, on the same copy, edited for #130 (PR 130-0): with the
+        // grants, (2) is refused by the guard on seat_limit (55000, nothing
+        // changed). Only with that trigger disabled by the owner, and the
+        // cause `owner` set in the mada_app transaction, does it succeed and
+        // get recorded with that source, so the refusal above can fail. Red
+        // on main until 130a merges, by design: on main the grants alone let
+        // (2) through.
         await db.query(`GRANT UPDATE (seat_limit) ON clinics TO mada_app`);
         await db.query(`GRANT INSERT ON seat_limit_events TO mada_app`);
-        const granted = await asApp(db, "c1", [UPDATE_C1]);
+        expect(await asApp(db, "c1", [UPDATE_C1]), "(10) (2) with the grants: refused by the guard").toMatchObject({ code: "55000" });
         expect(
-          { "(2) again": granted, "c1's seat_limit": await c1Limit(), "the last event": (await eventsOf(db)).at(-1) ?? null },
-          "(10) control: (2) with UPDATE (seat_limit) on clinics and INSERT on seat_limit_events granted",
+          { "c1's seat_limit": await c1Limit(), "seat_limit_events": await tableText(db, "seat_limit_events") },
+          "(10) after the refused update",
+        ).toEqual({ "c1's seat_limit": limitBefore, seat_limit_events: eventsBefore });
+        await db.query(`ALTER TABLE clinics DISABLE TRIGGER clinics_seat_limit_guard`);
+        const granted = await asApp(db, "c1", [`SELECT set_config('mada.subscription_cause', 'owner', true)`, UPDATE_C1]);
+        expect(
+          {
+            "(2) again": granted,
+            "c1's seat_limit": await c1Limit(),
+            "the last event": (await eventsOf(db)).at(-1) ?? null,
+            "its source": (await db.query(`SELECT source FROM seat_limit_events ORDER BY id DESC LIMIT 1`)).map((r) => r.source),
+          },
+          "(10) control: (2) with the guard disabled and the cause owner",
         ).toEqual({
           "(2) again": { rows: [] },
           "c1's seat_limit": [{ seat_limit: 99 }],
           "the last event": event("c1", STARTING_LIMIT, 99, "mada_app", "mada_app"),
+          "its source": ["owner"],
         });
       }),
     ONE_SERVER_MS,
@@ -1144,11 +1195,11 @@ describe("a seat limit per clinic (#109)", () => {
         );
         s.note("(5) own1: GET /api/staff", seatsOf(await listStaff(server, own1)), SEATS(5, STARTING_LIMIT));
 
-        await db.query(`UPDATE clinics SET seat_limit = 9 WHERE id = 'c2'`);
+        await setLimit(db, "c2", 9);
         s.note("(6) after admin sets c2's limit to 9: own2 GET /api/staff", seatsOf(await listStaff(server, own2)), SEATS(2, 9));
         s.note("(6) own1: GET /api/staff", seatsOf(await listStaff(server, own1)), SEATS(5, STARTING_LIMIT));
 
-        await db.query(`UPDATE clinics SET seat_limit = 2 WHERE id = 'c1'`);
+        await setLimit(db, "c1", 2);
         s.note("(7) after admin sets c1's limit to 2: own1 GET /api/staff (not capped)", seatsOf(await listStaff(server, own1)), SEATS(5, 2));
 
         s.note("(8) th1b: GET /api/staff", shape(await listStaff(server, th1b)), FORBIDDEN);
@@ -1195,60 +1246,64 @@ describe("a seat limit per clinic (#109)", () => {
   );
 
   it(
-    "SL7: every change of a clinic's limit is recorded by any path, with the role or the transaction's mada.seat_limit_by as actor, the setting doesn't outlive its transaction, a same-value or name-only update records nothing, and each new clinic is recorded",
+    "SL7: every change of a clinic's limit is recorded with its source, by the subscription's change: a direct update is refused, the role or the transaction's mada.seat_limit_by is the actor, the setting doesn't outlive its transaction, a same-value or name-only update records nothing, and each new clinic is recorded",
     () =>
       withCleanup(async (defer) => {
-        // Done-when "every change recorded" (D4, D5). A template copy, no
-        // server. As admin, on one held connection.
-        // On main (a), the UPDATE of seat_limit, fails 42703.
+        // Done-when "every change recorded" (D4, D5), rewritten for #130 (PR
+        // 130-0): from 130a the limit changes only with the subscription's
+        // seats. A template copy, no server. As admin, on one held
+        // connection. Red on main until 130a merges, by design: on main (a)
+        // succeeds, not 55000.
         const db = await templateCopy(defer, "sl7");
         const client = new pg.Client({ connectionString: db.ownerUrl });
         await client.connect();
         defer(() => client.end());
         const R = (await client.query(`SELECT session_user AS r`)).rows[0].r as string;
-        const run = (sql: string) => pgError(() => client.query(sql));
+        const run = (sql: string, params?: unknown[]) => pgError(() => client.query(sql, params));
+        const withSource = () =>
+          db.query(`SELECT clinic_id, old_limit, new_limit, actor, db_role, source FROM seat_limit_events ORDER BY id`);
 
-        // (a)
-        const t0 = await dbClock(db);
-        expect(await run(`UPDATE clinics SET seat_limit = 7 WHERE id = 'c1'`), "(a) UPDATE clinics SET seat_limit = 7").toBeNull();
-        const t1 = await dbClock(db);
+        // (a) A direct update is refused by the guard.
+        expect(
+          (await run(`UPDATE clinics SET seat_limit = 7 WHERE id = 'c1'`))?.code ?? "ok",
+          "(a) UPDATE clinics SET seat_limit = 7",
+        ).toBe("55000");
 
         // (b)–(e)
-        expect(
-          {
-            "(b) BEGIN": await run(`BEGIN`),
-            "(b) set_config": await run(`SELECT set_config('mada.seat_limit_by', 'مشرف المنصة', true)`),
-            "(b) UPDATE to 8": await run(`UPDATE clinics SET seat_limit = 8 WHERE id = 'c1'`),
-            "(b) COMMIT": await run(`COMMIT`),
-            "(c) UPDATE to 9, same connection": await run(`UPDATE clinics SET seat_limit = 9 WHERE id = 'c1'`),
-            "(d) UPDATE to 9 again": await run(`UPDATE clinics SET seat_limit = 9 WHERE id = 'c1'`),
-            "(d) UPDATE name = name": await run(`UPDATE clinics SET name = name WHERE id = 'c1'`),
-            "(e) INSERT cx": await run(`INSERT INTO clinics(id, name, "createdAt") VALUES ('cx', 'عيادة', '${CREATED_AT}')`),
-            "(e) INSERT cy, seat_limit 3": await run(
-              `INSERT INTO clinics(id, name, "createdAt", seat_limit) VALUES ('cy', 'عيادة', '${CREATED_AT}', 3)`,
-            ),
-          },
-          "(b)–(e) as admin",
-        ).toEqual({
-          "(b) BEGIN": null,
-          "(b) set_config": null,
-          "(b) UPDATE to 8": null,
-          "(b) COMMIT": null,
-          "(c) UPDATE to 9, same connection": null,
-          "(d) UPDATE to 9 again": null,
-          "(d) UPDATE name = name": null,
-          "(e) INSERT cx": null,
-          "(e) INSERT cy, seat_limit 3": null,
-        });
+        const t0 = await dbClock(db);
+        const founder = `UPDATE subscriptions SET seats = 8, reason = 'اختبار' WHERE clinic_id = 'c1'`;
+        const owner = `UPDATE subscriptions SET seats = 9, reason = 'اختبار' WHERE clinic_id = 'c1'`;
+        const results = {
+          "(b) BEGIN": await run(`BEGIN`),
+          "(b) set_config cause": await run(`SELECT set_config('mada.subscription_cause', 'founder', true)`),
+          "(b) set_config by": await run(`SELECT set_config('mada.seat_limit_by', 'مشرف المنصة', true)`),
+          "(b) seats 8": await run(founder),
+          "(b) COMMIT": await run(`COMMIT`),
+          "(c) BEGIN": await run(`BEGIN`),
+          "(c) set_config cause": await run(`SELECT set_config('mada.subscription_cause', 'owner', true)`),
+          "(c) seats 9, same connection": await run(owner),
+          "(c) COMMIT": await run(`COMMIT`),
+          "(d) BEGIN": await run(`BEGIN`),
+          "(d) set_config cause": await run(`SELECT set_config('mada.subscription_cause', 'owner', true)`),
+          "(d) seats 9 again": await run(owner),
+          "(d) COMMIT": await run(`COMMIT`),
+          "(d) UPDATE name = name": await run(`UPDATE clinics SET name = name WHERE id = 'c1'`),
+          "(e) INSERT cx": await run(`INSERT INTO clinics(id, name, "createdAt") VALUES ('cx', 'عيادة', $1)`, [CREATED_AT]),
+          "(e) INSERT cy, seat_limit 3": await run(`INSERT INTO clinics(id, name, "createdAt", seat_limit) VALUES ('cy', 'عيادة', $1, 3)`, [
+            CREATED_AT,
+          ]),
+        };
+        const t1 = await dbClock(db);
+        expect(results, "(b)–(e) as admin").toEqual(Object.fromEntries(Object.keys(results).map((k) => [k, null])));
 
         // (f)
         expect(
           {
-            events: await eventsOf(db),
-            "(a)'s at in [t0, t1]": (
+            events: await withSource(),
+            "(b)'s at in [t0, t1]": (
               await db.query(
                 `SELECT at BETWEEN $1::timestamptz AND $2::timestamptz AS "in" FROM seat_limit_events
-                 WHERE clinic_id = 'c1' AND old_limit = 5 AND new_limit = 7`,
+                 WHERE clinic_id = 'c1' AND old_limit = 5 AND new_limit = 8`,
                 [t0, t1],
               )
             ).map((r) => r.in),
@@ -1256,14 +1311,13 @@ describe("a seat limit per clinic (#109)", () => {
           `(f) seat_limit_events (R = ${R}, t0 ${t0}, t1 ${t1})`,
         ).toEqual({
           events: [
-            event("c1", null, STARTING_LIMIT, MIGRATION, R),
-            event("c1", STARTING_LIMIT, 7, R, R),
-            event("c1", 7, 8, "مشرف المنصة", R),
-            event("c1", 8, 9, R, R),
-            event("cx", null, STARTING_LIMIT, R, R),
-            event("cy", null, 3, R, R),
+            { ...event("c1", null, STARTING_LIMIT, MIGRATION, R), source: "migration" },
+            { ...event("c1", STARTING_LIMIT, 8, "مشرف المنصة", R), source: "founder" },
+            { ...event("c1", 8, 9, R, R), source: "owner" },
+            { ...event("cx", null, STARTING_LIMIT, R, R), source: "clinic_created" },
+            { ...event("cy", null, 3, R, R), source: "clinic_created" },
           ],
-          "(a)'s at in [t0, t1]": [true],
+          "(b)'s at in [t0, t1]": [true],
         });
       }),
     ONE_SERVER_MS,
@@ -1308,17 +1362,20 @@ describe("a seat limit per clinic (#109)", () => {
         expect(got, "(a) mada_app on seat_limit_events").toEqual(want);
 
         // (b) As admin.
-        const COLS = `clinic_id, old_limit, new_limit, actor, db_role, at`;
+        // #130 (PR 130-0): COLS gains `source`, with the value 'founder' in every
+        // row below. Red on main until 130a merges, by design: on main every
+        // insert fails 42703.
+        const COLS = `clinic_id, old_limit, new_limit, actor, db_role, at, source`;
         const codeOf = async (sql: string) => (await pgError(() => db.query(sql)))?.code ?? "inserted";
-        const fkErr = await pgError(() => db.query(`INSERT INTO seat_limit_events(${COLS}) VALUES ('nope', 5, 6, 'x', 'x', now())`));
+        const fkErr = await pgError(() => db.query(`INSERT INTO seat_limit_events(${COLS}) VALUES ('nope', 5, 6, 'x', 'x', now(), 'founder')`));
         expect(
           {
-            "new_limit NULL": await codeOf(`INSERT INTO seat_limit_events(${COLS}) VALUES ('c1', 5, NULL, 'x', 'x', now())`),
+            "new_limit NULL": await codeOf(`INSERT INTO seat_limit_events(${COLS}) VALUES ('c1', 5, NULL, 'x', 'x', now(), 'founder')`),
             "clinic_id 'nope'": fkErr === null ? "inserted" : { code: fkErr.code, constraint: fkErr.constraint ?? null },
-            "actor NULL": await codeOf(`INSERT INTO seat_limit_events(${COLS}) VALUES ('c1', 5, 6, NULL, 'x', now())`),
-            "db_role NULL": await codeOf(`INSERT INTO seat_limit_events(${COLS}) VALUES ('c1', 5, 6, 'x', NULL, now())`),
-            "at NULL": await codeOf(`INSERT INTO seat_limit_events(${COLS}) VALUES ('c1', 5, 6, 'x', 'x', NULL)`),
-            "an explicit id": await codeOf(`INSERT INTO seat_limit_events(id, ${COLS}) VALUES (1000, 'c1', 5, 6, 'x', 'x', now())`),
+            "actor NULL": await codeOf(`INSERT INTO seat_limit_events(${COLS}) VALUES ('c1', 5, 6, NULL, 'x', now(), 'founder')`),
+            "db_role NULL": await codeOf(`INSERT INTO seat_limit_events(${COLS}) VALUES ('c1', 5, 6, 'x', NULL, now(), 'founder')`),
+            "at NULL": await codeOf(`INSERT INTO seat_limit_events(${COLS}) VALUES ('c1', 5, 6, 'x', 'x', NULL, 'founder')`),
+            "an explicit id": await codeOf(`INSERT INTO seat_limit_events(id, ${COLS}) VALUES (1000, 'c1', 5, 6, 'x', 'x', now(), 'founder')`),
           },
           "(b) admin inserts bad rows",
         ).toEqual({
@@ -1854,9 +1911,12 @@ describe("a seat limit per clinic (#109)", () => {
           staff_events: [staffEvent("c1", "th1b", "deactivated", "own1"), staffEvent("c1", "th1c", "reactivated", "own1")],
         });
 
-        // A missing limit refuses (D8), on a hand-broken copy: the trigger
-        // would refuse a NULL new_limit, so it is disabled first.
-        await db.query(`ALTER TABLE clinics DISABLE TRIGGER clinics_seat_limit_changed`);
+        // A missing limit refuses (D8), on a hand-broken copy: the triggers
+        // would refuse a NULL new_limit, so they are disabled first.
+        // #130 (PR 130-0): the seat-limit guard would refuse the NULL too, and
+        // so would the sync, so every user trigger is disabled. Green on main
+        // and on 130a.
+        await db.query(`ALTER TABLE clinics DISABLE TRIGGER USER`);
         await db.query(`ALTER TABLE clinics ALTER COLUMN seat_limit DROP NOT NULL`);
         await db.query(`UPDATE clinics SET seat_limit = NULL WHERE id = 'c1'`);
         expect(

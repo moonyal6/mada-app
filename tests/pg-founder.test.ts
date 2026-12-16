@@ -41,6 +41,12 @@ import { CONTROL, FORMAT_ONLY, KEPT, STRIPPED, points, type StoredCase } from ".
 //  - F14: (a)–(c) exit 1, not 2; (d) and (e) exit 1 as expected, with Node's
 //    error instead of the could-not-connect line.
 //
+// F19–F21 of #109 (the seat-limit mode) were removed by #130 (PR 130-0): from
+// 130a that mode no longer exists, because the seat limit follows the
+// subscription's seats. F26–F29 of #130, at the end of this file, test the
+// subscription mode that replaces it. They are red on main by design, until
+// 130a merges: every run exits 2 ("unknown option").
+//
 // "As admin" is the harness's admin URL (`db.query`, `db.ownerUrl`), a
 // superuser. "As mada_app" is `db.url`.
 //
@@ -70,7 +76,6 @@ const C1_NAME = "عيادة العلاج الطبيعي";
 
 /** A new clinic's seat limit, and c1's after 0012's backfill (#109, Q2). */
 const STARTING_LIMIT = 5;
-const SEAT_MIGRATION = "0012_seat_limit.sql";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -374,13 +379,15 @@ type Last =
   /** `/no clinic/i` and the id in double quotes. */
   | { is: "no clinic"; id: string }
   /** A table is missing (42P01): `/migrat/i`. */
-  | { is: "not migrated" }
+  | { is: "not migrated"; names?: string }
   /** 42501: `/permission denied/i` and the text DATABASE_OWNER_URL. */
   | { is: "permission denied" }
   /** `/could not connect/i` and the error's code. No connection opened, so no target line. */
   | { is: "could not connect"; code: string }
   /** `/not known/i`, and not the text `Nothing was written`. */
   | { is: "commit failed" }
+  /** F28(e) and (f): the last line contains each of these texts (#130). */
+  | { is: "last line"; contains: string[] }
   /** Any other database error: its SQLSTATE. */
   | { is: "sqlstate"; code: string }
   /** F24(1), a retire of a plan version that doesn't exist: `no plan "<code>" version <n>`. */
@@ -487,6 +494,9 @@ function told(ran: Ran, want: Want) {
       lastContains(`"${l.id}"`);
     } else if (l.is === "not migrated") {
       lastMatches(/migrat/i);
+      if (l.names !== undefined) lastContains(l.names);
+    } else if (l.is === "last line") {
+      for (const text of l.contains) lastContains(text);
     } else if (l.is === "permission denied") {
       lastMatches(/permission denied/i);
       lastContains("DATABASE_OWNER_URL");
@@ -1625,54 +1635,21 @@ describe("founder script: create a clinic and its owner (#44)", () => {
     MIGRATED_MS,
   );
 
-  /* ─── #109: the seat-limit mode ──────────────────────────────────────── */
+  /* ─── #109: the seat-limit mode, replaced by #130 ───────────────────── */
 
-  // F19–F21 of #109 (a seat limit per clinic, set by the founder script),
-  // written before the implementation, in a separate session, from the
-  // approved spec (v2). PR 109-0 ships them with no script change and no
-  // migration, so each is red on main by design, until 109a merges. F1's
-  // clinics row gains seat_limit 5 with them (above).
-  //
-  // What each does on main, where founder.mjs has no seat-limit mode and
-  // there is no 0012_seat_limit.sql:
-  //  - F1: the run exits 0, but the new clinics row has no seat_limit.
-  //  - F19: (a) exits 2 ("unknown option"), not 0.
-  //  - F20: every refusal's first line is "unknown option…", which doesn't
-  //    contain the expected text, and the controls exit 2, not 1.
-  //  - F21: (a) exits 2 ("unknown option"), not 1.
-  //
-  // F19 and F21 judge each run first (exit code, the JSON line, the last
-  // stderr line, the target line), and only then run SQL that names
-  // seat_limit or seat_limit_events, so on main they fail at the run, never
-  // with 42703 or 42P01. Before F19 (a) and F21 (a) nothing reads
-  // seat_limit_events: the template's one event, 0012's backfill of c1, is
-  // written here as a constant. F19 compares the rows per table for the runs
-  // that change c1, because gained() requires every earlier row unchanged.
-  // Times stay text and are compared in SQL.
+  // F19–F21 of #109 tested `--clinic-id --seat-limit --by`, the founder's
+  // mode that wrote `clinics.seat_limit` directly. #130 (PR 130-0) removes
+  // them (E11 of its spec): from 130a that option is gone, because the seat
+  // limit follows the subscription's seats and nothing else may write it. F26
+  // to F29 below test its replacement, the subscription mode. What F22 to F25
+  // still use from here is kept: `eventsOf`, `dbClock` and the lists of
+  // migrations.
 
   /** Every seat-limit event, as admin, in id order. */
   const eventsOf = (db: Db) => db.query(`SELECT clinic_id, old_limit, new_limit, actor, db_role FROM seat_limit_events ORDER BY id`);
 
-  /** One seat_limit_events row as `eventsOf` reads it. */
-  const event = (clinicId: string, oldLimit: number | null, newLimit: number, actor: string, dbRole: string) => ({
-    clinic_id: clinicId,
-    old_limit: oldLimit,
-    new_limit: newLimit,
-    actor,
-    db_role: dbRole,
-  });
-
-  /** The template's one event: 0012's backfill of c1, run by the admin that migrated it. */
-  const backfill = (admin: string) => event("c1", null, STARTING_LIMIT, SEAT_MIGRATION, admin);
-
-  /** The admin's session_user on `db`. */
-  const sessionUser = async (db: Db) => (await db.query(`SELECT session_user AS r`))[0].r as string;
-
   /** The database clock, as text (compared in SQL, never as a JS Date). */
   const dbClock = async (db: Db) => (await db.query(`SELECT clock_timestamp()::text AS t`))[0].t as string;
-
-  /** The seat-limit mode's arguments. */
-  const seatLimitArgs = (clinicId: string, limit: string, by: string) => ["--clinic-id", clinicId, "--seat-limit", limit, "--by", by];
 
   /** The migrations before 0012, in the runner's order. */
   const BEFORE_0012 = [
@@ -1698,225 +1675,6 @@ describe("founder script: create a clinic and its owner (#44)", () => {
     "0015_audit_changes.sql",
     "0016_audit_reads.sql",
   ];
-
-  it(
-    "F19: --clinic-id --seat-limit --by sets an existing clinic's limit, prints the old and new value as one JSON line, changes nothing else, and records one event with --by as the actor, none for the same value; create and add-owner runs are unchanged, a new clinic getting 5",
-    () =>
-      withMigratedDb("f19", async ({ db }) => {
-        // Done-when "every change recorded: old, new, who, when" (D4, D5, D8).
-        // On main (a) exits 2 ("unknown option"), not 0.
-        const env = ownerEnv(db.ownerUrl);
-        const admin = await sessionUser(db);
-        let events: Row[] = [backfill(admin)];
-
-        /**
-         * One seat-limit run on c1, judged first; then the rows per table
-         * (only c1's seat_limit may change), then the events: `before`'s
-         * plus one with `actor`, or none when `actor` is null.
-         */
-        const setsC1 = async (tag: string, limit: string, by: string, old: number, stored: number, actor: string | null) => {
-          const before = await readRows(db);
-          const t0 = await dbClock(db);
-          const { json, target } = await succeeds(tag, env, seatLimitArgs("c1", limit, by));
-          const t1 = await dbClock(db);
-          expect(
-            { json: json as unknown, "the target line names the admin": target.includes(admin) },
-            `${tag}: the JSON on stdout and the target line ${target}`,
-          ).toEqual({
-            json: { clinic: { id: "c1", name: C1_NAME, created: false }, seatLimit: { old, new: stored } },
-            "the target line names the admin": true,
-          });
-
-          expect(await readRows(db), `${tag}: the clinics, staff and memberships rows`).toEqual({
-            clinics: before.clinics.map((r) => (r.id === "c1" ? { ...r, seat_limit: stored } : r)),
-            staff: before.staff,
-            memberships: before.memberships,
-          });
-          const now = await eventsOf(db);
-          expect(now, `${tag}: seat_limit_events`).toEqual([...events, ...(actor === null ? [] : [event("c1", old, stored, actor, admin)])]);
-          events = now;
-          return { t0, t1 };
-        };
-
-        // (a)
-        const { t0, t1 } = await setsC1("F19(a)", "8", "مشرف المنصة", STARTING_LIMIT, 8, "مشرف المنصة");
-        expect(
-          (
-            await db.query(`SELECT at BETWEEN $1::timestamptz AND $2::timestamptz AS "in" FROM seat_limit_events ORDER BY id DESC LIMIT 1`, [
-              t0,
-              t1,
-            ])
-          ).map((r) => r.in),
-          `F19(a): the event's at lies in [t0, t1] (${t0}, ${t1})`,
-        ).toEqual([true]);
-
-        // (b) The same value: no event.
-        await setsC1("F19(b)", "8", "مشرف المنصة", 8, 8, null);
-
-        // (c) --by is stored without its format characters and trimmed.
-        await setsC1("F19(c)", "0", "\u200Fمشرف ثان\u202E  ", 8, 0, "مشرف ثان");
-
-        // (d)
-        await setsC1("F19(d)", "9999", "x", 0, 9999, "x");
-
-        // (e) Create mode: as in F1, with the default limit and an INSERT event.
-        {
-          const tag = "F19(e)";
-          const before = await readRows(db);
-          const { json } = await succeeds(tag, env, ["--clinic-name", "عيادة", "--owner-name", "مالك", "--phone", "+966511110019"]);
-          expect(json, `${tag}: the JSON on stdout`).toEqual({
-            clinic: { id: expect.stringMatching(/^c[0-9a-f]{12}$/), name: "عيادة", created: true },
-            owner: { id: expect.stringMatching(/^u[0-9a-f]{12}$/), name: "مالك", phone: "+966511110019", email: null },
-            role: "owner",
-          });
-          const added = gained(tag, before, await readRows(db));
-          const now = await eventsOf(db);
-          expect(
-            { "the new clinic's seat_limit": added.clinics.map((r) => r.seat_limit), events: now },
-            `${tag}: the new clinic and seat_limit_events`,
-          ).toEqual({
-            "the new clinic's seat_limit": [STARTING_LIMIT],
-            events: [...events, event(json.clinic.id, null, STARTING_LIMIT, admin, admin)],
-          });
-          events = now;
-        }
-
-        // (f) Add-owner mode: c1 is left alone and nothing is recorded.
-        {
-          const tag = "F19(f)";
-          const before = await readRows(db);
-          await succeeds(tag, env, ["--clinic-id", "c1", "--owner-name", "م", "--email", "f19@clinic.test"]);
-          const after = await readRows(db);
-          gained(tag, before, after);
-          expect(
-            { "c1's seat_limit": after.clinics.filter((r) => r.id === "c1").map((r) => r.seat_limit), events: await eventsOf(db) },
-            `${tag}: c1's seat_limit and seat_limit_events`,
-          ).toEqual({ "c1's seat_limit": [9999], events });
-        }
-      }),
-    MIGRATED_MS,
-  );
-
-  it(
-    "F20: a seat-limit run with a missing or conflicting option, a limit that isn't 0–9999 in plain ASCII digits, a --by that is empty once cleaned, or an option given twice exits 2 naming the option before any connection is tried, and valid ones go on to fail to connect",
-    async () => {
-      // No database, F10's pattern: nothing listens on the URL's port, so
-      // exit 2 rather than 1 proves no connection was tried, and the three
-      // controls prove the port really refuses.
-      // On main every refusal's first line is "unknown option…", which
-      // doesn't contain the expected text, and the controls exit 2, not 1.
-      const port = await freePort();
-      const env = { DATABASE_OWNER_URL: `postgres://founder:${SECRET}@127.0.0.1:${port}/nodb` };
-      const ID = ["--clinic-id", "c1"];
-      const LIMIT = ["--seat-limit", "5"];
-      const BY = ["--by", "x"];
-
-      const cases: { label: string; args: string[]; want: Want }[] = [];
-      const refused = (label: string, args: string[], first: string) => cases.push({ label, args, want: { exit: 2, first: [first] } });
-
-      // The mode's options.
-      refused("no --by", [...ID, ...LIMIT], "--seat-limit");
-      refused("no --seat-limit", [...ID, ...BY], "--seat-limit");
-      refused("no --clinic-id", [...LIMIT, ...BY], "--seat-limit");
-      refused("plus --clinic-name", [...ID, ...LIMIT, ...BY, "--clinic-name", "ع"], "--seat-limit");
-      refused("plus --owner-name", [...ID, ...LIMIT, ...BY, "--owner-name", "م"], "--seat-limit");
-      refused("plus --phone", [...ID, ...LIMIT, ...BY, "--phone", "+966501234567"], "--seat-limit");
-      refused("plus --email", [...ID, ...LIMIT, ...BY, "--email", "x@clinic.test"], "--seat-limit");
-      refused("--clinic-id ''", ["--clinic-id", "", ...LIMIT, ...BY], "--clinic-id");
-
-      // --seat-limit: 0 to 9999 in ASCII digits, no sign, spaces or leading zeros.
-      refused('--seat-limit ""', [...ID, "--seat-limit", "", ...BY], "--seat-limit");
-      refused("--seat-limit=-1", [...ID, "--seat-limit=-1", ...BY], "--seat-limit");
-      const limits: [string, string][] = [
-        ["+5", "a sign"],
-        ["05", "a leading zero"],
-        ["007", "leading zeros"],
-        ["5.0", "a decimal point"],
-        ["1e3", "an exponent"],
-        ["10000", "over 9999"],
-        ["٥", "an Arabic-Indic digit"],
-        ["\uFF15", "a fullwidth digit U+FF15"],
-        [" 5", "a leading space"],
-        ["5 ", "a trailing space"],
-        ["0x10", "hexadecimal"],
-        ["abc", "letters"],
-        ["5\u200F", "a trailing U+200F"],
-      ];
-      for (const [limit, why] of limits) {
-        refused(`--seat-limit ${JSON.stringify(limit)} (${why})`, [...ID, "--seat-limit", limit, ...BY], "--seat-limit");
-      }
-
-      // --by: empty once format characters are removed and it is trimmed, or a control character.
-      for (const by of ["", "   ", "a\nb", "\u200F\u202E"]) {
-        refused(`--by ${JSON.stringify(by)}`, [...ID, ...LIMIT, "--by", by], "--by");
-      }
-
-      // Given twice.
-      refused("--seat-limit twice", [...ID, ...LIMIT, ...BY, "--seat-limit", "6"], "--seat-limit");
-      refused("--by twice", [...ID, ...LIMIT, ...BY, "--by", "y"], "--by");
-
-      // Controls: valid input reaches the connection attempt, which is
-      // refused. The line names neither the host nor the port.
-      const refusedConnection: Want = {
-        exit: 1,
-        last: { is: "could not connect", code: "ECONNREFUSED" },
-        absent: ["127.0.0.1", String(port)],
-      };
-      cases.push({ label: "control: --seat-limit 0", args: [...ID, "--seat-limit", "0", ...BY], want: refusedConnection });
-      cases.push({ label: "control: --seat-limit 9999", args: [...ID, "--seat-limit", "9999", ...BY], want: refusedConnection });
-      cases.push({
-        label: 'control: --by " \\u200Fم "',
-        args: [...ID, ...LIMIT, "--by", " \u200Fم "],
-        want: refusedConnection,
-      });
-      expect(cases.length, "fixture: the number of F20 cases").toBe(32);
-
-      const all = tally();
-      for (const c of cases) all.add(c.label, await start(c.args, env), c.want);
-      all.settle("F20");
-    },
-    NO_SERVER_MS,
-  );
-
-  it(
-    "F21: a seat-limit run exits 1 and writes nothing for an unknown clinic, for the app role's URL, and on a database without 0012, saying which",
-    () =>
-      withMigratedDb("f21", async ({ db, defer }) => {
-        // Each run is judged first (exit 1, the last line, the target line);
-        // only then is SQL read.
-        // On main (a) exits 2 ("unknown option"), not 1.
-        const admin = await sessionUser(db);
-        const before = await readRows(db);
-        const SET_C1 = seatLimitArgs("c1", "3", "x");
-
-        // (a)
-        await fails("F21(a)", ownerEnv(db.ownerUrl), seatLimitArgs("no-such", "3", "x"), {
-          exit: 1,
-          last: { is: "no clinic", id: "no-such" },
-        });
-        expect({ rows: await readRows(db), events: await eventsOf(db) }, "F21(a): the rows and seat_limit_events").toEqual({
-          rows: before,
-          events: [backfill(admin)],
-        });
-
-        // (b)
-        const target = await fails("F21(b)", ownerEnv(db.url), SET_C1, { exit: 1, last: { is: "permission denied" } });
-        expect(target, "F21(b): the target line names the role").toContain(APP_ROLE);
-        expect({ rows: await readRows(db), events: await eventsOf(db) }, "F21(b): the rows and seat_limit_events").toEqual({
-          rows: before,
-          events: [backfill(admin)],
-        });
-
-        // (c) 0001–0011 applied as admin: no seat_limit column, no
-        // seat_limit_events.
-        const c = await freshDb(defer);
-        await applyAll(c.ownerUrl, BEFORE_0012);
-        const cBefore = await readRows(c);
-        await fails("F21(c)", ownerEnv(c.ownerUrl), SET_C1, { exit: 1, last: { is: "not migrated" } });
-        expect(await readRows(c), "F21(c): the rows").toEqual(cBefore);
-      }),
-    MIGRATED_MS,
-  );
 
   /* ─── #128: plan versions ────────────────────────────────────────────── */
 
@@ -2535,6 +2293,654 @@ describe("founder script: create a clinic and its owner (#44)", () => {
             retiredVersion: o.plan.version - 1,
           });
         }
+      }),
+    MIGRATED_MS,
+  );
+
+  /* ─── #130: the subscription mode ────────────────────────────────────── */
+
+  // F26–F29 of #130 (the subscription sets the seat limit), written before
+  // the implementation, in a separate session, from the approved spec (v3).
+  // PR 130-0 ships them with no script change and no migration, so each is
+  // red on main by design, until 130a merges. The mode is
+  //   --clinic-id <id> --reason <text> --by <name> [--seats <n>]
+  //     [--comped [--comp-end <YYYY-MM-DD>]] [--price-override-halalas <n|none>]
+  // and prints one JSON line (see SubscriptionJson). F19–F21, the old
+  // seat-limit mode's tests, are gone (above).
+  //
+  // What each does on main, where founder.mjs has no subscription mode:
+  //  - F26: the first run (a) exits 2 ("unknown option"), not 0. Every run is
+  //    judged (exit code, JSON, target line) before any SQL that names a
+  //    column of seat_limit_events that main lacks.
+  //  - F27: every refusal's first line is "unknown option…", which doesn't
+  //    contain the expected text, the controls exit 2, not 1, and
+  //    `--clinic-id c1 --seat-limit 5 --by x` still connects (exit 1).
+  //  - F28: (a)–(f) exit 2 ("unknown option"), not 1.
+  //  - F29: the run exits 2 ("unknown option"), not 1.
+  //
+  // F26 uses `--comp-end 2099-03-31` in every run that connects, never a
+  // nearer year: the script refuses a day that has passed, and 130a can't
+  // edit tests. The day is stored as the start of the next day in Riyadh,
+  // 2099-03-31T21:00:00.000Z. F27 follows F20 and F23's pattern: no database,
+  // a URL whose port nothing listens on, and the fixture's count asserted.
+  // Times are compared in SQL; a JSON timestamp is compared as an instant,
+  // within a millisecond of the row's.
+
+  /** The first stderr line of a run with a number for the price override (D7), up to the price. */
+  const OVERRIDE_PREFIX = "founder: price per seat override: ";
+  /** The last comped day 2099-03-31, as D8 stores it: the start of the next day in Asia/Riyadh. */
+  const COMP_END_ISO = "2099-03-31T21:00:00.000Z";
+  /** U+202E (right-to-left override), never written as a character. */
+  const RLO = String.fromCodePoint(0x202e);
+
+  /** `S` of the spec: a subscription as the JSON prints it. */
+  type SubJson = {
+    status: string;
+    planCode: string | null;
+    planVersion: number | null;
+    seats: number;
+    pricePerSeatOverrideHalalas: number | null;
+    pricePerSeatOverrideSar: string | null;
+    currentPeriodStart: string;
+    currentPeriodEnd: string | null;
+    reason: string | null;
+  };
+  type SubscriptionJson = {
+    clinic: { id: string; name: string; created: boolean };
+    subscription: { old: SubJson; new: SubJson };
+    seatLimit: { old: number; new: number };
+  };
+
+  /** A clinic's subscription, as admin, with its two times as text and as milliseconds. */
+  const subOf = async (db: Db, clinic = "c1") =>
+    (
+      await db.query(
+        `SELECT status, plan_code, plan_version, seats, price_per_seat_override_halalas AS override, reason,
+                current_period_start::text AS start_text, current_period_end::text AS end_text,
+                (extract(epoch FROM current_period_start) * 1000)::float8 AS start_ms,
+                (extract(epoch FROM current_period_end) * 1000)::float8 AS end_ms
+         FROM subscriptions WHERE clinic_id = $1`,
+        [clinic],
+      )
+    )[0];
+
+  /** A clinic's seat limit, as admin. */
+  const limitOf = async (db: Db, clinic = "c1") =>
+    (await db.query(`SELECT seat_limit FROM clinics WHERE id = $1`, [clinic]))[0]?.seat_limit as number | undefined;
+
+  /** The admin's session_user on `db`. */
+  const adminOf = async (db: Db) => (await db.query(`SELECT session_user AS r`))[0].r as string;
+
+  /** A time the JSON prints, as "instant" when it is an ISO string within a millisecond of the row's, else as printed. */
+  const instantOf = (printed: unknown, ms: unknown) => {
+    if (printed === null || printed === undefined) return printed ?? "missing";
+    if (typeof printed !== "string" || !ISO.test(printed)) return `not an ISO time: ${JSON.stringify(printed)}`;
+    return typeof ms === "number" && Math.abs(Date.parse(printed) - ms) <= 1 ? "instant" : printed;
+  };
+
+  /** What the JSON's `S` should read for the row `r` (times as "instant"). */
+  const wantSub = (r: Row) => ({
+    status: r.status,
+    planCode: r.plan_code,
+    planVersion: r.plan_version,
+    seats: r.seats,
+    pricePerSeatOverrideHalalas: r.override,
+    pricePerSeatOverrideSar: r.override === null ? null : ((r.override as number) / 100).toFixed(2),
+    currentPeriodStart: "instant",
+    currentPeriodEnd: r.end_ms === null ? null : "instant",
+    reason: r.reason,
+  });
+
+  /** The JSON's `S` with its two times compared to the row `r`'s. */
+  const gotSub = (s: SubJson | undefined, r: Row) => ({
+    ...(s ?? {}),
+    currentPeriodStart: instantOf(s?.currentPeriodStart, r.start_ms),
+    currentPeriodEnd: instantOf(s?.currentPeriodEnd, r.end_ms),
+  });
+
+  /** Every table in public that a subscription run doesn't change by design, as text, by table. */
+  const BY_RUN = ["subscriptions", "subscription_events", "seat_limit_events", "clinics"];
+
+  /** Every row of every table in public, as text, by table. */
+  async function everything(db: Db, except: string[] = []): Promise<Record<string, string[]>> {
+    const out: Record<string, string[]> = {};
+    const tables = await db.query(
+      `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,
+    );
+    for (const { name } of tables) {
+      if (except.includes(name as string)) continue;
+      out[name as string] = (await db.query(`SELECT x::text AS r FROM "${name as string}" x ORDER BY 1`)).map((r) => r.r as string);
+    }
+    return out;
+  }
+
+  /** What a subscription run may change, read as admin: c1's subscription and limit, the event tables' last ids, and everything else. */
+  async function stateOf(db: Db) {
+    return {
+      sub: await subOf(db),
+      limit: await limitOf(db),
+      subscriptionEvent: Number((await db.query(`SELECT coalesce(max(id), 0) AS n FROM subscription_events`))[0].n),
+      limitEvent: Number((await db.query(`SELECT coalesce(max(id), 0) AS n FROM seat_limit_events`))[0].n),
+      untouched: {
+        tables: await everything(db, BY_RUN),
+        clinics: (
+          await db.query(`SELECT CASE WHEN c.id = 'c1' THEN to_jsonb(c) - 'seat_limit' ELSE to_jsonb(c) END AS j FROM clinics c ORDER BY c.id`)
+        ).map((r) => r.j),
+        "other subscriptions": (await db.query(`SELECT s::text AS r FROM subscriptions s WHERE s.clinic_id <> 'c1' ORDER BY 1`)).map(
+          (r) => r.r,
+        ),
+      },
+    };
+  }
+
+  /**
+   * One subscription-mode run that must exit 0, judged first (exit code, one
+   * JSON line, one target line). Then: the JSON is D7's shape, with `old` and
+   * `new` the rows read before and after; nothing but c1's subscription and
+   * limit changed; and the events the run wrote are returned for the caller.
+   */
+  async function runsOk(label: string, db: Db, env: Record<string, string>, args: string[]) {
+    const before = await stateOf(db);
+    const t0 = await dbClock(db);
+    const ran = await start(args, env);
+    const t1 = await dbClock(db);
+    const { json: printed, target } = judgeSuccess(label, ran);
+    const json = printed as unknown as SubscriptionJson;
+    const after = await stateOf(db);
+
+    expect(
+      {
+        clinic: json.clinic,
+        subscription: { old: gotSub(json.subscription?.old, before.sub), new: gotSub(json.subscription?.new, after.sub) },
+        seatLimit: json.seatLimit,
+      },
+      `${label}: the JSON on stdout ${JSON.stringify(printed)}`,
+    ).toEqual({
+      clinic: { id: "c1", name: C1_NAME, created: false },
+      subscription: { old: wantSub(before.sub), new: wantSub(after.sub) },
+      seatLimit: { old: before.limit, new: after.limit },
+    });
+    expect(after.untouched, `${label}: everything but c1's subscription and limit`).toEqual(before.untouched);
+
+    return {
+      json,
+      ran,
+      target,
+      before,
+      after,
+      subscriptionEvents: await db.query(`SELECT clinic_id, cause FROM subscription_events WHERE id > $1 ORDER BY id`, [before.subscriptionEvent]),
+      limitEvents: await db.query(
+        `SELECT clinic_id, old_limit, new_limit, actor, db_role, source, (at BETWEEN $2::timestamptz AND $3::timestamptz) AS in_window
+         FROM seat_limit_events WHERE id > $1 ORDER BY id`,
+        [before.limitEvent, t0, t1],
+      ),
+      t0,
+      t1,
+    };
+  }
+
+  const ONE_FOUNDER_EVENT = [{ clinic_id: "c1", cause: "founder" }];
+
+  it(
+    "F26: the subscription mode changes c1's seats, comped state, comp end and price override with a reason, prints the old and new subscription and limit as one JSON line, records one founder event, and changes nothing else; the same run again records nothing",
+    () =>
+      withMigratedDb("f26", async ({ db }) => {
+        // Done-when 3 and 4 and the founder's overrides (D7, D8). Steps in
+        // this order, on one template copy. Every run is judged first, as F22
+        // does. On main (a) exits 2 ("unknown option"), not 0.
+        const env = ownerEnv(db.ownerUrl);
+        const admin = await adminOf(db);
+        const RUN = (...rest: string[]) => ["--clinic-id", "c1", ...rest];
+
+        // (a)
+        {
+          const run = await runsOk("F26(a)", db, env, RUN("--seats", "8", "--reason", "r", "--by", "b"));
+          expect(
+            {
+              "the target line names the admin": run.target.includes(admin),
+              row: { seats: run.after.sub.seats, reason: run.after.sub.reason, status: run.after.sub.status, "start kept": run.after.sub.start_text === run.before.sub.start_text },
+              "seat limit": [run.before.limit, run.after.limit],
+              "subscription events": run.subscriptionEvents,
+              "seat events": run.limitEvents,
+            },
+            "F26(a): the target line, c1's subscription and limit, and the events",
+          ).toEqual({
+            "the target line names the admin": true,
+            row: { seats: 8, reason: "r", status: "comped", "start kept": true },
+            "seat limit": [STARTING_LIMIT, 8],
+            "subscription events": ONE_FOUNDER_EVENT,
+            "seat events": [{ clinic_id: "c1", old_limit: STARTING_LIMIT, new_limit: 8, actor: "b", db_role: admin, source: "founder", in_window: true }],
+          });
+        }
+
+        // (b) A comp end: stored as the start of the next day in Riyadh; the start is kept, no seat event.
+        {
+          const run = await runsOk("F26(b)", db, env, RUN("--comped", "--comp-end", "2099-03-31", "--reason", "r2", "--by", "b"));
+          expect(run.json.subscription?.new?.currentPeriodEnd, "F26(b): the printed comp end").toBe(COMP_END_ISO);
+          expect(
+            {
+              "end is 2099-03-31T21:00:00Z": (
+                await db.query(`SELECT current_period_end = '2099-03-31T21:00:00Z'::timestamptz AS ok FROM subscriptions WHERE clinic_id = 'c1'`)
+              )[0].ok,
+              "start kept": run.after.sub.start_text === run.before.sub.start_text,
+              "printed start kept": run.json.subscription?.new?.currentPeriodStart === run.json.subscription?.old?.currentPeriodStart,
+              status: run.after.sub.status,
+              "subscription events": run.subscriptionEvents,
+              "seat events": run.limitEvents,
+            },
+            "F26(b): the stored end, the start, and the events",
+          ).toEqual({
+            "end is 2099-03-31T21:00:00Z": true,
+            "start kept": true,
+            "printed start kept": true,
+            status: "comped",
+            "subscription events": ONE_FOUNDER_EVENT,
+            "seat events": [],
+          });
+        }
+
+        // (c) --comped alone: no end.
+        {
+          const run = await runsOk("F26(c)", db, env, RUN("--comped", "--reason", "r3", "--by", "b"));
+          expect(
+            { end: run.after.sub.end_text, "printed end": run.json.subscription?.new?.currentPeriodEnd, "subscription events": run.subscriptionEvents },
+            "F26(c): the end is null",
+          ).toEqual({ end: null, "printed end": null, "subscription events": ONE_FOUNDER_EVENT });
+        }
+
+        // (d) A price override: the SAR line first, before the target line.
+        {
+          const run = await runsOk("F26(d)", db, env, RUN("--price-override-halalas", "15000", "--reason", "r4", "--by", "b"));
+          const lines = run.ran.stderr.replace(/\n$/, "").split("\n");
+          expect(
+            {
+              "first line": lines[0],
+              "target line comes after": lines.findIndex((l) => l.startsWith(TARGET)) > 0,
+              "printed halalas": run.json.subscription?.new?.pricePerSeatOverrideHalalas,
+              "printed SAR": run.json.subscription?.new?.pricePerSeatOverrideSar,
+              stored: run.after.sub.override,
+            },
+            "F26(d): the first stderr line, and the override",
+          ).toEqual({
+            "first line": `${OVERRIDE_PREFIX}150.00 SAR per month (15000 halalas).`,
+            "target line comes after": true,
+            "printed halalas": 15000,
+            "printed SAR": "150.00",
+            stored: 15000,
+          });
+        }
+
+        // (e) none clears it, and prints no SAR line.
+        {
+          const run = await runsOk("F26(e)", db, env, RUN("--price-override-halalas", "none", "--reason", "r5", "--by", "b"));
+          expect(
+            {
+              stored: run.after.sub.override,
+              "printed halalas": run.json.subscription?.new?.pricePerSeatOverrideHalalas,
+              "the SAR line": run.ran.stderr.includes(OVERRIDE_PREFIX),
+            },
+            "F26(e): the override is null",
+          ).toEqual({ stored: null, "printed halalas": null, "the SAR line": false });
+        }
+
+        // (f) Everything in one run: one subscription event.
+        const ALL = RUN("--seats", "9", "--comped", "--comp-end", "2099-03-31", "--price-override-halalas", "15000", "--reason", "r6", "--by", "b6");
+        {
+          const run = await runsOk("F26(f)", db, env, ALL);
+          expect(
+            {
+              row: { seats: run.after.sub.seats, override: run.after.sub.override, reason: run.after.sub.reason },
+              end: run.json.subscription?.new?.currentPeriodEnd,
+              "subscription events": run.subscriptionEvents,
+              "seat events": run.limitEvents.map((e) => [e.old_limit, e.new_limit, e.actor, e.source]),
+            },
+            "F26(f): all three overrides in one run",
+          ).toEqual({
+            row: { seats: 9, override: 15000, reason: "r6" },
+            end: COMP_END_ISO,
+            "subscription events": ONE_FOUNDER_EVENT,
+            "seat events": [[8, 9, "b6", "founder"]],
+          });
+        }
+
+        // (g) The same run again: exit 0, no event of either kind, the row as it was.
+        {
+          const rowText = async () => (await db.query(`SELECT s::text AS r FROM subscriptions s WHERE s.clinic_id = 'c1'`))[0].r;
+          const rowBefore = await rowText();
+          const run = await runsOk("F26(g)", db, env, ALL);
+          expect(
+            {
+              "subscription events": run.subscriptionEvents,
+              "seat events": run.limitEvents,
+              "row as text": await rowText(),
+              "the JSON's old equals new": JSON.stringify(run.json.subscription?.old) === JSON.stringify(run.json.subscription?.new),
+            },
+            "F26(g): the same run again",
+          ).toEqual({ "subscription events": [], "seat events": [], "row as text": rowBefore, "the JSON's old equals new": true });
+        }
+
+        // (h) Cancelled, then --comped: comped again, with a new start and no end.
+        {
+          await db.query(
+            `BEGIN;
+             SELECT set_config('mada.subscription_cause', 'founder', true);
+             UPDATE subscriptions SET status = 'cancelled', reason = 'إلغاء' WHERE clinic_id = 'c1';
+             COMMIT`,
+          );
+          const run = await runsOk("F26(h)", db, env, RUN("--comped", "--reason", "r7", "--by", "b"));
+          expect(
+            {
+              status: run.after.sub.status,
+              end: run.after.sub.end_text,
+              "start in [t0, t1]": (
+                await db.query(
+                  `SELECT current_period_start BETWEEN $1::timestamptz AND $2::timestamptz AS ok FROM subscriptions WHERE clinic_id = 'c1'`,
+                  [run.t0, run.t1],
+                )
+              )[0].ok,
+              "subscription events": run.subscriptionEvents,
+            },
+            `F26(h): --comped after cancelled (t0 ${run.t0}, t1 ${run.t1})`,
+          ).toEqual({ status: "comped", end: null, "start in [t0, t1]": true, "subscription events": ONE_FOUNDER_EVENT });
+        }
+
+        // (i) Format characters and spaces are removed from --reason and --by, which is stored only with a seat change.
+        {
+          const run = await runsOk(
+            "F26(i)",
+            db,
+            env,
+            RUN("--seats", "10", "--reason", ` ${RLM}سبب جديد${RLO}  `, "--by", `  ${RLM}مشرف ثان${RLO} `),
+          );
+          expect(
+            {
+              reason: points(String(run.after.sub.reason)),
+              actors: run.limitEvents.map((e) => points(String(e.actor))),
+            },
+            "F26(i): the stored reason and actor, by code points",
+          ).toEqual({ reason: points("سبب جديد"), actors: [points("مشرف ثان")] });
+        }
+
+        // (j) One seat used (the owner added now): --seats 1 refuses an add, --seats 2 lets it in.
+        {
+          const added = await succeeds("F26(j) add-owner", env, ["--clinic-id", "c1", "--owner-name", "م", "--email", "f26j@clinic.test"]);
+          const ownerId = (added.json as unknown as Success).owner.id;
+          const add = (n: number) =>
+            runOn(db.url, `SELECT staff_add($1, $2, $3, $4, $5, $6) AS r`, ["c1", ownerId, `u_f26j${n}`, "معالج", `+96651126110${n}`, null]);
+          await runsOk("F26(j) --seats 1", db, env, RUN("--seats", "1", "--reason", "r8", "--by", "b"));
+          expect((await add(1))[0].r, "F26(j): staff_add at 1 of 1").toBe("seat_limit_reached");
+          await runsOk("F26(j) --seats 2", db, env, RUN("--seats", "2", "--reason", "r9", "--by", "b"));
+          expect((await add(2))[0].r, "F26(j): staff_add at 1 of 2").toBe("added");
+        }
+      }),
+    MIGRATED_MS * 4,
+  );
+
+  it(
+    "F27: a subscription run with a missing, conflicting, foreign, malformed or repeated option, the old --seat-limit, or a reason or name that is empty once cleaned exits 2 naming the option before any connection is tried, and valid ones go on to fail to connect",
+    async () => {
+      // No database, F20's pattern: nothing listens on the URL's port, so
+      // exit 2 rather than 1 proves no connection was tried, and the five
+      // controls prove the port really refuses. Every refusal case is the
+      // base with exactly one thing changed, so only one class applies. No
+      // refusal prints a SAR line: each asserts both the plan mode's prefix
+      // and the override line's absent.
+      // On main every refusal's first line is "unknown option…", which
+      // doesn't contain the expected text, the controls exit 2, not 1, and
+      // `--clinic-id c1 --seat-limit 5 --by x` connects (exit 1).
+      const port = await freePort();
+      const env = { DATABASE_OWNER_URL: `postgres://founder:${SECRET}@127.0.0.1:${port}/nodb` };
+      const BASE = ["--clinic-id", "c1", "--seats", "5", "--reason", "r", "--by", "b"];
+      const COMP = ["--comped", "--comp-end", "2099-03-31"];
+
+      /** `args` without `name` and its value. */
+      const drop = (args: string[], name: string) => {
+        const i = args.indexOf(name);
+        if (i < 0) throw new Error(`fixture: no ${name} in ${JSON.stringify(args)}`);
+        return args.filter((_, j) => j !== i && j !== i + 1);
+      };
+      /** `args` with `name`'s value replaced. */
+      const set = (args: string[], name: string, value: string) => {
+        const i = args.indexOf(name);
+        if (i < 0) throw new Error(`fixture: no ${name} in ${JSON.stringify(args)}`);
+        return args.map((a, j) => (j === i + 1 ? value : a));
+      };
+
+      const cases: { label: string; args: string[]; want: Want }[] = [];
+      const refused = (label: string, args: string[], first: string | string[]) =>
+        cases.push({
+          label,
+          args,
+          want: { exit: 2, first: Array.isArray(first) ? first : [first], absent: [SAR_PREFIX, OVERRIDE_PREFIX] },
+        });
+
+      // Missing, and no change option (4).
+      for (const name of ["--clinic-id", "--reason", "--by"]) refused(`missing ${name}`, drop(BASE, name), name);
+      refused("no --seats, --comped or --price-override-halalas", drop(BASE, "--seats"), "--seats");
+
+      // --comp-end without --comped (1).
+      refused("--comp-end without --comped", [...BASE, "--comp-end", "2099-03-31"], "--comp-end");
+
+      // --seats: 0 to 9999 in ASCII digits, no sign, spaces or leading zeros (16).
+      refused('--seats ""', set(BASE, "--seats", ""), "--seats");
+      refused("--seats=-1", [...drop(BASE, "--seats"), "--seats=-1"], "--seats");
+      refused("--seats -1", set(BASE, "--seats", "-1"), "has no value");
+      const seats: [string, string][] = [
+        ["+5", "a sign"],
+        ["05", "a leading zero"],
+        ["007", "leading zeros"],
+        ["5.0", "a decimal point"],
+        ["1e3", "an exponent"],
+        ["10000", "over 9999"],
+        ["٥", "an Arabic-Indic digit"],
+        [String.fromCodePoint(0xff15), "a fullwidth digit U+FF15"],
+        [" 5", "a leading space"],
+        ["5 ", "a trailing space"],
+        ["0x10", "hexadecimal"],
+        ["abc", "letters"],
+        [`5${RLM}`, "a trailing U+200F"],
+      ];
+      for (const [value, why] of seats) refused(`--seats ${JSON.stringify(value)} (${why})`, set(BASE, "--seats", value), "--seats");
+
+      // --comp-end: a real calendar date, YYYY-MM-DD, from the year 2000 (9).
+      const compEnds = [
+        "2027-02-30",
+        "0000-01-01",
+        "1999-12-31",
+        "2027-3-31",
+        "27-03-31",
+        "٢٠٢٧-٠٣-٣١",
+        "2099-03-31 ",
+        "2027-03-31T00:00",
+        "",
+      ];
+      for (const value of compEnds) refused(`--comp-end ${JSON.stringify(value)}`, [...BASE, "--comped", "--comp-end", value], "--comp-end");
+
+      // --price-override-halalas: 1 to 9 digits without a leading zero, or exactly none (8).
+      const BASE_PRICE = [...BASE, "--price-override-halalas", "100"];
+      for (const value of ["0", "05", "1.5", "1000000000", "NONE", ""]) {
+        refused(`--price-override-halalas ${JSON.stringify(value)}`, set(BASE_PRICE, "--price-override-halalas", value), "--price-override-halalas");
+      }
+      refused("--price-override-halalas=-1", [...BASE, "--price-override-halalas=-1"], "--price-override-halalas");
+      refused("--price-override-halalas -1", set(BASE_PRICE, "--price-override-halalas", "-1"), "has no value");
+
+      // --reason and --by: empty once format characters are removed and it is trimmed, or a control character (8).
+      for (const name of ["--reason", "--by"]) {
+        for (const value of ["", "   ", "a\nb", `${RLM}${RLO}`]) refused(`${name} ${JSON.stringify(value)}`, set(BASE, name, value), name);
+      }
+
+      // Foreign options (4).
+      refused("plus --clinic-name", [...BASE, "--clinic-name", "ع"], "--clinic-name");
+      refused("plus --owner-name", [...BASE, "--owner-name", "م"], "--owner-name");
+      refused("plus --phone", [...BASE, "--phone", "+966501234567"], "--phone");
+      refused("plus --email", [...BASE, "--email", "x@clinic.test"], "--email");
+
+      // Given twice (7).
+      refused("--clinic-id twice", [...BASE, "--clinic-id", "c1"], "--clinic-id");
+      refused("--seats twice", [...BASE, "--seats", "6"], "--seats");
+      refused("--reason twice", [...BASE, "--reason", "s"], "--reason");
+      refused("--by twice", [...BASE, "--by", "y"], "--by");
+      refused("--comped twice", [...BASE, "--comped", "--comped"], "--comped");
+      refused("--price-override-halalas twice", [...BASE, "--price-override-halalas", "100", "--price-override-halalas", "200"], "--price-override-halalas");
+      refused("--comp-end twice", [...BASE, "--comp-end", "2099-03-31", "--comp-end", "2099-04-30"], "--comp-end");
+
+      // --comped takes no value (1).
+      refused("--comped=yes", [...BASE, "--comped=yes"], "has no value");
+
+      // The old mode (2): D10's pointer, before the subscription checks.
+      refused("--seat-limit 5 with valid subscription options", [...BASE, "--seat-limit", "5"], ["--seat-limit", "--seats"]);
+      refused("--clinic-id c1 --seat-limit 5 --by x", ["--clinic-id", "c1", "--seat-limit", "5", "--by", "x"], ["--seat-limit", "--seats"]);
+
+      // Controls (5): valid input reaches the connection attempt, which is
+      // refused. The line names neither the host nor the port. A number for
+      // the override prints its line first; none and the rest print none.
+      const refusedConnection = (first?: string[], absent: string[] = []): Want => ({
+        exit: 1,
+        last: { is: "could not connect", code: "ECONNREFUSED" },
+        absent: ["127.0.0.1", String(port), ...absent],
+        ...(first === undefined ? {} : { first }),
+      });
+      cases.push({ label: "control: the base", args: BASE, want: refusedConnection(undefined, [OVERRIDE_PREFIX]) });
+      cases.push({ label: "control: the base, comped with an end", args: [...BASE, ...COMP], want: refusedConnection(undefined, [OVERRIDE_PREFIX]) });
+      cases.push({
+        label: "control: the base without --seats, comped",
+        args: [...drop(BASE, "--seats"), "--comped"],
+        want: refusedConnection(undefined, [OVERRIDE_PREFIX]),
+      });
+      cases.push({
+        label: "control: the base with an override of 15000",
+        args: [...BASE, "--price-override-halalas", "15000"],
+        want: refusedConnection([OVERRIDE_PREFIX, "150.00 SAR"]),
+      });
+      cases.push({
+        label: "control: the base with the override none",
+        args: [...BASE, "--price-override-halalas", "none"],
+        want: refusedConnection(undefined, [OVERRIDE_PREFIX]),
+      });
+
+      expect(cases.length, "fixture: the number of F27 cases").toBe(65);
+
+      const all = tally();
+      for (const c of cases) all.add(c.label, await start(c.args, env), c.want);
+      all.settle("F27");
+    },
+    NO_SERVER_MS,
+  );
+
+  it(
+    "F28: a subscription run exits 1 and writes nothing for an unknown clinic, for the app role's URL, on a database without 0018 or without 0019, for a comp end that has passed, and for an enterprise subscription without an override, saying which",
+    () =>
+      withMigratedDb("f28", async ({ db, defer }) => {
+        // Each run is judged first (exit 1, the last line, the target line);
+        // only then is SQL read, and each case reads the rows after the run.
+        // On main every case exits 2 ("unknown option"), not 1.
+        const env = ownerEnv(db.ownerUrl);
+        const RUN = (...rest: string[]) => ["--clinic-id", "c1", ...rest];
+        const before = await everything(db);
+
+        // (a)
+        await fails("F28(a)", env, ["--clinic-id", "no-such", "--seats", "3", "--reason", "r", "--by", "b"], {
+          exit: 1,
+          last: { is: "no clinic", id: "no-such" },
+        });
+        expect(await everything(db), "F28(a): every table").toEqual(before);
+
+        // (b)
+        const target = await fails("F28(b)", ownerEnv(db.url), RUN("--seats", "3", "--reason", "r", "--by", "b"), {
+          exit: 1,
+          last: { is: "permission denied" },
+        });
+        expect(target, "F28(b): the target line names the role").toContain(APP_ROLE);
+        expect(await everything(db), "F28(b): every table").toEqual(before);
+
+        // (c) 0001–0017 applied as admin: no `subscriptions`.
+        const MIGRATIONS_0017 = [...BEFORE_0017, "0017_plans.sql"];
+        const noSubscriptions = await freshDb(defer);
+        await applyAll(noSubscriptions.ownerUrl, MIGRATIONS_0017);
+        const cBefore = await everything(noSubscriptions);
+        await fails("F28(c)", ownerEnv(noSubscriptions.ownerUrl), RUN("--seats", "7", "--reason", "r", "--by", "b"), {
+          exit: 1,
+          last: { is: "not migrated" },
+        });
+        expect(await everything(noSubscriptions), "F28(c): every table").toEqual(cBefore);
+
+        // (d) 0001–0018 applied as admin: the update would commit without moving the limit.
+        const noSync = await freshDb(defer);
+        await applyAll(noSync.ownerUrl, [...MIGRATIONS_0017, "0018_subscriptions.sql"]);
+        const dBefore = await everything(noSync);
+        const dSubscription = await subOf(noSync);
+        await fails("F28(d)", ownerEnv(noSync.ownerUrl), RUN("--seats", "7", "--reason", "r", "--by", "b"), {
+          exit: 1,
+          last: { is: "not migrated", names: "0019" },
+        });
+        expect(
+          { everything: await everything(noSync), subscription: await subOf(noSync), limit: await limitOf(noSync) },
+          "F28(d): every table, c1's subscription and limit",
+        ).toEqual({ everything: dBefore, subscription: dSubscription, limit: 5 });
+        expect(dSubscription.seats, "F28(d): c1's seats before the run").toBe(5);
+
+        // (e) A comp end that has passed; the value isn't repeated.
+        await fails("F28(e)", env, RUN("--comped", "--comp-end", "2020-01-01", "--reason", "r", "--by", "b"), {
+          exit: 1,
+          last: { is: "last line", contains: ["--comp-end is a day that has already passed in Asia/Riyadh."] },
+          absent: ["2020-01-01"],
+        });
+        expect(await everything(db), "F28(e): every table").toEqual(before);
+
+        // (f) An enterprise v1 plan with c1 on it and an override: clearing the override is refused.
+        await db.query(
+          `INSERT INTO plans(code, version, name_ar, name_en, price_per_seat_halalas, min_seats, max_seats,
+                             report_allowance_per_seat, features, active, public, created_at)
+           VALUES ('enterprise', 1, 'خطة', 'Plan', 5000, 1, 9999, NULL, ARRAY[]::text[], true, false, '2026-12-01T09:00:00.000Z')`,
+        );
+        await db.query(
+          `BEGIN;
+           SELECT set_config('mada.subscription_cause', 'founder', true);
+           UPDATE subscriptions SET plan_code = 'enterprise', plan_version = 1, price_per_seat_override_halalas = 4000, reason = 'مؤسسة' WHERE clinic_id = 'c1';
+           COMMIT`,
+        );
+        const fBefore = await everything(db);
+        await fails("F28(f)", env, RUN("--price-override-halalas", "none", "--reason", "r", "--by", "b"), {
+          exit: 1,
+          last: { is: "last line", contains: ["an enterprise subscription must keep a price override."] },
+        });
+        expect(
+          { everything: await everything(db), override: (await subOf(db)).override },
+          "F28(f): every table, and the override",
+        ).toEqual({ everything: fBefore, override: 4000 });
+      }),
+    MIGRATED_MS * 2,
+  );
+
+  it(
+    "F29: when the connection is lost during COMMIT a subscription run exits 1 saying the outcome is not known, never \"Nothing was written.\"",
+    () =>
+      withMigratedDb("f29", async ({ db }) => {
+        // F15's deferred trigger, on subscription_events: it ends the
+        // command's own session at COMMIT, after the run's UPDATE wrote its
+        // event. Here the server did roll back; the command can't tell.
+        // On main the run exits 2 ("unknown option"), not 1.
+        const env = ownerEnv(db.ownerUrl);
+        await db.query(`CREATE FUNCTION founder_test_drop_at_commit_events() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_terminate_backend(pg_backend_pid());
+  RETURN NULL;
+END $$`);
+        await db.query(`CREATE CONSTRAINT TRIGGER founder_test_drop_at_commit_events AFTER INSERT ON subscription_events
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION founder_test_drop_at_commit_events()`);
+        const before = await everything(db);
+        const args = ["--clinic-id", "c1", "--seats", "7", "--reason", "r", "--by", "b"];
+
+        await fails("F29", env, args, { exit: 1, last: { is: "commit failed" } });
+        expect(await everything(db), "F29: the rows are unchanged").toEqual(before);
+
+        // Control: without the trigger the same command commits.
+        await db.query(`DROP TRIGGER founder_test_drop_at_commit_events ON subscription_events`);
+        await succeeds("F29 control: the same command with the trigger dropped", env, args);
+        expect(
+          { seats: (await subOf(db)).seats, limit: await limitOf(db) },
+          "F29 control: c1's seats and limit after the run",
+        ).toEqual({ seats: 7, limit: 7 });
       }),
     MIGRATED_MS,
   );

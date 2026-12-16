@@ -206,7 +206,19 @@ async function fixtureDb(defer: Defer, tag: string): Promise<Db> {
   // O11, O12 and O22 add more than one therapist to c1, which this fixture
   // leaves at 4 of 5. These tests aren't about seats, so both clinics get
   // room. The limit's own tests are in pg-seats.test.ts.
-  await db.query(`UPDATE clinics SET seat_limit = 50 WHERE id IN ('c1', 'c2')`);
+  // #130 (PR 130-0): a dual write in one transaction (one multi-statement
+  // query), because from 130a a clinic's limit moves only with its
+  // subscription's seats: the cause `founder`, `UPDATE subscriptions SET
+  // seats`, then `UPDATE clinics SET seat_limit`. On main the second write
+  // does the work; from 130a it is a no-op that passes the guard. GREEN on
+  // main and on 130a.
+  await db.query(
+    `BEGIN;
+     SELECT set_config('mada.subscription_cause', 'founder', true);
+     UPDATE subscriptions SET seats = 50, reason = 'اختبار' WHERE clinic_id IN ('c1', 'c2');
+     UPDATE clinics SET seat_limit = 50 WHERE id IN ('c1', 'c2');
+     COMMIT`,
+  );
   for (const a of ACCOUNTS) {
     await db.query(`INSERT INTO staff(id, name, phone, email, "createdAt") VALUES ($1, $2, $3, $4, $5)`, [
       a.id,

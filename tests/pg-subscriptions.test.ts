@@ -52,6 +52,12 @@ import {
 // pg-seats.test.ts, pg-plans.test.ts and pg-founder.test.ts. Nothing is
 // shared. Every value is a bound parameter, times come from the database
 // clock, and rows are compared as `row::text` or `to_jsonb`.
+//
+// #130 (PR 130-0) edits this file on purpose (E10), each place marked "#130":
+// SB3's trigger lists gain `subscriptions_seat_limit` and
+// `clinics_seat_limit_guard`, and its function list gains
+// `subscription_seat_limit` (red on main until 130a merges, by design); SB6's
+// control updates `status` instead of `seats` (green on main and on 130a).
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = path.join(ROOT, "scripts", "founder.mjs");
@@ -673,7 +679,7 @@ describe("every clinic has a subscription (#129)", () => {
   );
 
   it(
-    "SB3: a fresh database has both tables with the named constraints, keys and policies, the seven triggers, and four invoker functions with a pinned search_path that mada_app may not execute",
+    "SB3: a fresh database has both tables with the named constraints, keys and policies, the eight triggers, and five invoker functions with a pinned search_path that mada_app may not execute",
     () =>
       withCleanup(async (defer) => {
         // Done-when "the objects are exactly as specified". A template copy,
@@ -796,9 +802,14 @@ describe("every clinic has a subscription (#129)", () => {
             { tbl: "subscriptions", tgname: "subscriptions_no_delete", tgenabled: "O", proname: "subscription_refuse", events: "DELETE", timing: "BEFORE", level: "ROW" },
             { tbl: "subscriptions", tgname: "subscriptions_no_truncate", tgenabled: "O", proname: "subscription_refuse", events: "TRUNCATE", timing: "BEFORE", level: "STATEMENT" },
             { tbl: "subscriptions", tgname: "subscriptions_record", tgenabled: "O", proname: "subscription_record", events: "INSERT OR UPDATE", timing: "AFTER", level: "ROW" },
+            // 0019_seat_limit_follows_subscription.sql (#130, PR 130-0): red
+            // on main until 130a merges, by design.
+            { tbl: "subscriptions", tgname: "subscriptions_seat_limit", tgenabled: "O", proname: "subscription_seat_limit", events: "INSERT OR UPDATE", timing: "AFTER", level: "ROW" },
           ],
           "triggers on clinics": [
             { tgname: "clinics_seat_limit_changed", tgenabled: "O", proname: "seat_limit_record" },
+            // #130 (PR 130-0): red on main until 130a merges, by design.
+            { tgname: "clinics_seat_limit_guard", tgenabled: "O", proname: "seat_limit_guard" },
             { tgname: "clinics_seat_limit_inserted", tgenabled: "O", proname: "seat_limit_record" },
             { tgname: "clinics_subscription_created", tgenabled: "O", proname: "subscription_create_default" },
           ],
@@ -828,6 +839,8 @@ describe("every clinic has a subscription (#129)", () => {
           { proname: "subscription_guard", ...invoker([pinned]) },
           { proname: "subscription_record", ...invoker([pinned]) },
           { proname: "subscription_refuse", ...invoker([pinned]) },
+          // #130 (PR 130-0): red on main until 130a merges, by design.
+          { proname: "subscription_seat_limit", ...invoker([pinned]) },
         ]);
       }),
     ONE_SERVER_MS,
@@ -1129,18 +1142,21 @@ describe("every clinic has a subscription (#129)", () => {
         await granted.query(`GRANT UPDATE ON subscriptions TO mada_app`);
         await granted.query(`GRANT INSERT ON subscription_events TO mada_app`);
         const eventsBefore = await eventCount(granted, "c1");
-        const outcome = await asApp(granted, { clinic: "c1", cause: "owner" }, [`UPDATE subscriptions SET seats = 9 WHERE clinic_id = 'c1'`]);
+        // #130 (PR 130-0): the control changes the status, not the seats: from
+        // 130a a seats change also updates clinics, which mada_app may not do
+        // (SS5 (d)). Green on main and on 130a.
+        const outcome = await asApp(granted, { clinic: "c1", cause: "owner" }, [`UPDATE subscriptions SET status = 'cancelled' WHERE clinic_id = 'c1'`]);
         expect(
           {
             update: outcome,
-            seats: await granted.query(`SELECT seats FROM subscriptions WHERE clinic_id = 'c1'`),
+            status: await granted.query(`SELECT status FROM subscriptions WHERE clinic_id = 'c1'`),
             "new events": (await eventCount(granted, "c1")) - eventsBefore,
             "the last event": (
               await granted.query(`SELECT cause, db_role FROM subscription_events WHERE clinic_id = 'c1' ORDER BY id DESC LIMIT 1`)
             )[0],
           },
           "control: UPDATE on subscriptions and INSERT on subscription_events granted",
-        ).toEqual({ update: { rows: [] }, seats: [{ seats: 9 }], "new events": 1, "the last event": { cause: "owner", db_role: "mada_app" } });
+        ).toEqual({ update: { rows: [] }, status: [{ status: "cancelled" }], "new events": 1, "the last event": { cause: "owner", db_role: "mada_app" } });
       }),
     ONE_SERVER_MS,
   );

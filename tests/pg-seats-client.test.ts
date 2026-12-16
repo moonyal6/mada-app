@@ -97,6 +97,24 @@ async function badgeTextAfter(page: Page, want: string, ms: number): Promise<str
   return (await badge.count()) > 0 ? await badge.first().textContent() : null;
 }
 
+/**
+ * As admin, sets c1's seat limit, edited for #130 (PR 130-0) as a dual write in
+ * one transaction (one multi-statement query): the cause `founder`,
+ * `UPDATE subscriptions SET seats`, then `UPDATE clinics SET seat_limit`. On
+ * main the second write does the work. From 130a the first one moves the limit
+ * and the second is a no-op that passes the guard. GREEN on main and on 130a.
+ */
+function setC1Limit(db: TestDb, limit: number) {
+  if (!Number.isInteger(limit)) throw new Error(`setC1Limit: ${limit} is not an integer`);
+  return db.query(
+    `BEGIN;
+     SELECT set_config('mada.subscription_cause', 'founder', true);
+     UPDATE subscriptions SET seats = ${limit}, reason = 'اختبار' WHERE clinic_id = 'c1';
+     UPDATE clinics SET seat_limit = ${limit} WHERE id = 'c1';
+     COMMIT`,
+  );
+}
+
 const where = (page: Page, docs: string[]) => `current URL ${page.url()}; document requests ${JSON.stringify(docs)}`;
 
 describe("#109 the owner sees seats used against the limit on /staff (browser)", () => {
@@ -156,7 +174,7 @@ describe("#109 the owner sees seats used against the limit on /staff (browser)",
         ).toEqual({ text: seatsText(2, 5), "document requests": docsBefore });
 
         // (3) Admin lowers the limit to 4; the page is reloaded.
-        await ctx.db.query(`UPDATE clinics SET seat_limit = 4 WHERE id = 'c1'`);
+        await setC1Limit(ctx.db, 4);
         await page.reload();
         expect(await badgeTextAfter(page, seatsText(2, 4), 15_000), `(3) after the limit is set to 4 and a reload; ${where(page, docs)}`).toBe(
           seatsText(2, 4),
@@ -195,7 +213,7 @@ describe("#110 the owner is told on /staff when the clinic has no free seat (bro
         const NEW_EMAIL = "td@se11.test";
 
         // Setup: the owner, ta and tb are 3 used; as admin, c1's limit is 3.
-        await ctx.db.query(`UPDATE clinics SET seat_limit = 3 WHERE id = 'c1'`);
+        await setC1Limit(ctx.db, 3);
         await page.goto(`${ctx.server.base}/staff`);
         expect(await badgeTextAfter(page, seatsText(3, 3), 15_000), `setup: the badge on /staff; ${where(page, docs)}`).toBe(seatsText(3, 3));
 
