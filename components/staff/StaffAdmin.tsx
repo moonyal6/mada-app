@@ -40,6 +40,8 @@ function messageFor(e: unknown, own: Record<string, string> = {}): string {
 // character, because overflowWrap "anywhere" lets them break between letters.
 const COLS = { gridTemplateColumns: "minmax(160px, 1.4fr) minmax(180px, 1.4fr) 70px 80px 120px", minWidth: 680 };
 const SCROLL = { overflowX: "auto" } as const;
+// #157: let the team toolbar wrap at phone width so the export and add buttons stay on screen.
+const TOOLBAR = { flexWrap: "wrap" } as const;
 const ALERT = { color: "var(--danger)", fontSize: 13, marginBottom: 10 } as const;
 const EMPTY_FORM = { name: "", identifier: "" };
 
@@ -163,7 +165,7 @@ export function StaffAdmin() {
 
   return (
     <>
-      <div className="toolbar">
+      <div className="toolbar" style={TOOLBAR}>
         {seats ? <span className="badge grey">{`المقاعد المستخدمة: ${seats.used} من ${seats.limit}`}</span> : null}
         <div className="spacer" style={{ flex: 1 }} />
         <ExportButton forbidden={MESSAGES.forbidden} generic={GENERIC} network={NETWORK} />
