@@ -8,6 +8,12 @@ import type {
   AuditEntry,
   AuditKind,
   ClinicalSession,
+  ClinicExport,
+  ExportAdherence,
+  ExportPainLog,
+  ExportRecording,
+  ExportSegment,
+  ExportSession,
   InventoryItem,
   Invoice,
   Patient,
@@ -266,14 +272,18 @@ function ready(): Promise<void> {
 /**
  * Runs `fn` between BEGIN and COMMIT on one pooled client, once startup has
  * finished. On any error the transaction is rolled back, and the client
- * always goes back to the pool.
+ * always goes back to the pool. `isolation` is only for a transaction that
+ * must read one snapshot (#132); every other caller sends plain BEGIN.
  */
-async function transaction<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
+async function transaction<T>(
+  fn: (db: PoolClient) => Promise<T>,
+  isolation?: "repeatable read",
+): Promise<T> {
   await ready();
   const client = await pool().connect();
   let broken: Error | undefined;
   try {
-    await client.query("BEGIN");
+    await client.query(isolation ? "BEGIN ISOLATION LEVEL REPEATABLE READ" : "BEGIN");
     const out = await fn(client);
     await client.query("COMMIT");
     return out;
@@ -294,11 +304,16 @@ async function transaction<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
  * the pooled connection carries no clinic into the next request. Every query
  * on a clinic-scoped table runs inside one of these.
  */
-function inClinic<T>(clinicId: string, fn: (db: PoolClient) => Promise<T>): Promise<T> {
+function inClinic<T>(
+  clinicId: string,
+  fn: (db: PoolClient) => Promise<T>,
+  isolation?: "repeatable read",
+): Promise<T> {
   return transaction(async (db) => {
+    // Under REPEATABLE READ the snapshot is taken by this first statement.
     await db.query("SELECT set_config('app.clinic_id', $1, true)", [clinicId]);
     return fn(db);
-  });
+  }, isolation);
 }
 
 /** Rows of one query, as `clinicId`. */
@@ -1334,6 +1349,112 @@ export async function openPatientAudit(
     ).rows;
     return { status: "viewed", patient: { id: patient.id, name: patient.name }, entries };
   });
+}
+
+/** Shown in the file's `about`: what the file holds and doesn't (#132 D3). */
+const EXPORT_ABOUT =
+  "ملف بيانات العيادة كما حفظته مدى: الفريق ومنه الحسابات الموقوفة، والمرضى، والجلسات وملاحظاتها، ونصوص التسجيلات، والفواتير، والمواعيد، وسجلات التمارين والألم التي أدخلها المرضى، والمخزون. لا يضم الملف التسجيلات الصوتية. الحقل suggestedDx اقتراحات النموذج للتشخيص، والتشخيص الذي اعتمده المعالج في الحقل dx.";
+
+/**
+ * Everything the clinic holds, for its owner (#132): one transaction acting
+ * for the clinic at REPEATABLE READ, so the file is one snapshot. All reads
+ * come first, then one `clinic_exported` row per patient in ascending
+ * patient-id order. The first failed insert returns `unrecorded` with nothing
+ * more run on the client: the data is not handed out and no row is kept. A
+ * clinic with no patients writes no row. The handout token, audio, the audit
+ * record and the sign-in and subscription tables are not read.
+ */
+export async function exportClinic(
+  viewer: Viewer,
+): Promise<{ status: "exported"; data: ClinicExport } | { status: "unrecorded" }> {
+  const exportedAt = nowIso();
+  const id = viewer.clinicId;
+  return inClinic(
+    id,
+    async (db) => {
+      const [clinic] = (await db.query<{ id: string; name: string }>("SELECT id, name FROM clinics WHERE id=$1", [id]))
+        .rows;
+      if (!clinic) throw new Error(`No clinic "${id}" in clinics.`);
+      const staff = (
+        await db.query(`${STAFF_SELECT} ORDER BY m."createdAt" COLLATE "C", s.id COLLATE "C"`, [id])
+      ).rows.map(toStaffMember);
+      const patients = (
+        await db.query(`SELECT * FROM patients WHERE clinic_id=$1 ORDER BY id COLLATE "C"`, [id])
+      ).rows.map(toPatient);
+      const sessions = (
+        await db.query(`SELECT * FROM sessions WHERE clinic_id=$1 ORDER BY id COLLATE "C"`, [id])
+      ).rows.map((r): ExportSession => {
+        const exported = { ...toSession(r), staffId: (r.staff_id as string | null) ?? null };
+        delete (exported as Partial<ClinicalSession>).handoutToken;
+        return exported;
+      });
+      const recordings = (
+        await db.query<ExportRecording>(
+          `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE clinic_id=$1 ORDER BY id COLLATE "C"`,
+          [id],
+        )
+      ).rows;
+      const segments = (
+        await db.query<ExportSegment>(
+          `SELECT "recordingId", seq, status, text, "createdAt", "updatedAt" FROM segments WHERE clinic_id=$1
+           ORDER BY "recordingId" COLLATE "C", seq`,
+          [id],
+        )
+      ).rows;
+      const invoices = (
+        await db.query(`SELECT * FROM invoices WHERE clinic_id=$1 ORDER BY id COLLATE "C"`, [id])
+      ).rows.map(toInvoice);
+      const appointments = (
+        await db.query<Appointment>(
+          `SELECT ${APPOINTMENT_COLUMNS} FROM appointments WHERE clinic_id=$1 ORDER BY id COLLATE "C"`,
+          [id],
+        )
+      ).rows;
+      const adherence = (
+        await db.query<Omit<ExportAdherence, "done"> & { done: number }>(
+          `SELECT "sessionId", day, "exIdx", done, "updatedAt" FROM adherence WHERE clinic_id=$1
+           ORDER BY "sessionId" COLLATE "C", day COLLATE "C", "exIdx"`,
+          [id],
+        )
+      ).rows.map((r): ExportAdherence => ({ ...r, done: !!r.done }));
+      const painLogs = (
+        await db.query<ExportPainLog>(
+          `SELECT "sessionId", day, pain, "updatedAt" FROM pain_logs WHERE clinic_id=$1
+           ORDER BY "sessionId" COLLATE "C", day COLLATE "C"`,
+          [id],
+        )
+      ).rows;
+      const inventory = (
+        await db.query<InventoryItem>(
+          `SELECT id, name, qty, min, unit FROM inventory WHERE clinic_id=$1 ORDER BY id COLLATE "C"`,
+          [id],
+        )
+      ).rows;
+      for (const p of patients) {
+        if (!(await recordEvent(db, viewer, p.id, "clinic_exported", null))) return { status: "unrecorded" };
+      }
+      const data: ClinicExport = {
+        format: "mada-clinic-export",
+        version: 1,
+        about: EXPORT_ABOUT,
+        exportedAt,
+        clinic: { id: clinic.id, name: clinic.name },
+        exportedBy: viewer.staffId,
+        staff,
+        patients,
+        sessions,
+        recordings,
+        segments,
+        invoices,
+        appointments,
+        adherence,
+        painLogs,
+        inventory,
+      };
+      return { status: "exported", data };
+    },
+    "repeatable read",
+  );
 }
 
 /* ─── Login codes (#45) ───────────────────────────────────────────────── */

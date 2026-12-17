@@ -283,3 +283,10 @@ owner is a superuser or holds SET on that parameter. Why it mattered: a
 migration draft passed on a superuser dev role and would have failed for the
 real owner. Use save, `set_config(…, true)`, restore inside the function, and
 try migration DDL as a NOSUPERUSER BYPASSRLS owner before pushing.
+
+## Under REPEATABLE READ the first statement after BEGIN takes the snapshot
+`inClinic`'s `set_config` is that statement, so a read-only export sees one
+snapshot from there on. Why it mattered (#132): under READ COMMITTED a patient
+and session committed between two reads gave a session without its patient and
+no audit row for that patient. Pass the isolation level as the trailing
+optional parameter of `transaction`/`inClinic` so no other caller changes.

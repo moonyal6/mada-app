@@ -226,7 +226,8 @@ export type AuditKind =
   | "report_sealed"
   | "report_unsealed"
   | "session_finished"
-  | "audit_opened";
+  | "audit_opened"
+  | "clinic_exported";
 
 /**
  * One row of a patient's audit record as the owner's view lists it (#113).
@@ -242,4 +243,40 @@ export type AuditEntry = {
   staffName: string | null;
   sessionId: string | null;
   sessionDate: string | null;
+};
+
+/* ─── Clinic export (#132) ────────────────────────────────────────────── */
+
+/** A session as the export carries it: no handout token, plus who ran it. */
+export type ExportSession = Omit<ClinicalSession, "handoutToken"> & { staffId: string | null };
+export type ExportRecording = { id: string; sessionId: string; mime: string; startedAt: string };
+export type ExportSegment = {
+  recordingId: string;
+  seq: number;
+  status: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+};
+export type ExportAdherence = { sessionId: string; day: string; exIdx: number; done: boolean; updatedAt: string };
+export type ExportPainLog = { sessionId: string; day: string; pain: number; updatedAt: string };
+
+/** The file the clinic's owner downloads: every record of the clinic, text only. */
+export type ClinicExport = {
+  format: "mada-clinic-export";
+  version: 1;
+  about: string;
+  exportedAt: string;
+  clinic: { id: string; name: string };
+  exportedBy: string;
+  staff: StaffMember[];
+  patients: Patient[];
+  sessions: ExportSession[];
+  recordings: ExportRecording[];
+  segments: ExportSegment[];
+  invoices: Invoice[];
+  appointments: Appointment[];
+  adherence: ExportAdherence[];
+  painLogs: ExportPainLog[];
+  inventory: InventoryItem[];
 };

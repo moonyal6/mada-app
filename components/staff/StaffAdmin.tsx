@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, apiGet, apiSend } from "@/lib/api";
 import { Icon } from "@/components/icons";
+import { ExportButton } from "@/components/staff/ExportButton";
 import { Drawer } from "@/components/ui/Drawer";
 import { useToast } from "@/components/ui/ToastProvider";
 import { REFUSED } from "@/lib/readOnly";
@@ -165,6 +166,7 @@ export function StaffAdmin() {
       <div className="toolbar">
         {seats ? <span className="badge grey">{`المقاعد المستخدمة: ${seats.used} من ${seats.limit}`}</span> : null}
         <div className="spacer" style={{ flex: 1 }} />
+        <ExportButton forbidden={MESSAGES.forbidden} generic={GENERIC} network={NETWORK} />
         <button className="btn btn-primary" onClick={openAdd}>
           <Icon name="plus" /> إضافة معالج
         </button>

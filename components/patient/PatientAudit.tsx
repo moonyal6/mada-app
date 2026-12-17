@@ -21,6 +21,7 @@ const KIND_LABEL: Record<AuditKind, string> = {
   report_unsealed: "إلغاء اعتماد التقرير",
   session_finished: "إنهاء الجلسة",
   audit_opened: "عرض سجل الاطلاع والتعديل",
+  clinic_exported: "تصدير بيانات العيادة",
 };
 
 /** Always shown: what the record doesn't cover (#113 D12). */
