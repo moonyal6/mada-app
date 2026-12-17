@@ -2373,7 +2373,8 @@ describe("founder script: create a clinic and its owner (#44)", () => {
 
   /** A time the JSON prints, as "instant" when it is an ISO string within a millisecond of the row's, else as printed. */
   const instantOf = (printed: unknown, ms: unknown) => {
-    if (printed === null || printed === undefined) return printed ?? "missing";
+    if (printed === undefined) return "missing";
+    if (printed === null) return null;
     if (typeof printed !== "string" || !ISO.test(printed)) return `not an ISO time: ${JSON.stringify(printed)}`;
     return typeof ms === "number" && Math.abs(Date.parse(printed) - ms) <= 1 ? "instant" : printed;
   };
