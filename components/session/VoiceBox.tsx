@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, apiSend } from "@/lib/api";
+import { REFUSED, isReadOnlyRefused } from "@/lib/readOnly";
+import { useToast } from "@/components/ui/ToastProvider";
 import { toAr } from "@/lib/arabic";
 import { Icon } from "@/components/icons";
 import { SegmentedRecorder, type RecorderSnapshot } from "@/lib/voice/recorder";
@@ -62,6 +64,7 @@ export function VoiceBox({
   onConsented: (s: ClinicalSession) => void;
   onTranscript: (text: string, sessionId: string) => void;
 }) {
+  const toast = useToast();
   const [stt, setStt] = useState<SttStatus | null>(null);
   const [snap, setSnap] = useState<RecorderSnapshot>(IDLE);
   const [consentOpen, setConsentOpen] = useState(false);
@@ -215,12 +218,17 @@ export function VoiceBox({
       onConsented(updated);
       setConsentOpen(false);
       await begin();
-    } catch {
-      /* leave the modal open; the therapist can retry */
+    } catch (err) {
+      // A read-only clinic (#131) can't record: close the modal and say why.
+      // Any other failure leaves the modal open; the therapist can retry.
+      if (isReadOnlyRefused(err)) {
+        setConsentOpen(false);
+        toast(REFUSED);
+      }
     } finally {
       setConsentBusy(false);
     }
-  }, [session.id, onConsented, begin]);
+  }, [session.id, onConsented, begin, toast]);
 
   const retryFailed = useCallback(async () => {
     for (const w of watchersRef.current) {

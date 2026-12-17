@@ -14,6 +14,7 @@
  */
 
 import { apiFetch, holdSignInRedirect, isSignedOut } from "@/lib/api";
+import { READ_ONLY_CODE, REFUSED } from "@/lib/readOnly";
 
 export type RecorderSnapshot = {
   phase: "idle" | "starting" | "recording" | "draining" | "stopped" | "error";
@@ -142,6 +143,16 @@ export class SegmentedRecorder {
       if (this.destroyed) {
         this.stopTracks();
         return;
+      }
+      if (res.status === 403) {
+        // A read-only clinic (#131): say why, not "check the connection".
+        const refusal = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        if (refusal?.error === READ_ONLY_CODE) {
+          this.stopTracks();
+          if (this.destroyed) return;
+          this.set({ phase: "error", error: REFUSED });
+          return;
+        }
       }
       if (!res.ok) throw new Error(String(res.status));
       recordingId = ((await res.json()) as { id: string }).id;

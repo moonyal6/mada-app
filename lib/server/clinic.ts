@@ -1,5 +1,7 @@
 import "server-only";
 import { currentSignIn } from "./authSession";
+import { subscriptionStatus } from "./db";
+import { READ_ONLY_CODE, REFUSED } from "@/lib/readOnly";
 
 /**
  * The clinic this request acts for (#47): the signed-in account's
@@ -51,6 +53,22 @@ export function changeNotRecorded(): Response {
 export function forbidden(): Response {
   return Response.json(
     { error: "forbidden" },
+    { status: 403, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/**
+ * The read-only gate (#131). Null when the clinic may write; the 403 answer
+ * when its subscription is `read_only`. Read live on every call, no cache. A
+ * clinic with no subscription row is an error, so the write fails closed
+ * with a 500 (D7).
+ */
+export async function refuseIfReadOnly(clinicId: string): Promise<Response | null> {
+  const status = await subscriptionStatus(clinicId);
+  if (status === null) throw new Error(`No subscription for clinic "${clinicId}".`);
+  if (status !== "read_only") return null;
+  return Response.json(
+    { error: READ_ONLY_CODE, message: REFUSED },
     { status: 403, headers: { "Cache-Control": "no-store" } },
   );
 }

@@ -1,5 +1,5 @@
 import { currentSignIn } from "@/lib/server/authSession";
-import { forbidden, signedOut } from "@/lib/server/clinic";
+import { forbidden, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 import { reactivateStaff } from "@/lib/server/db";
 
 export const runtime = "nodejs";
@@ -22,6 +22,8 @@ export async function POST(
   const signIn = await currentSignIn();
   if (!signIn) return signedOut();
   if (signIn.role !== "owner") return forbidden();
+  const refused = await refuseIfReadOnly(signIn.clinicId);
+  if (refused) return refused;
   const { id } = await params;
 
   const result = await reactivateStaff(signIn.clinicId, signIn.staffId, id);

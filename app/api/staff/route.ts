@@ -1,5 +1,5 @@
 import { currentSignIn } from "@/lib/server/authSession";
-import { forbidden, signedOut } from "@/lib/server/clinic";
+import { forbidden, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 import { addTherapist, clinicSeats, listStaff } from "@/lib/server/db";
 import { normalizeIdentifier } from "@/lib/signInInput";
 import { normalizeStaffName } from "@/lib/staffInput";
@@ -41,6 +41,8 @@ export async function POST(request: Request) {
   const signIn = await currentSignIn();
   if (!signIn) return signedOut();
   if (signIn.role !== "owner") return forbidden();
+  const refused = await refuseIfReadOnly(signIn.clinicId);
+  if (refused) return refused;
 
   let body: unknown;
   try {

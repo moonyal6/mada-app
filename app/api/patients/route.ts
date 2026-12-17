@@ -1,6 +1,6 @@
 import { createPatient, listPatients, nextFileNo } from "@/lib/server/db";
 import { currentSignIn } from "@/lib/server/authSession";
-import { changeNotRecorded, currentClinicId, signedOut } from "@/lib/server/clinic";
+import { changeNotRecorded, currentClinicId, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 import { isCaseKey } from "@/lib/data/cases";
 
 export const runtime = "nodejs";
@@ -20,6 +20,8 @@ export async function GET() {
 export async function POST(request: Request) {
   const signIn = await currentSignIn();
   if (!signIn) return signedOut();
+  const refused = await refuseIfReadOnly(signIn.clinicId);
+  if (refused) return refused;
   let body: Record<string, unknown>;
   try {
     body = await request.json();

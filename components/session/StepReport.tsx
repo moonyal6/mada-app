@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { apiSend } from "@/lib/api";
+import { REFUSED, isReadOnlyRefused } from "@/lib/readOnly";
 import { buildPackage } from "@/lib/buildPackage";
 import { copyText } from "@/lib/clipboard";
 import { therapistOf } from "@/lib/therapist";
@@ -45,9 +46,11 @@ export function StepReport({
       update({ report: text, sealed: false, sealDate: "" });
       setDraftShown(true);
       setView("preview");
-    } catch {
+    } catch (err) {
       setGenError(
-        "تعذّر توليد التقرير — حاول مجدداً، أو استخدم وضع «نسخ ولصق يدوي».",
+        isReadOnlyRefused(err)
+          ? REFUSED
+          : "تعذّر توليد التقرير — حاول مجدداً، أو استخدم وضع «نسخ ولصق يدوي».",
       );
     } finally {
       setGenerating(false);

@@ -422,6 +422,19 @@ export async function clinicName(id: string): Promise<string> {
   return r.name;
 }
 
+/**
+ * A clinic's subscription status, read on every call (no cache, #131), or null
+ * when the clinic has no subscription row.
+ */
+export async function subscriptionStatus(clinicId: string): Promise<string | null> {
+  const [r] = await rows<{ status: string }>(
+    clinicId,
+    "SELECT status FROM subscriptions WHERE clinic_id=$1",
+    [clinicId],
+  );
+  return r ? r.status : null;
+}
+
 /** An account's display name, as seen from `clinicId`, read on every call (no cache, #48). */
 export async function staffName(clinicId: string, staffId: string): Promise<string> {
   const [r] = await rows<{ name: string }>(clinicId, "SELECT name FROM staff WHERE id=$1", [staffId]);

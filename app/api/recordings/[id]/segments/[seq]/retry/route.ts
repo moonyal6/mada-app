@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { getSegment, setSegmentStatus } from "@/lib/server/db";
 import { enqueueSegment } from "@/lib/server/transcribe/queue";
-import { currentClinicId, signedOut } from "@/lib/server/clinic";
+import { currentClinicId, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 import { STT_COOKIE, normalizeSttChoice } from "@/lib/stt";
 
 export const runtime = "nodejs";
@@ -18,6 +18,8 @@ export async function POST(
   const { id, seq: seqRaw } = await params;
   const clinicId = await currentClinicId();
   if (!clinicId) return signedOut();
+  const refused = await refuseIfReadOnly(clinicId);
+  if (refused) return refused;
   const seq = Number(seqRaw);
   const segment = await getSegment(clinicId, id, seq);
   if (!segment) return Response.json({ error: "not_found" }, { status: 404 });

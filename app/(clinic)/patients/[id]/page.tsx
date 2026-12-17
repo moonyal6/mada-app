@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiGet, apiSend } from "@/lib/api";
 import { OPEN_REFUSED, isOpenRefused } from "@/lib/openRefused";
+import { REFUSED, isReadOnlyRefused } from "@/lib/readOnly";
 import { toAr } from "@/lib/arabic";
 import { caseLabel, fmtDate, money } from "@/lib/format";
 import { Icon } from "@/components/icons";
@@ -98,8 +99,8 @@ export default function PatientDetailPage({
         { patientId: p.id },
       );
       router.push(`/session?id=${session.id}`);
-    } catch {
-      toast("تعذّر بدء الجلسة");
+    } catch (err) {
+      toast(isReadOnlyRefused(err) ? REFUSED : "تعذّر بدء الجلسة");
       setStarting(false);
     }
   };

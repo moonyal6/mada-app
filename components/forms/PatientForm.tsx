@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CASES, CASE_KEYS } from "@/lib/data/cases";
 import { apiSend } from "@/lib/api";
+import { REFUSED, isReadOnlyRefused } from "@/lib/readOnly";
 import { useToast } from "@/components/ui/ToastProvider";
 import { Seg } from "@/components/ui/bits";
 import type { Patient } from "@/lib/types";
@@ -40,8 +41,8 @@ export function PatientForm({ onSaved }: { onSaved: (p: Patient) => void }) {
       );
       toast("أُضيف المريض");
       onSaved(patient);
-    } catch {
-      toast("تعذّر حفظ المريض");
+    } catch (err) {
+      toast(isReadOnlyRefused(err) ? REFUSED : "تعذّر حفظ المريض");
     } finally {
       setBusy(false);
     }

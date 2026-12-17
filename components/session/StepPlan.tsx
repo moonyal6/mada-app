@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { apiSend } from "@/lib/api";
+import { REFUSED, isReadOnlyRefused } from "@/lib/readOnly";
 import { toAr } from "@/lib/arabic";
 import { EX } from "@/lib/data/exercises";
 import { DX_SUGGEST } from "@/lib/data/diagnoses";
@@ -127,8 +128,12 @@ export function StepPlan({
         { query: q },
       );
       setAiSuggestions(exercises);
-    } catch {
-      setSearchError("تعذّر الاقتراح — تحقّق من الاتصال ثم حاول مجدداً.");
+    } catch (err) {
+      setSearchError(
+        isReadOnlyRefused(err)
+          ? REFUSED
+          : "تعذّر الاقتراح — تحقّق من الاتصال ثم حاول مجدداً.",
+      );
     } finally {
       setSearching(false);
     }

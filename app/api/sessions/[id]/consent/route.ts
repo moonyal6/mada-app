@@ -1,5 +1,5 @@
 import { getSession, setSessionConsent } from "@/lib/server/db";
-import { currentClinicId, signedOut } from "@/lib/server/clinic";
+import { currentClinicId, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
@@ -11,6 +11,8 @@ export async function POST(
   const { id } = await params;
   const clinicId = await currentClinicId();
   if (!clinicId) return signedOut();
+  const refused = await refuseIfReadOnly(clinicId);
+  if (refused) return refused;
   if (!(await getSession(clinicId, id))) {
     return Response.json({ error: "not_found" }, { status: 404 });
   }

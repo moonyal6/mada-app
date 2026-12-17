@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { ClinicShell } from "@/components/layout/ClinicShell";
 import { currentSignIn } from "@/lib/server/authSession";
-import { clinicName, staffName } from "@/lib/server/db";
+import { clinicName, staffName, subscriptionStatus } from "@/lib/server/db";
 
 export default async function ClinicLayout({ children }: { children: ReactNode }) {
   // A full page load of any clinic page needs a live session (#47). This
@@ -12,12 +12,18 @@ export default async function ClinicLayout({ children }: { children: ReactNode }
   if (!signIn) redirect("/signin");
   // The clinic's and the account's names, read on every full page load (no
   // cache), so a rename shows on the next load.
-  const [clinic, account] = await Promise.all([
+  const [clinic, account, status] = await Promise.all([
     clinicName(signIn.clinicId),
     staffName(signIn.clinicId, signIn.staffId),
+    subscriptionStatus(signIn.clinicId),
   ]);
   return (
-    <ClinicShell clinicName={clinic} staffName={account} isOwner={signIn.role === "owner"}>
+    <ClinicShell
+      clinicName={clinic}
+      staffName={account}
+      isOwner={signIn.role === "owner"}
+      readOnly={status === "read_only"}
+    >
       {children}
     </ClinicShell>
   );

@@ -1,5 +1,5 @@
 import { createRecording, getSession } from "@/lib/server/db";
-import { currentClinicId, signedOut } from "@/lib/server/clinic";
+import { currentClinicId, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
@@ -7,6 +7,8 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   const clinicId = await currentClinicId();
   if (!clinicId) return signedOut();
+  const refused = await refuseIfReadOnly(clinicId);
+  if (refused) return refused;
   let body: Record<string, unknown>;
   try {
     body = await request.json();

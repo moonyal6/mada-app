@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { cookies } from "next/headers";
 import { getRecording, segmentPath, upsertSegment } from "@/lib/server/db";
-import { currentClinicId, signedOut } from "@/lib/server/clinic";
+import { currentClinicId, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 import { STT_COOKIE, normalizeSttChoice } from "@/lib/stt";
 import { enqueueSegment } from "@/lib/server/transcribe/queue";
 
@@ -29,6 +29,8 @@ export async function PUT(
   const { id, seq: seqRaw } = await params;
   const clinicId = await currentClinicId();
   if (!clinicId) return signedOut();
+  const refused = await refuseIfReadOnly(clinicId);
+  if (refused) return refused;
   const seq = Number(seqRaw);
   if (!Number.isInteger(seq) || seq < 0 || seq > 100_000) {
     return Response.json({ error: "invalid_seq" }, { status: 400 });

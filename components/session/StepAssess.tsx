@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { apiSend } from "@/lib/api";
+import { REFUSED, isReadOnlyRefused } from "@/lib/readOnly";
 import { Icon } from "@/components/icons";
 import { Spinner } from "@/components/ui/bits";
 import { VoiceBox } from "./VoiceBox";
@@ -46,9 +47,11 @@ export function StepAssess({
     } catch (err) {
       const code = (err as { code?: string }).code;
       setSuggestError(
-        code === "empty_dialogue"
-          ? "لا يوجد حوار بعد — سجّل أو اكتب أولاً."
-          : "تعذّر توليد الاقتراح — حاول مجدداً.",
+        isReadOnlyRefused(err)
+          ? REFUSED
+          : code === "empty_dialogue"
+            ? "لا يوجد حوار بعد — سجّل أو اكتب أولاً."
+            : "تعذّر توليد الاقتراح — حاول مجدداً.",
       );
     } finally {
       setSuggesting(false);

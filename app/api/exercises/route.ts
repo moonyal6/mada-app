@@ -4,7 +4,7 @@
  */
 import { claudeText } from "@/lib/server/claude";
 import { EX_SEARCH_SYS } from "@/lib/prompts";
-import { currentClinicId, signedOut } from "@/lib/server/clinic";
+import { currentClinicId, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 
 export const runtime = "nodejs";
 
@@ -25,7 +25,10 @@ function toSuggestion(value: unknown): Suggestion | null {
 }
 
 export async function POST(request: Request) {
-  if (!(await currentClinicId())) return signedOut();
+  const clinicId = await currentClinicId();
+  if (!clinicId) return signedOut();
+  const refused = await refuseIfReadOnly(clinicId);
+  if (refused) return refused;
   let body: unknown;
   try {
     body = await request.json();

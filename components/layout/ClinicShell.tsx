@@ -10,6 +10,7 @@ import { OwnerContext } from "./owner";
 import { toAr } from "@/lib/arabic";
 import { initialsOf } from "@/lib/therapist";
 import { apiGet } from "@/lib/api";
+import { BANNER, OWNER } from "@/lib/readOnly";
 
 type NavItem = { key: string; href: string; label: string; icon: IconName };
 
@@ -44,6 +45,7 @@ export function ClinicShell({
   clinicName,
   staffName,
   isOwner,
+  readOnly,
 }: {
   children: ReactNode;
   /** The signed-in clinic's name, read from `clinics` by the server layout. */
@@ -52,6 +54,8 @@ export function ClinicShell({
   staffName: string;
   /** Whether the signed-in account owns the clinic, read by the server layout on every load. */
   isOwner: boolean;
+  /** Whether the clinic's subscription is read-only (#131), read by the server layout on every load. */
+  readOnly: boolean;
 }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -157,6 +161,27 @@ export function ClinicShell({
             <div className="spacer" />
             <span className="chip">نسخة تجريبية</span>
           </header>
+          {readOnly ? (
+            <div
+              data-read-only-banner
+              style={{
+                background: "var(--gold-soft)",
+                color: "var(--gold-ink)",
+                border: "1px solid var(--gold-line)",
+                borderRadius: "var(--radius-sm)",
+                margin: "12px 24px 0",
+                padding: "10px 14px",
+                lineHeight: 1.7,
+              }}
+            >
+              <p style={{ margin: 0 }}>{BANNER}</p>
+              {isOwner ? (
+                <p data-read-only-owner style={{ margin: "4px 0 0", fontWeight: 600 }}>
+                  {OWNER}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           <div className="view">{children}</div>
         </div>
       </div>

@@ -5,6 +5,7 @@ import { ApiError, apiGet, apiSend } from "@/lib/api";
 import { Icon } from "@/components/icons";
 import { Drawer } from "@/components/ui/Drawer";
 import { useToast } from "@/components/ui/ToastProvider";
+import { REFUSED } from "@/lib/readOnly";
 import type { SeatUsage, StaffMember } from "@/lib/types";
 
 /** The server's error codes, in Arabic (#49). No client-side validation. */
@@ -16,6 +17,7 @@ const MESSAGES: Record<string, string> = {
   not_therapist: "لا يمكن إيقاف حساب المالك.",
   not_found: "لم يُعثر على هذا الحساب.",
   forbidden: "هذه الصفحة لمالك العيادة فقط.",
+  clinic_read_only: REFUSED,
   seat_limit_reached: "لا يوجد مقعد متاح في عيادتك. أوقف حساباً نشطاً أو اطلب زيادة عدد المقاعد.",
 };
 
