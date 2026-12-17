@@ -1,13 +1,14 @@
 // Founder command (#44): creates a clinic with its owner account, gives an
-// existing clinic (such as c1) an owner, or sets an existing clinic's seat
-// limit (#109), or creates a plan version or retires one (#128). It is the
-// only way to create a clinic for now: there is no self-signup, and the only
-// way to enter a plan's price. A person runs it with the database owner's
-// login; the app role can't write these tables.
+// existing clinic (such as c1) an owner, changes an existing clinic's
+// subscription by hand (#130: seats, comped with or without an end, a price
+// override per seat, each with a reason), or creates a plan version or
+// retires one (#128). It is the only way to create a clinic for now: there is
+// no self-signup, and the only way to enter a plan's price. A person runs it
+// with the database owner's login; the app role can't write these tables.
 //
 //   node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]
 //   node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]
-//   node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>
+//   node scripts/founder.mjs --clinic-id <id> --reason <text> --by <name> [--seats <n>] [--comped [--comp-end <YYYY-MM-DD>]] [--price-override-halalas <n|none>]
 //   node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <n> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>
 //   node scripts/founder.mjs --retire-plan <code> --plan-version <n>
 //
@@ -18,7 +19,8 @@
 // its owner") shows how to set it for one command without exporting it.
 //
 // Exit 0: committed. stdout is one line of JSON; stderr has the target line
-//         (and, in the plan-version mode, the price in SAR before it).
+//         (and, in the plan-version mode, the price in SAR before it; in the
+//         subscription mode, a numeric price override in SAR before it).
 // Exit 1: the database could not be reached, refused, or failed. The last
 //         stderr line says why and ends "Nothing was written." The exception
 //         is a failed COMMIT: then the outcome is not known, and it says so.
@@ -44,10 +46,23 @@
 //    messages aren't printed.
 //  - The command creates no table, runs no migration, grants nothing and
 //    sets no clinic context: the owner role is not subject to the policies.
-//  - In the seat-limit mode it sets one transaction-local setting,
-//    mada.seat_limit_by, through set_config(…, true) with the stored --by as
-//    a bound parameter. The trigger on clinics (0012) reads it as the actor
-//    of the seat_limit_events row it writes.
+//  - The subscription mode changes one row of subscriptions, in one
+//    transaction, and nothing else: never the plan, and no status other than
+//    comped. It sets two transaction-local settings through
+//    set_config(…, true): mada.subscription_cause = founder (0018 refuses a
+//    write without a cause) and mada.seat_limit_by, the stored --by as a
+//    bound parameter, which seat_limit_record (0019) reads as the actor of the
+//    seat_limit_events row it writes when seats change. Nothing here writes
+//    the clinic's seat_limit: since 0019 the database moves it with the
+//    subscription's seats, and refuses any other writer. It locks the
+//    subscription row first (FOR NO KEY UPDATE OF s) and the clinic row
+//    follows, the order every subscription writer uses (0019, D6). After the
+//    change it reads the limit back: a database that has 0018 but not 0019
+//    would commit the new seats without moving the limit, so a mismatch rolls
+//    everything back (exit 1).
+//  - A comp end is the last comped day, inclusive, in Asia/Riyadh: stored as
+//    the start of the next day there, computed in SQL from the bound date, and
+//    refused when that instant has passed.
 //  - The plan-version mode creates the next version of a plan code and
 //    retires the code's active version in the same transaction. It takes a
 //    SHARE ROW EXCLUSIVE lock on the plans table first, so two runs at once
@@ -67,10 +82,10 @@ const { argv, env, stderr, stdout } = process;
 const USAGE = [
   "usage: node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]",
   "       node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]",
-  "       node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>",
+  "       node scripts/founder.mjs --clinic-id <id> --reason <text> --by <name> [--seats <n>] [--comped [--comp-end <YYYY-MM-DD>]] [--price-override-halalas <n|none>]",
   "       node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <n> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>",
   "       node scripts/founder.mjs --retire-plan <code> --plan-version <n>",
-  "       Each option once, and at least one of --phone and --email.",
+  "       Each option once, and at least one of --phone and --email. The subscription form needs at least one of --seats, --comped and --price-override-halalas.",
 ].join("\n");
 
 /** `multiple`, so an option given twice is seen and refused, instead of the last one winning. */
@@ -82,6 +97,11 @@ const OPTIONS = /** @type {const} */ ({
   email: { type: "string", multiple: true },
   "seat-limit": { type: "string", multiple: true },
   by: { type: "string", multiple: true },
+  reason: { type: "string", multiple: true },
+  seats: { type: "string", multiple: true },
+  comped: { type: "boolean", multiple: true },
+  "comp-end": { type: "string", multiple: true },
+  "price-override-halalas": { type: "string", multiple: true },
   "plan-code": { type: "string", multiple: true },
   "name-ar": { type: "string", multiple: true },
   "name-en": { type: "string", multiple: true },
@@ -134,17 +154,44 @@ const NOTHING = "Nothing was written.";
  */
 
 /**
- * What to set in the seat-limit mode, validated.
- * @typedef {{ clinicId: string, limit: number, by: string }} SeatLimitInput
+ * What to change in the subscription mode, validated. `seats` is null when not
+ * given. `compEnd` is the typed date, null for none. `override` is null when
+ * the option wasn't given; its `halalas` is the digits as typed, or null for
+ * `none`.
+ * @typedef {{
+ *   clinicId: string,
+ *   reason: string,
+ *   by: string,
+ *   seats: number | null,
+ *   comped: boolean,
+ *   compEnd: string | null,
+ *   override: { halalas: string | null } | null,
+ * }} SubscriptionInput
  */
 
 /**
- * What a committed seat-limit run changed: the success JSON. `old` is the
- * value read under FOR UPDATE, before the change.
+ * A subscription as the success JSON prints it. Times are ISO strings.
+ * @typedef {{
+ *   status: string,
+ *   planCode: string | null,
+ *   planVersion: number | null,
+ *   seats: number,
+ *   pricePerSeatOverrideHalalas: number | null,
+ *   pricePerSeatOverrideSar: string | null,
+ *   currentPeriodStart: string,
+ *   currentPeriodEnd: string | null,
+ *   reason: string | null,
+ * }} SubscriptionJson
+ */
+
+/**
+ * What a committed subscription run changed: the success JSON. `old` is the
+ * row read under the lock, before the change.
  * @typedef {{
  *   clinic: { id: string, name: string, created: false },
+ *   subscription: { old: SubscriptionJson, new: SubscriptionJson },
  *   seatLimit: { old: number, new: number },
- * }} SeatLimitWritten
+ * }} SubscriptionWritten
  */
 
 /**
@@ -193,7 +240,7 @@ const NOTHING = "Nothing was written.";
 /**
  * How a run that got past its checks ended. `last` is the last stderr line,
  * without its `founder: ` prefix.
- * @typedef {{ exit: 0, written: Written | SeatLimitWritten | PlanWritten | RetireWritten } | { exit: 1, last: string }} Outcome
+ * @typedef {{ exit: 0, written: Written | SubscriptionWritten | PlanWritten | RetireWritten } | { exit: 1, last: string }} Outcome
  */
 
 /** An id in the shape of `uid()` in lib/server/db.ts: the prefix and 12 hex digits. @param {string} prefix */
@@ -248,39 +295,100 @@ const CLINIC_ID_EMPTY = "--clinic-id must not be empty.";
 /** 0 to 9999 in ASCII digits: no sign, spaces or leading zeros. */
 const SEAT_LIMIT = /^(0|[1-9][0-9]{0,3})$/;
 
-/** The options of the other two modes, which the seat-limit mode refuses. */
-const NOT_WITH_SEAT_LIMIT = /** @type {const} */ (["clinic-name", "owner-name", "phone", "email"]);
+/** A comp end: four digits, two, two. A real date from the year 2000 is checked in `compEndOf`. */
+const COMP_END = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+/** The options of the other two modes, which the subscription mode refuses. */
+const NOT_WITH_SUBSCRIPTION = /** @type {const} */ (["clinic-name", "owner-name", "phone", "email"]);
+/** The options that select the subscription mode. */
+const SUBSCRIPTION_OPTIONS = /** @type {const} */ ([
+  "seats",
+  "comped",
+  "comp-end",
+  "price-override-halalas",
+  "reason",
+  "by",
+]);
 
 /**
- * The seat-limit mode's checks, after the given-twice check. Nothing here
- * touches the database.
- * @param {ReturnType<typeof parse>} values
- * @returns {{ seatLimit: SeatLimitInput } | { problem: string }}
+ * A comp end as typed when it is a real calendar date of the year 2000 or
+ * later (the database casts it with ::date, and 0000-01-01 would pass the
+ * date check here and fail that cast), otherwise null.
+ * @param {string} typed
  */
-function readSeatLimit(values) {
-  if (NOT_WITH_SEAT_LIMIT.some((name) => values[name] !== undefined)) {
-    return {
-      problem:
-        "--seat-limit sets the limit of an existing clinic and can't be combined with " +
-        "--clinic-name, --owner-name, --phone or --email.",
-    };
+function compEndOf(typed) {
+  if (!COMP_END.test(typed)) return null;
+  const [year, month, day] = typed.split("-").map(Number);
+  if (year < 2000) return null;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const real = date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  return real ? typed : null;
+}
+
+/**
+ * The subscription mode's checks, after the given-twice check. Every problem
+ * names the option it is about. Nothing here touches the database.
+ * @param {ReturnType<typeof parse>} values
+ * @returns {{ subscription: SubscriptionInput } | { problem: string }}
+ */
+function readSubscription(values) {
+  for (const name of NOT_WITH_SUBSCRIPTION) {
+    if (values[name] !== undefined) {
+      return {
+        problem:
+          `--${name} can't be combined with the subscription options ` +
+          "(--seats, --comped, --comp-end, --price-override-halalas, --reason, --by).",
+      };
+    }
   }
   const clinicId = values["clinic-id"]?.[0];
-  const limitTyped = values["seat-limit"]?.[0];
+  const reasonTyped = values.reason?.[0];
   const byTyped = values.by?.[0];
-  if (clinicId === undefined || limitTyped === undefined || byTyped === undefined) {
-    return { problem: "--seat-limit needs --clinic-id and --by: give all three." };
+  if (clinicId === undefined) return { problem: "--clinic-id is required to change a subscription." };
+  if (reasonTyped === undefined) return { problem: "--reason is required to change a subscription." };
+  if (byTyped === undefined) return { problem: "--by is required to change a subscription." };
+
+  const seatsTyped = values.seats?.[0];
+  const comped = values.comped !== undefined;
+  const compEndTyped = values["comp-end"]?.[0];
+  const overrideTyped = values["price-override-halalas"]?.[0];
+  if (seatsTyped === undefined && !comped && overrideTyped === undefined) {
+    return { problem: "give at least one of --seats, --comped and --price-override-halalas." };
   }
+  if (compEndTyped !== undefined && !comped) return { problem: "--comp-end can only be given with --comped." };
+
   // Used as typed.
   if (clinicId === "") return { problem: CLINIC_ID_EMPTY };
-  if (!SEAT_LIMIT.test(limitTyped)) {
+  if (seatsTyped !== undefined && !SEAT_LIMIT.test(seatsTyped)) {
     return {
-      problem: "--seat-limit must be a whole number from 0 to 9999, in ASCII digits with no sign, spaces or leading zeros.",
+      problem: "--seats must be a whole number from 0 to 9999, in ASCII digits with no sign, spaces or leading zeros.",
     };
   }
+  if (compEndTyped !== undefined && compEndOf(compEndTyped) === null) {
+    return { problem: "--comp-end must be a real date written YYYY-MM-DD, from the year 2000 on, in ASCII digits." };
+  }
+  if (overrideTyped !== undefined && overrideTyped !== "none" && !PLAN_AMOUNT.test(overrideTyped)) {
+    return {
+      problem:
+        "--price-override-halalas must be none, or a whole number of halalas (1 SAR = 100 halalas), " +
+        "1 to 9 ASCII digits, with no sign, point, spaces or leading zeros.",
+    };
+  }
+  const reason = storedName(reasonTyped);
+  if (reason === null) return { problem: `--reason ${NAME_RULE}` };
   const by = storedName(byTyped);
   if (by === null) return { problem: `--by ${NAME_RULE}` };
-  return { seatLimit: { clinicId, limit: Number(limitTyped), by } };
+  return {
+    subscription: {
+      clinicId,
+      reason,
+      by,
+      seats: seatsTyped === undefined ? null : Number(seatsTyped),
+      comped,
+      compEnd: compEndTyped ?? null,
+      override: overrideTyped === undefined ? null : { halalas: overrideTyped === "none" ? null : overrideTyped },
+    },
+  };
 }
 
 /** The three tiers: the codes `plans_code_check` (0017) allows. */
@@ -319,6 +427,7 @@ const NOT_WITH_PLAN = /** @type {const} */ ([
   "email",
   "seat-limit",
   "by",
+  ...SUBSCRIPTION_OPTIONS.filter((name) => name !== "by"),
 ]);
 
 /**
@@ -368,7 +477,8 @@ function readPlan(values) {
     return {
       problem:
         "--plan-code creates a plan version and can't be combined with " +
-        "--clinic-name, --clinic-id, --owner-name, --phone, --email, --seat-limit or --by.",
+        "--clinic-name, --clinic-id, --owner-name, --phone, --email, --seat-limit, --by or any subscription option " +
+        "(--seats, --comped, --comp-end, --price-override-halalas, --reason).",
     };
   }
   const code = values["plan-code"]?.[0];
@@ -477,10 +587,11 @@ function readPlan(values) {
 /**
  * Reads and validates the arguments. Nothing here touches the database.
  * `--retire-plan` or `--plan-version` selects the retire mode, then any
- * plan-version option selects that mode; `--seat-limit` or `--by` selects
- * the seat-limit mode; otherwise the clinic-and-owner checks run.
+ * plan-version option selects that mode; `--seat-limit` is refused with a
+ * pointer (#130); any subscription option selects the subscription mode;
+ * otherwise the clinic-and-owner checks run.
  * @param {string[]} args
- * @returns {{ input: Input } | { seatLimit: SeatLimitInput } | { plan: PlanInput } | { retire: RetireInput } | { problem: string }}
+ * @returns {{ input: Input } | { subscription: SubscriptionInput } | { plan: PlanInput } | { retire: RetireInput } | { problem: string }}
  */
 function readArguments(args) {
   /** @type {ReturnType<typeof parse>} */
@@ -496,7 +607,13 @@ function readArguments(args) {
   }
   if (PLAN_RETIRE_OPTIONS.some((name) => values[name] !== undefined)) return readRetire(values);
   if (PLAN_CREATE_OPTIONS.some((name) => values[name] !== undefined)) return readPlan(values);
-  if (values["seat-limit"] !== undefined || values.by !== undefined) return readSeatLimit(values);
+  if (values["seat-limit"] !== undefined) {
+    return {
+      problem:
+        "--seat-limit is gone: the seat limit follows the subscription's seats. Use --seats with --reason and --by.",
+    };
+  }
+  if (SUBSCRIPTION_OPTIONS.some((name) => values[name] !== undefined)) return readSubscription(values);
 
   const clinicNameTyped = values["clinic-name"]?.[0];
   const clinicIdTyped = values["clinic-id"]?.[0];
@@ -594,6 +711,12 @@ function explain(err) {
   // When both collide Postgres reports the phone.
   if (code === "23505" && constraint === "staff_phone_key") return "that phone is already stored for an account.";
   if (code === "23505" && constraint === "staff_email_key") return "that email is already stored for an account.";
+  if (code === "23514" && constraint === "subscriptions_enterprise_price_check") {
+    return "an enterprise subscription must keep a price override.";
+  }
+  if (code === "23514" && constraint === "subscriptions_period_check") {
+    return "the comp end must be after the current period's start.";
+  }
   if (code === "42P01") {
     return "a table is missing (42P01): this database is not migrated. The server migrates it on its first request.";
   }
@@ -698,41 +821,113 @@ async function write(client, input) {
 }
 
 /**
- * The seat-limit mode: connects, prints the target line, and sets one
- * clinic's seat_limit in one transaction. The trigger on clinics (0012)
- * records the change in seat_limit_events, with the stored --by as its actor,
- * and records nothing when the value is the same. Never throws: every way it
- * can end is an Outcome.
+ * A subscription row as the JSON prints it.
+ * @param {Record<string, any>} row
+ * @returns {SubscriptionJson}
+ */
+function subscriptionJson(row) {
+  const override = row.price_per_seat_override_halalas;
+  return {
+    status: row.status,
+    planCode: row.plan_code,
+    planVersion: row.plan_version,
+    seats: row.seats,
+    pricePerSeatOverrideHalalas: override,
+    pricePerSeatOverrideSar: override === null ? null : sarOf(String(override)),
+    currentPeriodStart: row.current_period_start.toISOString(),
+    currentPeriodEnd: row.current_period_end === null ? null : row.current_period_end.toISOString(),
+    reason: row.reason,
+  };
+}
+
+/**
+ * The subscription mode: connects, prints the target line, and changes one
+ * clinic's subscription in one transaction (steps 1 to 8 of D7 in #130). The
+ * only values in the statement text are fixed fragments; every typed value is
+ * a bound parameter. Never throws: every way it can end is an Outcome.
  * @param {pg.Client} client
- * @param {SeatLimitInput} input
+ * @param {SubscriptionInput} input
  * @returns {Promise<Outcome>}
  */
-async function writeSeatLimit(client, input) {
+async function writeSubscription(client, input) {
   const failed = await connect(client);
   if (failed !== null) return failed;
 
   let commitSent = false;
   try {
     await client.query("BEGIN");
-    // Transaction-local: it ends with this transaction.
+    // Transaction-local: they end with this transaction.
+    await client.query("SELECT set_config('mada.subscription_cause', 'founder', true)");
     await client.query("SELECT set_config('mada.seat_limit_by', $1, true)", [input.by]);
-    const found = await client.query("SELECT id, name, seat_limit FROM clinics WHERE id = $1 FOR UPDATE", [
-      input.clinicId,
-    ]);
+    // The subscription row first, then the clinic row the sync takes: the
+    // lock order of 0019 (D6).
+    const found = await client.query(
+      "SELECT s.*, c.name, c.seat_limit FROM subscriptions s JOIN clinics c ON c.id = s.clinic_id WHERE s.clinic_id = $1 FOR NO KEY UPDATE OF s",
+      [input.clinicId],
+    );
     if (found.rows.length === 0) {
       await client.query("ROLLBACK").catch(() => {});
       return noClinic(input.clinicId);
     }
-    const [clinic] = found.rows;
-    await client.query("UPDATE clinics SET seat_limit = $2 WHERE id = $1", [input.clinicId, input.limit]);
+    const [old] = found.rows;
+
+    if (input.compEnd !== null) {
+      const check = await client.query(
+        "SELECT (($1::date + 1)::timestamp AT TIME ZONE 'Asia/Riyadh') > now() AS upcoming",
+        [input.compEnd],
+      );
+      if (check.rows[0].upcoming !== true) {
+        await client.query("ROLLBACK").catch(() => {});
+        return { exit: 1, last: `--comp-end is a day that has already passed in Asia/Riyadh. ${NOTHING}` };
+      }
+    }
+
+    /** @type {unknown[]} */
+    const params = [input.clinicId];
+    /** @param {unknown} value */
+    const bind = (value) => `$${params.push(value)}`;
+    /** @type {string[]} */
+    const sets = [];
+    if (input.seats !== null) sets.push(`seats = ${bind(input.seats)}`);
+    if (input.comped) {
+      sets.push("status = 'comped'");
+      sets.push(
+        input.compEnd === null
+          ? "current_period_end = NULL"
+          : `current_period_end = (${bind(input.compEnd)}::date + 1)::timestamp AT TIME ZONE 'Asia/Riyadh'`,
+      );
+      // The start says when the comp began: kept when it already was one.
+      sets.push("current_period_start = CASE WHEN status = 'comped' THEN current_period_start ELSE now() END");
+    }
+    if (input.override !== null) sets.push(`price_per_seat_override_halalas = ${bind(input.override.halalas)}`);
+    sets.push(`reason = ${bind(input.reason)}`);
+    const updated = await client.query(
+      `UPDATE subscriptions SET ${sets.join(", ")} WHERE clinic_id = $1 RETURNING *`,
+      params,
+    );
+    const next = updated.rows[0];
+
+    const limit = await client.query("SELECT seat_limit FROM clinics WHERE id = $1", [input.clinicId]);
+    const newLimit = limit.rows[0].seat_limit;
+    if (input.seats !== null && newLimit !== next.seats) {
+      // 0018 without 0019: the seats would commit and the limit would not follow (D12).
+      await client.query("ROLLBACK").catch(() => {});
+      return {
+        exit: 1,
+        last:
+          "the seat limit did not follow the subscription's seats: this database is not migrated " +
+          `to 0019_seat_limit_follows_subscription.sql. The server migrates it on its first request. ${NOTHING}`,
+      };
+    }
 
     commitSent = true;
     await client.query("COMMIT");
     return {
       exit: 0,
       written: {
-        clinic: { id: clinic.id, name: clinic.name, created: false },
-        seatLimit: { old: clinic.seat_limit, new: input.limit },
+        clinic: { id: old.clinic_id, name: old.name, created: false },
+        subscription: { old: subscriptionJson(old), new: subscriptionJson(next) },
+        seatLimit: { old: old.seat_limit, new: newLimit },
       },
     };
   } catch (e) {
@@ -742,9 +937,9 @@ async function writeSeatLimit(client, input) {
       return {
         exit: 1,
         last:
-          `COMMIT failed (${codeOf(e) ?? "no error code"}). It is not known whether the seat limit was changed. ` +
-          "Look at the clinic's seat_limit and its last seat_limit_events row before running this again " +
-          "(README, Creating a clinic and its owner).",
+          `COMMIT failed (${codeOf(e) ?? "no error code"}). It is not known whether the subscription was changed. ` +
+          "Look at the clinic's subscription and its last subscription_events row (with --seats, also its seat_limit " +
+          "and last seat_limit_events row) before running this again (README, Creating a clinic and its owner).",
       };
     }
     await client.query("ROLLBACK").catch(() => {});
@@ -900,14 +1095,22 @@ async function main() {
     );
   }
 
+  // The subscription mode shows a numeric price override in SAR, after its
+  // own checks and before it connects. None, and a run that changes no
+  // override, print no such line.
+  if ("subscription" in read && read.subscription.override?.halalas) {
+    const halalas = read.subscription.override.halalas;
+    stderr.write(`founder: price per seat override: ${sarOf(halalas)} SAR per month (${halalas} halalas).\n`);
+  }
+
   // pg emits "error" on the client when its connection drops. With no
   // listener Node would throw that error and print it whole. Every failure
   // is reported by the call that was waiting on it instead.
   client.on("error", () => {});
 
   const outcome =
-    "seatLimit" in read
-      ? await writeSeatLimit(client, read.seatLimit)
+    "subscription" in read
+      ? await writeSubscription(client, read.subscription)
       : "plan" in read
         ? await writePlan(client, read.plan)
         : "retire" in read

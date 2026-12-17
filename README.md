@@ -68,7 +68,7 @@ proxy (Caddy, nginx) in front when demoing over the LAN.
 | `WHISPER_SERVER`, `WHISPER_MODEL`, `WHISPER_PORT`, `FFMPEG_PATH` | no | Paths for the local whisper.cpp provider (defaults under `vendor/whisper-cpp/`, `ffmpeg` on PATH). |
 | `MADA_CLAUDE_MODEL` | no | Override the Claude model id. |
 | `DATABASE_URL` | yes | Postgres connection string as the app role `mada_app`. All data except audio lives here. Unset or empty → every request that needs the database fails. A superuser, a `BYPASSRLS` role or a table owner here → the server refuses to serve. Put `sslmode` in the URL if the server needs it. |
-| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, to set a clinic's seat limit, and to create or retire plan versions (see "Creating a clinic and its owner" below). |
+| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, to change a clinic's subscription, and to create or retire plan versions (see "Creating a clinic and its owner" below). |
 | `MADA_DATA_DIR` | no | Recordings only, under `recordings/` (default `./data`). |
 | `SENTRY_DSN` | no | Server error tracking. Empty → the SDK is never initialised. |
 | `NEXT_PUBLIC_SENTRY_DSN` | no | Browser error tracking, same DSN. Inlined at **build** time. The only `NEXT_PUBLIC_` variable: a DSN can only submit events, so it is public by design. |
@@ -235,14 +235,15 @@ sign in as anyone there.
 `scripts/founder.mjs` is the only way to create a clinic for now: there is no
 self-signup. A person runs it as the database owner. In one transaction it
 creates a clinic with its owner account, gives an existing clinic (such as
-`c1`) an owner, or sets an existing clinic's seat limit. Two more forms
-create a plan version with its price per seat, or retire one (see "Plans"
-below).
+`c1`) an owner, or changes an existing clinic's subscription by hand: its
+seats, comped with or without an end, a price override per seat (#130, see
+"Subscription" below). Two more forms create a plan version with its price per
+seat, or retire one (see "Plans" below).
 
 ```bash
 node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]
 node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]
-node scripts/founder.mjs --clinic-id <id> --seat-limit <n> --by <name>
+node scripts/founder.mjs --clinic-id <id> --reason <text> --by <name> [--seats <n>] [--comped [--comp-end <YYYY-MM-DD>]] [--price-override-halalas <n|none>]
 node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <halalas> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>
 node scripts/founder.mjs --retire-plan <code> --plan-version <n>
 ```
@@ -258,7 +259,7 @@ example `د. …`).
 
 | Exit | Meaning |
 |---|---|
-| 0 | Committed. stdout is one line of JSON with the clinic, the owner and their ids (in the seat-limit mode, the clinic and its old and new limit). |
+| 0 | Committed. stdout is one line of JSON with the clinic, the owner and their ids (in the subscription mode, the clinic, the subscription before and after, and the old and new seat limit). |
 | 1 | The database could not be reached, refused, or failed. The last stderr line says why and ends `Nothing was written.` |
 | 2 | Invalid arguments, or a `DATABASE_OWNER_URL` that can't be used. No connection was opened. |
 
@@ -267,25 +268,58 @@ line says the outcome is not known. Look before running again, as the owner:
 `SELECT s.id, m.clinic_id, m.role FROM staff s JOIN memberships m ON m.staff_id = s.id WHERE s.phone = '<phone>' OR s.email = '<email>';`
 One row means it was written. No row means nothing was, and the command can
 be run again.
-In the seat-limit mode, look at the clinic's `seat_limit` and its last
-`seat_limit_events` row instead (see below).
+In the subscription mode, look at the clinic's subscription and its last
+`subscription_events` row instead; with `--seats`, also its `seat_limit` and
+its last `seat_limit_events` row (see below).
 
-**Seat limit.** Every clinic has a seat limit, `clinics.seat_limit`. A seat
-is an active membership of the clinic, owners included; a deactivated
-membership doesn't count. A new clinic gets 5. A clinic that existed before
-`0012_seat_limit.sql` got the larger of 5 and its active memberships. The
-third form above sets an existing clinic's limit and can't be combined with
-`--clinic-name`, `--owner-name`, `--phone` or `--email`. `--seat-limit` is a
-whole number from 0 to 9999, in ASCII digits with no sign, spaces or leading
-zeros. `--by` is who is changing it, under the same rules as `--owner-name`,
-and is recorded with the change. On exit 0 stdout is one line:
-`{"clinic":{"id":"c1","name":"…","created":false},"seatLimit":{"old":5,"new":8}}`.
-Setting the current value exits 0 with `old` equal to `new` and records
-nothing. The limit is enforced where an owner adds or reactivates a
-therapist (`0013_seat_enforce.sql`, #110): both are refused once the clinic's
-seats in use reach its limit. Nothing else is limited, and lowering the limit
-deactivates no one (see "Adding, deactivating and reactivating therapists"
-below).
+**Subscription.** The third form changes one existing clinic's subscription
+(`0018_subscriptions.sql`) in one transaction, and nothing else: never its
+plan, and no status other than `comped`. It can't be combined with
+`--clinic-name`, `--owner-name`, `--phone`, `--email` or the plan options.
+`--clinic-id`, `--reason` and `--by` are required, and at least one of
+`--seats`, `--comped` and `--price-override-halalas`. `--reason` and `--by`
+follow the rules of `--owner-name`; the reason is stored on the subscription
+and in its `subscription_events` row.
+
+- `--seats <n>`: a whole number from 0 to 9999, in ASCII digits with no sign,
+  spaces or leading zeros.
+- `--comped`: a flag with no value (`--comped=yes` is refused: "has no value").
+  Sets the status to `comped`, with no end unless `--comp-end` is given. The
+  period start is kept when the subscription already was comped, otherwise it
+  is now.
+- `--comp-end <YYYY-MM-DD>`: only with `--comped`. A real date from the year
+  2000 on. It is the last comped day, inclusive, in Asia/Riyadh, stored as the
+  start of the next day there (21:00 UTC of the typed day). A day that has
+  already passed is refused (exit 1).
+- `--price-override-halalas <n|none>`: a whole number of halalas (1 to 9
+  digits, no leading zeros) or `none` to clear it. A run with a number prints
+  `founder: price per seat override: <sar> SAR per month (<halalas> halalas).`
+  on stderr first; check it against the price you meant. An enterprise
+  subscription must keep an override.
+- `--by` is recorded as the actor of the `seat_limit_events` row only when the
+  seats change.
+
+On exit 0 stdout is one line:
+`{"clinic":{"id":"c1","name":"…","created":false},"subscription":{"old":{…},"new":{…}},"seatLimit":{"old":5,"new":8}}`.
+Setting the current seats leaves the limit and records no `seat_limit_events`
+row. `--seat-limit` is gone: it exits 2 with a pointer to `--seats`, because
+since `0019_seat_limit_follows_subscription.sql` (#130) `clinics.seat_limit`
+follows the subscription's `seats`, and the database refuses any other writer
+(55000), the owner role included. Against a database that has 0018 but not
+0019, a run that changes seats rolls back and exits 1.
+
+**Seat limit.** Every clinic has a seat limit, `clinics.seat_limit`, equal to
+its subscription's `seats`. A seat is an active membership of the clinic,
+owners included; a deactivated membership doesn't count. A new clinic gets 5.
+A clinic that existed before `0012_seat_limit.sql` got the larger of 5 and its
+active memberships. `0019` moved any clinic whose seats had drifted from its
+limit so that its seats equal the limit. The limit is enforced where an owner
+adds or reactivates a therapist (`0013_seat_enforce.sql`, #110): both are
+refused once the clinic's seats in use reach its limit. Nothing else is
+limited, and lowering the limit deactivates no one (see "Adding, deactivating
+and reactivating therapists" below). By hand in psql, in one transaction, as
+the owner: `SELECT set_config('mada.subscription_cause', 'founder', true);`
+then `UPDATE subscriptions SET seats = <n>, reason = '<why>' WHERE clinic_id = '<id>';`
 
 **Plans.** Each plan version (`0017_plans.sql`, #128) is one row of `plans`:
 a code (`individual`, `clinic` or `enterprise`), a version number, the
@@ -318,14 +352,17 @@ before running again. Nothing seeds a plan: a database has none until this
 command creates one.
 
 **`seat_limit_events`** has one row per clinic created and per change of its
-limit: `old_limit` (null for a new clinic), `new_limit`, `actor`, `db_role`
-and `at`. A trigger on `clinics` writes it, so a change made by hand in psql
-is recorded too, with the database role as `actor` unless
-`mada.seat_limit_by` is set in that transaction; `db_role` is always the
-database role. Each clinic that existed before 0012 has one row with actor
-`0012_seat_limit.sql`. The app role can't read or change it. To look, as the
-owner (for example after a seat-limit run whose `COMMIT` outcome is not
-known): `SELECT * FROM seat_limit_events WHERE clinic_id = '<id>' ORDER BY id;`
+limit: `old_limit` (null for a new clinic), `new_limit`, `actor`, `db_role`,
+`at` and `source`, where the change came from: `owner`, `payment`,
+`scheduled_job` or `founder` (the subscription causes of 0018), `migration`,
+`clinic_created` or `direct` (a change written straight to `clinics` before
+0019). A trigger on `clinics` writes it, with the database role as `actor`
+unless `mada.seat_limit_by` is set in that transaction; `db_role` is always
+the database role. Each clinic that existed before 0012 has one row with actor
+`0012_seat_limit.sql` and source `migration`. The app role can't read or
+change it. To look, as the owner (for example after a subscription run whose
+`COMMIT` outcome is not known):
+`SELECT * FROM seat_limit_events WHERE clinic_id = '<id>' ORDER BY id;`
 
 **The owner URL.** The command reads `DATABASE_OWNER_URL` from its own process
 environment and nothing else: no env file, and no fallback to `DATABASE_URL`
