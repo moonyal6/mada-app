@@ -10,6 +10,11 @@ import ts from "typescript";
 // exist yet, so each of the 11 refused handlers fails rule r2 in RI1. The
 // checker itself is green on main (RI2 uses synthetic trees only).
 //
+// #132 (PR 132-0, tests only): `GET /api/export` joins the map as `read`
+// (#131 D11: the owner's export works in every status, read-only included).
+// RI1 is red on main by design, until 132a merges: the tree has 32 route
+// files, not 33. RI2 stays green.
+//
 // A new route fails RI1 (r1) until someone adds it here as refused,
 // open-write, read or no-clinic-data. The checker doesn't force a route to be
 // refused; it forces the choice to be written down. #132 (export), #137 (the
@@ -29,7 +34,7 @@ export type ReadOnlyClass =
 /** A source tree: path from the repo root (with `/` separators) to the file's text. */
 export type Tree = Record<string, string>;
 
-/** D4's 40 handlers: `METHOD /url`, each `[param]` as `x`. */
+/** D4's 41 handlers: `METHOD /url`, each `[param]` as `x`. */
 export const READ_ONLY: Record<string, ReadOnlyClass> = {
   // Refused (11).
   "POST /api/patients": "refused",
@@ -56,13 +61,14 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "POST /api/inventory": "open-write",
   "PATCH /api/inventory/x": "open-write",
 
-  // Reads (14).
+  // Reads (15).
   "GET /api/appointments": "read",
   "GET /api/invoices": "read",
   "GET /api/inventory": "read",
   "GET /api/patients": "read",
   "GET /api/patients/x": "read",
   "GET /api/patients/x/audit": "read",
+  "GET /api/export": "read",
   "GET /api/sessions": "read",
   "GET /api/sessions/x": "read",
   "GET /api/recordings/x": "read",

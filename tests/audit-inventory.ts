@@ -15,6 +15,13 @@ import ts from "typescript";
 // red on main by design, until 131a merges, with exactly one problem: rule d
 // (stale db export: subscriptionStatus). AI2 stays green.
 //
+// #132 (PR 132-0, tests only): the owner's clinic export. A new class
+// `clinic_exported` (one clinic_exported row for each patient of the clinic in
+// a 200 answer, none for a clinic with no patients), its gate `exportClinic`
+// in db.ts, and the handler `GET /api/export`. AI1 is red on main by design,
+// until 132a merges, with exactly two problems: rule a (stale handler: GET
+// /api/export) and rule d (stale db export: exportClinic). AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -33,6 +40,7 @@ export type AuditClass =
   | "session-change" // a row for each of the diagnosis, the report and its seal whose stored value changed, none otherwise (#112)
   | "session_finished" // one session_finished row for the first finish, none for a repeat (#112)
   | "audit_opened" // one audit_opened row for every 200 of the owner's audit view (#113)
+  | "clinic_exported" // one clinic_exported row for each patient of the clinic in every 200 of the owner's export, none for a clinic with no patients (#132)
   // Exempt: returns patient data and writes no row, by the owner's decision (Q2).
   | "protected-screen" // appointments and invoices (the issue: out of scope)
   | "handout" // the patient's own page, reached by its token (the issue: out of scope)
@@ -54,6 +62,7 @@ export const RECORDED_CLASSES: AuditClass[] = [
   "session-change",
   "session_finished",
   "audit_opened",
+  "clinic_exported",
 ];
 
 /** The classes that return patient data and write no row. */
@@ -84,7 +93,7 @@ export type Inventory = {
   otherServerModules: string[];
 };
 
-/** The db.ts exports that read or write a patient's data. The last four are #111's three open gates and #113's openPatientAudit. */
+/** The db.ts exports that read or write a patient's data. The last five are #111's three open gates, #113's openPatientAudit and #132's exportClinic. */
 export const PATIENT_FUNCTIONS = [
   "listPatients",
   "getPatient",
@@ -119,6 +128,7 @@ export const PATIENT_FUNCTIONS = [
   "openSession",
   "openSessionList",
   "openPatientAudit",
+  "exportClinic",
 ];
 
 /** The db.ts exports that touch no patient's data. */
@@ -149,7 +159,7 @@ export const OTHER_EXPORTS = [
   "subscriptionStatus",
 ];
 
-/** The inventory: 40 handlers in 32 route files, and the 19 other files under app/. */
+/** The inventory: 41 handlers in 33 route files, and the 19 other files under app/. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -163,6 +173,8 @@ export const INVENTORY: Inventory = {
     "POST /api/sessions/x/finish": "session_finished",
     // The owner's audit view (#113).
     "GET /api/patients/x/audit": "audit_opened",
+    // The owner's export of all the clinic's data (#132).
+    "GET /api/export": "clinic_exported",
 
     // Exempt.
     "GET /api/appointments": "protected-screen",
@@ -267,6 +279,7 @@ const GATES: [AuditClass, string][] = [
   ["session-change", "patchSession"],
   ["session_finished", "finishSession"],
   ["audit_opened", "openPatientAudit"],
+  ["clinic_exported", "exportClinic"],
 ];
 
 /**
@@ -504,7 +517,7 @@ const sorted = (list: Iterable<string>) => [...new Set(list)].sort();
  *     imports from lib/server/; no file under a root pages/ or src/.
  *  i. Each recorded handler's file imports its gate (openPatient,
  *     openSession, openSessionList, createPatient, patchSession,
- *     finishSession, openPatientAudit), no other file under app/ does, and
+ *     finishSession, openPatientAudit, exportClinic), no other file under app/ does, and
  *     the session-list handler's file doesn't import listSessions.
  *  j. The table's name appears in no file but db.ts; there `INTO` comes
  *     directly before it exactly once, FROM exactly once (#113's one

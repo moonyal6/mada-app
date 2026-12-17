@@ -258,6 +258,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0019_seat_limit_follows_subscription.sql (#130, PR 130-0): red
           // on main until 130a merges, by design.
           "0019_seat_limit_follows_subscription.sql",
+          // 0020_audit_export.sql (#132, PR 132-0): red on main until 132a
+          // merges, by design.
+          "0020_audit_export.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,

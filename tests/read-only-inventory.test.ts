@@ -19,7 +19,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 describe("the read-only inventory (#131)", () => {
   it("RI1: every handler has a written class, each refused handler imports and calls refuseIfReadOnly, and no other handler or route file does", () => {
     const tree = readTree(ROOT);
-    expect(Object.keys(tree).filter((f) => /^app\/api\/(?:.*\/)?route\.ts$/.test(f)).length, "route files read").toBe(32);
+    expect(Object.keys(tree).filter((f) => /^app\/api\/(?:.*\/)?route\.ts$/.test(f)).length, "route files read").toBe(33);
     expect(readOnlyProblems(tree, READ_ONLY, Object.keys(INVENTORY.handlers))).toEqual([]);
   });
 

@@ -56,6 +56,12 @@ import {
 // own1 is 200 with no row. Both are red on main until 113a merges, by
 // design: AE3 at (b) (42501), AE6 at the th1 ask (404, no route).
 //
+// #132 (PR 132-0, tests only) edits AE6 alone: it asks the new handler,
+// GET /api/export. As th1 it is 403 forbidden with no row; as own1 it is 200
+// with one clinic_exported row per c1 patient (the seed's p1, p2 and p3 and
+// the one AE6 creates), in ascending patient id. Red on main until 132a
+// merges, by design: the th1 ask answers 404 (no route).
+//
 // In each test the step that is red on main has its own `expect`, before the
 // test goes on. The steps after it are noted one by one and compared all at
 // once at the end, so a failure after 111a shows the whole sequence.
@@ -1299,9 +1305,13 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         // Changes. #112 records the create, a PATCH that changes the
         // diagnosis and the finish (below); the session start, the other
         // PATCHes and consent stay write replies with no row.
-        await ask("POST /api/patients", "POST /api/patients", post("/api/patients", { name: "مريض جديد", caseKey: "back" }), 201, (a) => [
-          ["c1", "th1", String(idIn(a, "patient") ?? "no-patient-id"), "patient_created", null],
-        ]);
+        const createdPatient = await ask(
+          "POST /api/patients",
+          "POST /api/patients",
+          post("/api/patients", { name: "مريض جديد", caseKey: "back" }),
+          201,
+          (a) => [["c1", "th1", String(idIn(a, "patient") ?? "no-patient-id"), "patient_created", null]],
+        );
         const created = await ask("POST /api/sessions", "POST /api/sessions {patientId: p1}", post("/api/sessions", { patientId: "p1" }), 201);
         const sN = String(idIn(created, "session") ?? "no-session-id");
         await ask("PATCH /api/sessions/x", "PATCH /api/sessions/sN {dialogue}", patch(`/api/sessions/${sN}`, { dialogue: "نص" }), 200);
@@ -1383,6 +1393,19 @@ describe("the audit record of who opens a patient's data (#111)", () => {
           ["c1", "own1", "p1", "audit_opened", null],
         ]);
         await ask(null, "document GET /patients/p1/audit as own1", get("/patients/p1/audit", cookie.own1), 200);
+
+        // The owner's export (#132): refused to a therapist with no row; for
+        // the owner one clinic_exported row per c1 patient (the seed's p1, p2
+        // and p3 and the one created above), in ascending patient id.
+        const newPatientId = String(idIn(createdPatient, "patient") ?? "no-patient-id");
+        await ask("GET /api/export", "GET /api/export as th1", get("/api/export"), 403, [], "forbidden");
+        await ask(
+          "GET /api/export",
+          "GET /api/export as own1",
+          get("/api/export", cookie.own1),
+          200,
+          ["p1", "p2", "p3", newPatientId].sort().map((patient): EventRow => ["c1", "own1", patient, "clinic_exported", null]),
+        );
 
         // The two by-id opens.
         await ask("GET /api/patients/x", "GET /api/patients/p1", get("/api/patients/p1"), 200, [patientOpened("c1", "th1", "p1")]);
