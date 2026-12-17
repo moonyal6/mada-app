@@ -10,6 +10,11 @@ import ts from "typescript";
 // tests/pg-audit-events.test.ts requests every recorded and exempt handler
 // listed here (AE6).
 //
+// #131 (PR 131-0, tests only): OTHER_EXPORTS gains `subscriptionStatus`, the
+// db.ts read of a clinic's subscription status for the read-only gate. AI1 is
+// red on main by design, until 131a merges, with exactly one problem: rule d
+// (stale db export: subscriptionStatus). AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -141,6 +146,7 @@ export const OTHER_EXPORTS = [
   "addTherapist",
   "deactivateStaff",
   "reactivateStaff",
+  "subscriptionStatus",
 ];
 
 /** The inventory: 40 handlers in 32 route files, and the 19 other files under app/. */

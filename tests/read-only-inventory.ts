@@ -1,0 +1,242 @@
+import ts from "typescript";
+
+// The read-only inventory of #131 (a clinic whose subscription is read_only
+// keeps reading and can't add): every API handler with the one word that says
+// whether the read-only gate guards it, and the pure checker that compares
+// that list with the source tree. Data and a checker, not a test:
+// tests/read-only-inventory.test.ts runs it (RI1, RI2).
+//
+// Red on main: the gate (`refuseIfReadOnly` in lib/server/clinic.ts) doesn't
+// exist yet, so each of the 11 refused handlers fails rule r2 in RI1. The
+// checker itself is green on main (RI2 uses synthetic trees only).
+//
+// A new route fails RI1 (r1) until someone adds it here as refused,
+// open-write, read or no-clinic-data. The checker doesn't force a route to be
+// refused; it forces the choice to be written down. #132 (export), #137 (the
+// billing page) and #138 (paying) must classify their handlers `read` or
+// `open-write`; RI1 then fails if any of them calls the gate.
+//
+// No app code is imported: the tree is read as text and parsed with the
+// TypeScript parser. `readOnlyProblems` reads no file.
+
+/** How a handler stands towards the read-only gate. */
+export type ReadOnlyClass =
+  | "refused" // answers 403 clinic_read_only while the clinic is read-only
+  | "open-write" // writes, and stays open (D4)
+  | "read" // reads only
+  | "no-clinic-data"; // touches no clinic data
+
+/** A source tree: path from the repo root (with `/` separators) to the file's text. */
+export type Tree = Record<string, string>;
+
+/** D4's 40 handlers: `METHOD /url`, each `[param]` as `x`. */
+export const READ_ONLY: Record<string, ReadOnlyClass> = {
+  // Refused (11).
+  "POST /api/patients": "refused",
+  "POST /api/sessions": "refused",
+  "POST /api/sessions/x/consent": "refused",
+  "POST /api/recordings": "refused",
+  "PUT /api/recordings/x/segments/x": "refused",
+  "POST /api/recordings/x/segments/x/retry": "refused",
+  "POST /api/sessions/x/suggest": "refused",
+  "POST /api/report": "refused",
+  "POST /api/exercises": "refused",
+  "POST /api/staff": "refused",
+  "POST /api/staff/x/reactivate": "refused",
+
+  // Open writes (10).
+  "PATCH /api/sessions/x": "open-write",
+  "POST /api/sessions/x/finish": "open-write",
+  "POST /api/staff/x/deactivate": "open-write",
+  "POST /api/handout/x/log": "open-write",
+  "POST /api/appointments": "open-write",
+  "PATCH /api/appointments/x": "open-write",
+  "POST /api/invoices": "open-write",
+  "PATCH /api/invoices/x": "open-write",
+  "POST /api/inventory": "open-write",
+  "PATCH /api/inventory/x": "open-write",
+
+  // Reads (14).
+  "GET /api/appointments": "read",
+  "GET /api/invoices": "read",
+  "GET /api/inventory": "read",
+  "GET /api/patients": "read",
+  "GET /api/patients/x": "read",
+  "GET /api/patients/x/audit": "read",
+  "GET /api/sessions": "read",
+  "GET /api/sessions/x": "read",
+  "GET /api/recordings/x": "read",
+  "GET /api/dashboard": "read",
+  "GET /api/followup": "read",
+  "GET /api/staff": "read",
+  "GET /api/stt": "read",
+  "GET /api/auth/session": "read",
+
+  // No clinic data (5).
+  "POST /api/auth/code": "no-clinic-data",
+  "POST /api/auth/code/check": "no-clinic-data",
+  "POST /api/auth/signout": "no-clinic-data",
+  "GET /api/debug/sentry": "no-clinic-data",
+  "POST /api/debug/sentry": "no-clinic-data",
+};
+
+const GATE = "refuseIfReadOnly";
+const GATE_MODULE = "@/lib/server/clinic";
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+const ROUTE_FILE = /^app\/api\/(?:.*\/)?route\.ts$/;
+
+/** A route file's URL as pg-gate prints it: `/api/…` with each `[param]` segment as `x`. */
+const urlOf = (routeFile: string) =>
+  routeFile
+    .slice("app".length, -"/route.ts".length)
+    .split("/")
+    .map((segment) => (/^\[.*\]$/.test(segment) ? "x" : segment))
+    .join("/");
+
+const hasExport = (node: ts.Node) =>
+  ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+
+type Handler = { key: string; file: string; fn: ts.Node | null };
+type FileInfo = {
+  /** The local name the file gives the gate when it imports it from lib/server/clinic, else null. */
+  importedAs: string | null;
+  handlers: Handler[];
+};
+
+/** The function node of the top-level declaration `name`: a function, or a const's initializer. */
+function declaration(source: ts.SourceFile, name: string): ts.Node | null {
+  for (const st of source.statements) {
+    if (ts.isFunctionDeclaration(st) && st.name?.text === name) return st;
+    if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer) return d.initializer;
+      }
+    }
+  }
+  return null;
+}
+
+/** Every exported handler of a route file, following `export { h as GET }`, and how it imports the gate. */
+function inspectFile(file: string, text: string): FileInfo {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let importedAs: string | null = null;
+  const found = new Map<string, ts.Node | null>();
+
+  for (const st of source.statements) {
+    if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier) && st.moduleSpecifier.text === GATE_MODULE) {
+      const bindings = st.importClause?.namedBindings;
+      if (st.importClause && !st.importClause.isTypeOnly && bindings && ts.isNamedImports(bindings)) {
+        for (const el of bindings.elements) {
+          if (!el.isTypeOnly && (el.propertyName ?? el.name).text === GATE) importedAs = el.name.text;
+        }
+      }
+    }
+    if (ts.isFunctionDeclaration(st) && st.name && hasExport(st) && METHODS.includes(st.name.text)) {
+      found.set(st.name.text, st);
+    }
+    if (ts.isVariableStatement(st) && hasExport(st)) {
+      for (const d of st.declarationList.declarations) {
+        if (ts.isIdentifier(d.name) && METHODS.includes(d.name.text)) found.set(d.name.text, d.initializer ?? null);
+      }
+    }
+    if (ts.isExportDeclaration(st) && !st.isTypeOnly && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)) {
+      for (const el of st.exportClause.elements) {
+        if (el.isTypeOnly || !METHODS.includes(el.name.text)) continue;
+        found.set(el.name.text, declaration(source, (el.propertyName ?? el.name).text));
+      }
+    }
+  }
+
+  const handlers = [...found.entries()].map(([method, fn]) => ({ key: `${method} ${urlOf(file)}`, file, fn }));
+  return { importedAs, handlers };
+}
+
+/** Whether `fn` holds a CallExpression whose callee is the identifier `name`. */
+function callsIdentifier(fn: ts.Node, name: string): boolean {
+  let found = false;
+  const visit = (node: ts.Node) => {
+    if (found) return;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(fn);
+  return found;
+}
+
+/** Whether `fn` holds an Identifier named one of `names`. Comments are not nodes. */
+function referencesIdentifier(fn: ts.Node, names: string[]): boolean {
+  let found = false;
+  const visit = (node: ts.Node) => {
+    if (found) return;
+    if (ts.isIdentifier(node) && names.includes(node.text)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(fn);
+  return found;
+}
+
+/**
+ * Every way `tree` disagrees with `map`, one string per problem, each
+ * starting with its rule, sorted; `[]` when they agree.
+ *
+ *  r1. The map's keys equal the handler keys: `handlerKeys`, and the handlers
+ *      found in the tree's route files. Reports unlisted and stale keys.
+ *  r2. Each `refused` handler's file imports `refuseIfReadOnly` from
+ *      `@/lib/server/clinic`, and the handler's exported function (found
+ *      through `export { h as GET }` too) contains a CallExpression whose
+ *      callee is `refuseIfReadOnly`. The TS AST is read, so a comment doesn't
+ *      count. The problem names what is missing: the import, the call, or
+ *      both.
+ *  r3. No non-refused handler's function references the identifier, and a
+ *      route file with no refused handler doesn't contain the text at all.
+ */
+export function readOnlyProblems(tree: Tree, map: Record<string, ReadOnlyClass>, handlerKeys: string[]): string[] {
+  const problems: string[] = [];
+  const files = Object.keys(tree)
+    .filter((f) => ROUTE_FILE.test(f))
+    .sort();
+  const infos = new Map(files.map((f) => [f, inspectFile(f, tree[f])]));
+  const treeKeys = new Set<string>();
+  for (const info of infos.values()) for (const h of info.handlers) treeKeys.add(h.key);
+
+  // r1.
+  const wanted = new Set([...handlerKeys, ...treeKeys]);
+  for (const key of wanted) if (!(key in map)) problems.push(`r1: unlisted handler: ${key}`);
+  for (const key of Object.keys(map)) {
+    if (!handlerKeys.includes(key) && !treeKeys.has(key)) problems.push(`r1: stale key: ${key}`);
+  }
+
+  for (const file of files) {
+    const info = infos.get(file)!;
+    const names = [GATE, ...(info.importedAs !== null ? [info.importedAs] : [])];
+    let handlerLevelR3 = false;
+    let hasRefused = false;
+
+    for (const h of info.handlers) {
+      const cls = map[h.key];
+      if (cls === undefined) continue;
+      if (cls === "refused") {
+        hasRefused = true;
+        const missing: string[] = [];
+        if (info.importedAs === null) missing.push(`the import of ${GATE} from ${GATE_MODULE}`);
+        if (h.fn === null || !callsIdentifier(h.fn, info.importedAs ?? GATE)) missing.push(`a call to ${GATE} in its function`);
+        if (missing.length > 0) problems.push(`r2: ${h.key} (${file}) is refused but lacks ${missing.join(" and ")}`);
+      } else if (h.fn !== null && referencesIdentifier(h.fn, names)) {
+        handlerLevelR3 = true;
+        problems.push(`r3: ${h.key} (${file}) is ${cls} but its function references ${GATE}`);
+      }
+    }
+
+    if (!hasRefused && !handlerLevelR3 && tree[file].includes(GATE)) {
+      problems.push(`r3: ${file} has no refused handler but contains the text ${GATE}`);
+    }
+  }
+
+  return [...new Set(problems)].sort();
+}
