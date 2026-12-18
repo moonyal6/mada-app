@@ -76,6 +76,8 @@ const C1_NAME = "عيادة العلاج الطبيعي";
 
 /** A new clinic's seat limit, and c1's after 0012's backfill (#109, Q2). */
 const STARTING_LIMIT = 5;
+/** #134 (PR 134-0): a new clinic's trial has 3 seats, and the clinic's limit follows. */
+const TRIAL_SEATS = 3;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -833,8 +835,11 @@ describe("founder script: create a clinic and its owner (#44)", () => {
             // seat_limit: 0012_seat_limit.sql (#109, PR 109-0) adds the
             // column, 5 for a new clinic. Red on main until 109a merges, by
             // design.
+            // #134 (PR 134-0): red on main until 134a merges, by design. The
+            // new clinic's limit is the trial's 3 seats (c1 keeps
+            // STARTING_LIMIT).
             clinics: [
-              { id: json.clinic.id, name: json.clinic.name, createdAt: expect.stringMatching(ISO), seat_limit: STARTING_LIMIT },
+              { id: json.clinic.id, name: json.clinic.name, createdAt: expect.stringMatching(ISO), seat_limit: TRIAL_SEATS },
             ],
             staff: [
               {

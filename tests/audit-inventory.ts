@@ -22,6 +22,12 @@ import ts from "typescript";
 // until 132a merges, with exactly two problems: rule a (stale handler: GET
 // /api/export) and rule d (stale db export: exportClinic). AI2 stays green.
 //
+// #134 (PR 134-0, tests only): OTHER_EXPORTS gains `subscriptionBanner`, the
+// db.ts read of a clinic's status and period end for the trial banner (it
+// reads no patient data). AI1 is red on main by design, until 134a merges,
+// with exactly one problem: rule d (stale db export: subscriptionBanner). AI2
+// stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -157,6 +163,8 @@ export const OTHER_EXPORTS = [
   "deactivateStaff",
   "reactivateStaff",
   "subscriptionStatus",
+  // #134 (PR 134-0): red on main until 134a merges, by design.
+  "subscriptionBanner",
 ];
 
 /** The inventory: 41 handlers in 33 route files, and the 19 other files under app/. */

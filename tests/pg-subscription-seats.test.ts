@@ -1014,7 +1014,12 @@ describe("the subscription sets the seat limit (#130)", () => {
         expect(
           await db.query(`SELECT clinic_id, old_limit, new_limit, source FROM seat_limit_events WHERE clinic_id = 'cN' ORDER BY id`),
           "(b) cN's events, with the cause `founder` set",
-        ).toEqual([{ clinic_id: "cN", old_limit: null, new_limit: 5, source: "clinic_created" }]);
+        ).toEqual([
+          // #134 (PR 134-0): red on main until 134a merges, by design. The
+          // trial's 3 seats move the limit from 5 to 3 in the same statement.
+          { clinic_id: "cN", old_limit: null, new_limit: 5, source: "clinic_created" },
+          { clinic_id: "cN", old_limit: 5, new_limit: 3, source: "clinic_created" },
+        ]);
 
         // (c) A copy whose default subscription is a 3-seat trial (#134's shape).
         {

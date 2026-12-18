@@ -630,6 +630,31 @@ async function setLimit(db: Db, clinic: string, limit: number): Promise<void> {
   }
 }
 
+/**
+ * #134 (PR 134-0): a clinic inserted after migration is a 3-seat trial from
+ * 134a on. This restores the old precondition (comped, 5 seats, no end) with
+ * a founder write and a reason, so the test is green on main and on 134a. Run
+ * it before any snapshot of the events.
+ */
+async function restoreComped(db: Db, clinic: string): Promise<void> {
+  const client = new pg.Client({ connectionString: db.ownerUrl });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT set_config('mada.subscription_cause', 'founder', true)`);
+    await client.query(
+      `UPDATE subscriptions SET status = 'comped', seats = $2, current_period_end = NULL, reason = 'اختبار' WHERE clinic_id = $1`,
+      [clinic, STARTING_LIMIT],
+    );
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    await client.end();
+  }
+}
+
 /** Every staff_events row, as admin, in id order. */
 const staffEventsOf = (db: Db) => db.query(`SELECT clinic_id, staff_id, kind, actor_id FROM staff_events ORDER BY id`);
 
@@ -1156,6 +1181,7 @@ describe("a seat limit per clinic (#109)", () => {
         // and limit on /staff" (D2, D9).
         // On main (1), own1's GET /api/staff, has no `seats`.
         const db = await fixtureDb(defer, "sl5");
+        await restoreComped(db, "c2"); // #134 (PR 134-0): precondition restored, green on main and on 134a.
         const server = await startOn(db, defer);
         const own1 = await sessionFor(db, "own1");
         const own2 = await sessionFor(db, "own2");
@@ -1217,6 +1243,7 @@ describe("a seat limit per clinic (#109)", () => {
         // count" (D2).
         // On main (1), own1's GET /api/staff, has no `seats`.
         const db = await fixtureDb(defer, "sl6");
+        await restoreComped(db, "c2"); // #134 (PR 134-0): precondition restored, green on main and on 134a.
         const server = await startOn(db, defer);
         const own1 = await sessionFor(db, "own1");
         const own2 = await sessionFor(db, "own2");
@@ -1315,6 +1342,10 @@ describe("a seat limit per clinic (#109)", () => {
             { ...event("c1", STARTING_LIMIT, 8, "مشرف المنصة", R), source: "founder" },
             { ...event("c1", 8, 9, R, R), source: "owner" },
             { ...event("cx", null, STARTING_LIMIT, R, R), source: "clinic_created" },
+            // #134 (PR 134-0): red on main until 134a merges, by design. cx's
+            // 3-seat trial moves its limit from 5 to 3. cy's limit 3 is
+            // already 3, so it has one event.
+            { ...event("cx", STARTING_LIMIT, 3, R, R), source: "clinic_created" },
             { ...event("cy", null, 3, R, R), source: "clinic_created" },
           ],
           "(b)'s at in [t0, t1]": [true],
@@ -1400,7 +1431,9 @@ describe("a seat limit per clinic (#109)", () => {
           "(c) mada_app with SELECT granted",
         ).toEqual({
           c1: { rows: [{ clinic_id: "c1" }] },
-          c2: { rows: [{ clinic_id: "c2" }] },
+          // #134 (PR 134-0): red on main until 134a merges, by design. c2's
+          // two events: NULL to 5 and, for the 3-seat trial, 5 to 3.
+          c2: { rows: [{ clinic_id: "c2" }, { clinic_id: "c2" }] },
           "no context": { rows: [] },
         });
         for (const { policyname } of await db.query(
@@ -1410,7 +1443,8 @@ describe("a seat limit per clinic (#109)", () => {
         }
         await db.query(`CREATE POLICY sl8_open ON seat_limit_events FOR ALL USING (true)`);
         expect(await asApp(db, "c1", [SELECT_CLINICS]), "(c) c1's select with the policy replaced by sl8_open").toEqual({
-          rows: [{ clinic_id: "c1" }, { clinic_id: "c2" }],
+          // #134 (PR 134-0): red on main until 134a merges, by design.
+          rows: [{ clinic_id: "c1" }, { clinic_id: "c2" }, { clinic_id: "c2" }],
         });
       }),
     ONE_SERVER_MS,
@@ -1751,7 +1785,15 @@ describe("a seat limit per clinic (#109)", () => {
           await db.query(
             `SELECT clinic_id, old_limit, new_limit, actor, db_role FROM seat_limit_events WHERE old_limit IS NOT NULL ORDER BY id`,
           ),
-          [event("c1", STARTING_LIMIT, 2, admin, admin), event("c1", 2, 3, admin, admin), event("c1", 3, 0, admin, admin)],
+          [
+            // #134 (PR 134-0): red on main until 134a merges, by design. The
+            // fixture's c2 is a 3-seat trial, so its limit moved 5 to 3 when
+            // it was inserted.
+            event("c2", STARTING_LIMIT, 3, admin, admin),
+            event("c1", STARTING_LIMIT, 2, admin, admin),
+            event("c1", 2, 3, admin, admin),
+            event("c1", 3, 0, admin, admin),
+          ],
         );
         s.verify("(3)–(8)");
       }),
@@ -1766,6 +1808,7 @@ describe("a seat limit per clinic (#109)", () => {
         // no server of its own.
         // On main (1)'s staff_add returns `added`.
         const db = await fixtureDb(defer, "se5");
+        await restoreComped(db, "c2"); // #134 (PR 134-0): precondition restored, green on main and on 134a.
         const add = (clinic: string, actor: string, id: string, phone: string) =>
           outcome(db.url, ADD, [clinic, actor, id, "معالج اختبار", phone, null]);
 

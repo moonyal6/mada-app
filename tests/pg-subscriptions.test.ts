@@ -518,6 +518,26 @@ function runFounder(args: string[], ownerUrl: string): Promise<Ran> {
 /** The columns of c1's backfilled subscription and of any new clinic's, as the tests read them. */
 const SUBSCRIPTION_COLUMNS = `clinic_id, status, plan_code, plan_version, seats, price_per_seat_override_halalas, current_period_end, reason`;
 
+/**
+ * #134 (PR 134-0): the new-clinic columns, with the period's start and end as
+ * epoch milliseconds, so `endIsTrialRule` can judge the end.
+ */
+const NEW_CLINIC_COLUMNS = `clinic_id, status, plan_code, plan_version, seats, price_per_seat_override_halalas, reason,
+  floor(extract(epoch FROM current_period_start) * 1000)::float8 AS start_ms,
+  floor(extract(epoch FROM current_period_end) * 1000)::float8 AS end_ms`;
+
+const DAY_MS = 86_400_000;
+const RIYADH_MS = 3 * 3_600_000;
+
+/** The trial's end by the JS rule: 00:00 Riyadh, 30 Riyadh dates after the start's date. */
+const trialEndMs = (startMs: number) => (Math.floor((startMs + RIYADH_MS) / DAY_MS) + 30) * DAY_MS - RIYADH_MS;
+
+/** A new-clinic row with its start and end replaced by whether the end follows the trial rule. */
+function withEndJudged(row: Row): Row {
+  const { start_ms, end_ms, ...rest } = row as Row & { start_ms: number; end_ms: number | null };
+  return { ...rest, end_is_trial_rule: end_ms === null ? null : end_ms === trialEndMs(start_ms) };
+}
+
 describe("every clinic has a subscription (#129)", () => {
   afterAll(async () => {
     if (template === undefined) return;
@@ -867,9 +887,9 @@ describe("every clinic has a subscription (#129)", () => {
           created = {
             subscriptions: (
               await client.query(
-                `SELECT ${SUBSCRIPTION_COLUMNS}, (current_period_start = now()) AS starts_now FROM subscriptions WHERE clinic_id IN ('cN', 'cM') ORDER BY clinic_id`,
+                `SELECT ${NEW_CLINIC_COLUMNS}, (current_period_start = now()) AS starts_now FROM subscriptions WHERE clinic_id IN ('cN', 'cM') ORDER BY clinic_id`,
               )
-            ).rows as Row[],
+            ).rows.map(withEndJudged) as Row[],
             events: (
               await client.query(
                 `SELECT clinic_id, cause, old_values IS NULL AS old_is_null FROM subscription_events WHERE clinic_id IN ('cN', 'cM') ORDER BY clinic_id`,
@@ -883,19 +903,22 @@ describe("every clinic has a subscription (#129)", () => {
         } finally {
           await client.end();
         }
+        // #134 (PR 134-0): red on main until 134a merges, by design. A new
+        // clinic is on a trial: seats 3 whatever its limit, and the end is the
+        // trial rule's.
         const row = (id: string, seats: number) => ({
           clinic_id: id,
-          status: "comped",
+          status: "trialing",
           plan_code: null,
           plan_version: null,
           seats,
           price_per_seat_override_halalas: null,
-          current_period_end: null,
           reason: null,
+          end_is_trial_rule: true,
           starts_now: true,
         });
         expect(created, "(a) cN (default limit) and cM (limit 2) inserted in one transaction").toEqual({
-          subscriptions: [row("cM", 2), row("cN", 5)],
+          subscriptions: [row("cM", 3), row("cN", 3)],
           events: [
             { clinic_id: "cM", cause: "clinic_created", old_is_null: true },
             { clinic_id: "cN", cause: "clinic_created", old_is_null: true },
@@ -909,21 +932,22 @@ describe("every clinic has a subscription (#129)", () => {
         const made = (JSON.parse(ran.stdout) as { clinic: { id: string } }).clinic.id;
         expect(
           {
-            subscriptions: await b.query(`SELECT ${SUBSCRIPTION_COLUMNS} FROM subscriptions WHERE clinic_id = $1`, [made]),
+            subscriptions: (await b.query(`SELECT ${NEW_CLINIC_COLUMNS} FROM subscriptions WHERE clinic_id = $1`, [made])).map(withEndJudged),
             events: await b.query(`SELECT cause, old_values IS NULL AS old_is_null FROM subscription_events WHERE clinic_id = $1`, [made]),
           },
           "(b) the new clinic's rows",
         ).toEqual({
           subscriptions: [
             {
+              // #134 (PR 134-0): red on main until 134a merges, by design.
               clinic_id: made,
-              status: "comped",
+              status: "trialing",
               plan_code: null,
               plan_version: null,
-              seats: 5,
+              seats: 3,
               price_per_seat_override_halalas: null,
-              current_period_end: null,
               reason: null,
+              end_is_trial_rule: true,
             },
           ],
           events: [{ cause: "clinic_created", old_is_null: true }],
