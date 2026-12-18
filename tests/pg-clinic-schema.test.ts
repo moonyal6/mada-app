@@ -264,6 +264,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0021_trial.sql (#134, PR 134-0): red on main until 134a merges,
           // by design.
           "0021_trial.sql",
+          // 0022_subscription_invoices.sql (#136, PR 136-0): red on main
+          // until 136a merges, by design.
+          "0022_subscription_invoices.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,

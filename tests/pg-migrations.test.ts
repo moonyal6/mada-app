@@ -132,6 +132,17 @@ import {
 // ("twenty-one"), which replaces two functions and adds no table, column or
 // index, so no other constant changes. Red on main until 134a merges, by
 // design: on main the ledger stops at 0020.
+//
+// For #136 (PR 136-0, tests only) its constants gain what
+// 0022_subscription_invoices.sql builds: `subscription_invoices`,
+// `subscription_invoice_lines` and `subscription_invoice_attempts` (an
+// identity bigint id). PRIMARY_KEYS gains three, FOREIGN_KEYS gains five
+// (three `clinic_id → clinics(id)` and two composite, `(invoice_number,
+// clinic_id) → subscription_invoices(number, clinic_id)`), UNIQUE gains
+// `subscription_invoices(number, clinic_id)` and
+// `subscription_invoice_attempts(method, reference)`, and the ledger gains
+// 0022 ("twenty-two"). INDEXES is unchanged. #136 (PR 136-0): red on main
+// until 136a merges, by design.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -409,6 +420,47 @@ const TABLES: Record<string, Record<string, Col>> = {
     db_role: text(),
     at: tz,
   },
+  // #136 (PR 136-0): red on main until 136a merges, by design.
+  // 0022_subscription_invoices.sql: what Mada asks a clinic to pay. No default.
+  subscription_invoices: {
+    number: int(),
+    clinic_id: text(),
+    period_start: tz,
+    period_end: tz,
+    subtotal_halalas: int(),
+    vat_rate_basis_points: int(),
+    vat_halalas: int(),
+    total_halalas: int(),
+    status: text(),
+    issued_at: tz,
+    paid_at: nullableTz,
+    voided_at: nullableTz,
+    void_reason: nullableText,
+  },
+  // #136 (PR 136-0): its lines.
+  subscription_invoice_lines: {
+    invoice_number: int(),
+    clinic_id: text(),
+    line_no: int(),
+    kind: text(),
+    description: text(),
+    quantity: int(),
+    unit_price_halalas: int(),
+    amount_halalas: int(),
+  },
+  // #136 (PR 136-0): its payment attempts; the reference may be NULL while pending.
+  subscription_invoice_attempts: {
+    id: { type: "bigint", notNull: true, identity: true },
+    invoice_number: int(),
+    clinic_id: text(),
+    method: text(),
+    reference: nullableText,
+    amount_halalas: int(),
+    status: text(),
+    failure_code: nullableText,
+    started_at: tz,
+    finished_at: nullableTz,
+  },
 };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
@@ -426,6 +478,10 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   // #129 (PR 129-0).
   subscriptions: ["clinic_id"],
   subscription_events: ["id"],
+  // #136 (PR 136-0): red on main until 136a merges, by design.
+  subscription_invoices: ["number"],
+  subscription_invoice_lines: ["invoice_number", "line_no"],
+  subscription_invoice_attempts: ["id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -498,6 +554,15 @@ const FOREIGN_KEYS = [
   `subscriptions(clinic_id) → clinics(id) ${NO_ACTION}`,
   `subscriptions(plan_code, plan_version) → plans(code, version) ${NO_ACTION}`,
   `subscription_events(clinic_id) → clinics(id) ${NO_ACTION}`,
+
+  // 0022_subscription_invoices.sql (#136, PR 136-0): red on main until 136a
+  // merges, by design. Each table's clinic, and the composite keys that
+  // keep a line or an attempt in its invoice's clinic.
+  `subscription_invoices(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `subscription_invoice_lines(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `subscription_invoice_lines(invoice_number, clinic_id) → subscription_invoices(number, clinic_id) ${NO_ACTION}`,
+  `subscription_invoice_attempts(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `subscription_invoice_attempts(invoice_number, clinic_id) → subscription_invoices(number, clinic_id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -518,9 +583,12 @@ const UNIQUE = [
   "auth_sessions(token_hash)",
   // #128 (PR 128-0): the partial unique index plans_one_active_per_code.
   "plans(code)",
+  // #136 (PR 136-0): red on main until 136a merges, by design.
+  "subscription_invoices(number, clinic_id)",
+  "subscription_invoice_attempts(method, reference)",
 ].sort();
 
-/** The twenty-one migrations, in the order the runner applies them. */
+/** The twenty-two migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -548,6 +616,8 @@ const LEDGER = [
   "0020_audit_export.sql",
   // #134 (PR 134-0): red on main until 134a merges, by design.
   "0021_trial.sql",
+  // #136 (PR 136-0): red on main until 136a merges, by design.
+  "0022_subscription_invoices.sql",
 ];
 
 /**
@@ -787,7 +857,7 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly twenty-one migrations, 0001_init.sql,
+        // choice, but it holds exactly twenty-two migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
@@ -797,7 +867,8 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         // 0015_audit_changes.sql (#112), 0016_audit_reads.sql (#113) and
         // 0017_plans.sql (#128), 0018_subscriptions.sql (#129) and
         // 0019_seat_limit_follows_subscription.sql (#130) and
-        // 0020_audit_export.sql (#132) and 0021_trial.sql (#134), one row each.
+        // 0020_audit_export.sql (#132) and 0021_trial.sql (#134) and
+        // 0022_subscription_invoices.sql (#136), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),

@@ -650,6 +650,12 @@ describe("row-level security (#10)", () => {
             // privilege on subscription_events. Red on main until 129a
             // merges, by design.
             "public.subscriptions": "SELECT",
+            // 0022_subscription_invoices.sql (#136, PR 136-0): the app role
+            // reads its clinic's subscription invoices and their lines and
+            // never writes them; it has no privilege on the attempts. Red on
+            // main until 136a merges, by design.
+            "public.subscription_invoice_lines": "SELECT",
+            "public.subscription_invoices": "SELECT",
           },
           "column grants": [],
           "schema grants": { public: "USAGE" },
