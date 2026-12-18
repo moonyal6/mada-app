@@ -11,6 +11,7 @@ import { toAr } from "@/lib/arabic";
 import { initialsOf } from "@/lib/therapist";
 import { apiGet } from "@/lib/api";
 import { BANNER, OWNER } from "@/lib/readOnly";
+import { TRIAL_OWNER, trialText } from "@/lib/trial";
 
 type NavItem = { key: string; href: string; label: string; icon: IconName };
 
@@ -46,6 +47,7 @@ export function ClinicShell({
   staffName,
   isOwner,
   readOnly,
+  trialDaysLeft,
 }: {
   children: ReactNode;
   /** The signed-in clinic's name, read from `clinics` by the server layout. */
@@ -56,6 +58,8 @@ export function ClinicShell({
   isOwner: boolean;
   /** Whether the clinic's subscription is read-only (#131), read by the server layout on every load. */
   readOnly: boolean;
+  /** Days left of the trial (#134), or null when the clinic isn't trialing. */
+  trialDaysLeft: number | null;
 }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -178,6 +182,27 @@ export function ClinicShell({
               {isOwner ? (
                 <p data-read-only-owner style={{ margin: "4px 0 0", fontWeight: 600 }}>
                   {OWNER}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {trialDaysLeft !== null ? (
+            <div
+              data-trial-banner
+              style={{
+                background: "var(--gold-soft)",
+                color: "var(--gold-ink)",
+                border: "1px solid var(--gold-line)",
+                borderRadius: "var(--radius-sm)",
+                margin: "12px 24px 0",
+                padding: "10px 14px",
+                lineHeight: 1.7,
+              }}
+            >
+              <p style={{ margin: 0 }}>{trialText(trialDaysLeft)}</p>
+              {isOwner ? (
+                <p data-trial-owner style={{ margin: "4px 0 0", fontWeight: 600 }}>
+                  {TRIAL_OWNER}
                 </p>
               ) : null}
             </div>

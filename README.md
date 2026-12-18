@@ -248,6 +248,11 @@ node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <n
 node scripts/founder.mjs --retire-plan <code> --plan-version <n>
 ```
 
+A new clinic starts on a 30-day trial with 3 seats and no plan. The trial ends
+at 00:00 Riyadh time, 30 days after the day the clinic was created; the
+scheduled job then makes the clinic read-only. To comp a clinic instead, run
+the subscription mode with `--comped`.
+
 Give at least one of `--phone` and `--email`. The phone is used exactly as
 typed and must be in full international form (`+9665XXXXXXXX`). The email must
 be plain ASCII and is stored lower-cased. A phone or an email that is already

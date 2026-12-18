@@ -450,6 +450,21 @@ export async function subscriptionStatus(clinicId: string): Promise<string | nul
   return r ? r.status : null;
 }
 
+/**
+ * The subscription's status and period end for the clinic banners (#134), read
+ * through RLS on every call (no cache). Null when the clinic has no row.
+ */
+export async function subscriptionBanner(
+  clinicId: string,
+): Promise<{ status: string; periodEnd: Date | null } | null> {
+  const [r] = await rows<{ status: string; current_period_end: Date | null }>(
+    clinicId,
+    "SELECT status, current_period_end FROM subscriptions WHERE clinic_id=$1",
+    [clinicId],
+  );
+  return r ? { status: r.status, periodEnd: r.current_period_end } : null;
+}
+
 /** An account's display name, as seen from `clinicId`, read on every call (no cache, #48). */
 export async function staffName(clinicId: string, staffId: string): Promise<string> {
   const [r] = await rows<{ name: string }>(clinicId, "SELECT name FROM staff WHERE id=$1", [staffId]);
