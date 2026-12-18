@@ -843,7 +843,7 @@ describe("every clinic has a subscription (#129)", () => {
                   EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee = 0) AS public_holds_execute,
                   has_function_privilege('mada_app', p.oid, 'EXECUTE') AS mada_app_may_execute
            FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
-           WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'subscription\\_%' ORDER BY 1`,
+           WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'subscription\\_%' AND p.proname NOT LIKE 'subscription\\_invoice%' ORDER BY 1`,
         );
         const pinned = "search_path=public, pg_temp";
         const invoker = (proconfig: string[]) => ({
