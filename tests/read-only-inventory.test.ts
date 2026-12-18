@@ -13,13 +13,18 @@ import { READ_ONLY, readOnlyProblems, type ReadOnlyClass, type Tree } from "./re
 //    what is missing (the import of refuseIfReadOnly from
 //    @/lib/server/clinic and the call to it).
 //  - RI2: the checker on small synthetic trees. Green on main and after.
+//
+// #137 (PR 137-0, tests only): RI1's route-file count goes 33 to 34 for the
+// owner's invoice download, `GET /api/subscription/invoices/x`, class `read`.
+// RI1 is red on main by design, until 137a merges: the tree has 33 route
+// files, not 34 ("route files read" fails first). RI2 stays green.
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 describe("the read-only inventory (#131)", () => {
   it("RI1: every handler has a written class, each refused handler imports and calls refuseIfReadOnly, and no other handler or route file does", () => {
     const tree = readTree(ROOT);
-    expect(Object.keys(tree).filter((f) => /^app\/api\/(?:.*\/)?route\.ts$/.test(f)).length, "route files read").toBe(33);
+    expect(Object.keys(tree).filter((f) => /^app\/api\/(?:.*\/)?route\.ts$/.test(f)).length, "route files read").toBe(34);
     expect(readOnlyProblems(tree, READ_ONLY, Object.keys(INVENTORY.handlers))).toEqual([]);
   });
 

@@ -11,6 +11,13 @@ import { SERVER_START_MS, migrate, signIn, withServerOnFreshDb, type Server, typ
 // What it does on main: there is no `[data-trial-banner]` element on
 // /dashboard, so (a)'s banner count is 0, not 1.
 //
+// #137 (PR 137-0, tests only): the owner's trial line gains a link. Its text is
+// now `${TRIAL_OWNER} عرض الاشتراك والفواتير` and the banner holds one link
+// whose href path is `/subscription`; the therapist's banner still has none.
+// T7 is red on main by design, until 137a merges: on main the owner line is
+// TRIAL_OWNER alone and the banner has no link ("owner text" and "links"
+// differ, "link path" is null).
+//
 // The test starts one server on a fresh database (the harness's
 // `withServerOnFreshDb`), inserts c2 as admin, makes it a trial the way a new
 // clinic starts (a founder write with a reason, as admin, in one transaction)
@@ -34,6 +41,7 @@ const REASON = "اختبار";
 
 const TRIAL_ENDED = "انتهت الفترة التجريبية للعيادة.";
 const TRIAL_OWNER = "للاشتراك في خطة مدفوعة تواصل مع فريق مدى.";
+const SUBSCRIPTION_LINK = "عرض الاشتراك والفواتير";
 const ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const toArabic = (n: number) => String(n).replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)]);
 /** The banner's first line for n days left; zero or less is the ended line. */
@@ -114,10 +122,19 @@ async function trialOf(page: Page) {
     owners: await owner.count(),
     "owner text": (await owner.count()) > 0 ? await owner.first().textContent() : null,
     links: await page.locator(`${TRIAL_SEL} a`).count(),
+    "link path": await linkPath(page),
   };
 }
 
-const NO_BANNER = { banners: 0, visible: false, "first p": null, owners: 0, "owner text": null, links: 0 };
+/** The path of the trial banner's first link's href, or null when there is none. */
+async function linkPath(page: Page): Promise<string | null> {
+  const link = page.locator(`${TRIAL_SEL} a`);
+  if ((await link.count()) === 0) return null;
+  const href = await link.first().getAttribute("href");
+  return href === null ? null : new URL(href, page.url()).pathname;
+}
+
+const NO_BANNER = { banners: 0, visible: false, "first p": null, owners: 0, "owner text": null, links: 0, "link path": null };
 
 /**
  * Loads `url`, and gives what the trial banner shows with the clock read just
@@ -172,8 +189,9 @@ describe("#134 the trial banner in the browser", () => {
             banners: 1,
             visible: true,
             owners: ownerLine ? 1 : 0,
-            "owner text": ownerLine ? TRIAL_OWNER : null,
-            links: 0,
+            "owner text": ownerLine ? `${TRIAL_OWNER} ${SUBSCRIPTION_LINK}` : null,
+            links: ownerLine ? 1 : 0,
+            "link path": ownerLine ? "/subscription" : null,
             "first p in the accepted set": true,
           });
         };

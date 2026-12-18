@@ -15,6 +15,11 @@ import ts from "typescript";
 // RI1 is red on main by design, until 132a merges: the tree has 32 route
 // files, not 33. RI2 stays green.
 //
+// #137 (PR 137-0, tests only): `GET /api/subscription/invoices/x`, the owner's
+// invoice download, joins the map as `read` (it works in every status,
+// read-only included, and writes nothing). RI1 is red on main by design,
+// until 137a merges: the tree has 33 route files, not 34. RI2 stays green.
+//
 // A new route fails RI1 (r1) until someone adds it here as refused,
 // open-write, read or no-clinic-data. The checker doesn't force a route to be
 // refused; it forces the choice to be written down. #132 (export), #137 (the
@@ -77,6 +82,7 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "GET /api/staff": "read",
   "GET /api/stt": "read",
   "GET /api/auth/session": "read",
+  "GET /api/subscription/invoices/x": "read",
 
   // No clinic data (5).
   "POST /api/auth/code": "no-clinic-data",

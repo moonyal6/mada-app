@@ -33,6 +33,11 @@ import {
 //  - G6: lib/server/clinic.ts names MADA_CLINIC_ID, and lib/config.ts holds
 //    the hardcoded clinic name.
 //
+// #137 (PR 137-0, tests only): REQUIRED_GATED_HANDLERS gains `GET
+// /api/subscription/invoices/x` and REQUIRED_GATED_PAGES gains `/subscription`.
+// G1 and G2 are red on main by design, until 137a merges: neither the route
+// nor the page exists, so `gated includes ...` is false for each.
+//
 // The tests import no app code: everything goes through HTTP or SQL (G1, G2
 // and G6 read files as text). Each server test starts one server on its own
 // copy of a database migrated once in this file, with
@@ -521,6 +526,7 @@ const REQUIRED_GATED_HANDLERS = [
   "GET /api/stt",
   "GET /api/dashboard",
   "PATCH /api/sessions/x",
+  "GET /api/subscription/invoices/x",
 ];
 
 const OPEN_PAGES = ["/", "/debug/sentry", "/h/x", "/signin", "/signout"];
@@ -534,6 +540,7 @@ const REQUIRED_GATED_PAGES = [
   "/followup",
   "/billing",
   "/inventory",
+  "/subscription",
 ];
 
 /* ─── Tests ────────────────────────────────────────────────────────────── */

@@ -38,6 +38,14 @@ import ts from "typescript";
 // (stale root server import: instrumentation.ts imports lib/server/payments).
 // AI2 gains three drift cases, 23 to 25, and stays green.
 //
+// #137 (PR 137-0, tests only): the owner's subscription page and its invoice
+// download. The handler `GET /api/subscription/invoices/x` and the file
+// `app/(clinic)/subscription/page.tsx` are both class `none` (they hold no
+// patient data), and db.ts gains two reads, `ownerBilling` and `ownerInvoice`,
+// in OTHER_EXPORTS. AI1 is red on main by design, until 137a merges, with
+// exactly four problems: rule a (stale handler), rule b (stale file) and rule d
+// (stale db export) twice. AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -177,9 +185,12 @@ export const OTHER_EXPORTS = [
   "subscriptionStatus",
   // #134 (PR 134-0): red on main until 134a merges, by design.
   "subscriptionBanner",
+  // #137 (PR 137-0): red on main until 137a merges, by design.
+  "ownerBilling",
+  "ownerInvoice",
 ];
 
-/** The inventory: 41 handlers in 33 route files, and the 19 other files under app/. */
+/** The inventory: 42 handlers in 34 route files, and the 20 other files under app/. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -237,6 +248,8 @@ export const INVENTORY: Inventory = {
     "POST /api/staff/x/deactivate": "none",
     "POST /api/staff/x/reactivate": "none",
     "GET /api/stt": "none",
+    // The owner's invoice download (#137).
+    "GET /api/subscription/invoices/x": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
@@ -246,6 +259,7 @@ export const INVENTORY: Inventory = {
     "app/page.tsx": "none",
     "app/(clinic)/layout.tsx": "none",
     "app/(clinic)/staff/page.tsx": "none",
+    "app/(clinic)/subscription/page.tsx": "none",
     "app/(clinic)/patients/[id]/audit/page.tsx": "none",
     "app/debug/sentry/page.tsx": "none",
     "app/signin/page.tsx": "none",

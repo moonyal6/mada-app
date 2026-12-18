@@ -37,6 +37,7 @@ const REFUSED = "لا يمكن تنفيذ هذا الإجراء لأن العي�
 const BANNER =
   "العيادة في وضع القراءة فقط لأن اشتراكها غير نشط. كل البيانات متاحة للاطلاع ويمكن إكمال الجلسات المفتوحة، لكن لا يمكن إضافة مرضى أو جلسات أو معالجين جدد ولا استخدام الذكاء الاصطناعي.";
 const OWNER = "لإعادة تفعيل الاشتراك تواصل مع فريق مدى.";
+const SUBSCRIPTION_LINK = "عرض الاشتراك والفواتير";
 const REFUSAL = { error: "clinic_read_only", message: REFUSED };
 
 const DIALOGUE = "المريض يشكو من ألم في أسفل الظهر منذ أسبوعين ويزداد عند الجلوس الطويل";
@@ -110,12 +111,29 @@ async function bannerOf(page: Page) {
     owners: await owner.count(),
     "owner text": (await owner.count()) > 0 ? await owner.first().textContent() : null,
     links: await page.locator(`${BANNER_SEL} a`).count(),
+    "link path": await linkPath(page),
   };
 }
 
-const NO_BANNER = { banners: 0, visible: false, "first p": null, owners: 0, "owner text": null, links: 0 };
-const BANNER_FOR_OWNER = { banners: 1, visible: true, "first p": BANNER, owners: 1, "owner text": OWNER, links: 0 };
-const BANNER_FOR_THERAPIST = { banners: 1, visible: true, "first p": BANNER, owners: 0, "owner text": null, links: 0 };
+/** The path of the banner's first link's href, or null when there is none. */
+async function linkPath(page: Page): Promise<string | null> {
+  const link = page.locator(`${BANNER_SEL} a`);
+  if ((await link.count()) === 0) return null;
+  const href = await link.first().getAttribute("href");
+  return href === null ? null : new URL(href, page.url()).pathname;
+}
+
+const NO_BANNER = { banners: 0, visible: false, "first p": null, owners: 0, "owner text": null, links: 0, "link path": null };
+const BANNER_FOR_OWNER = {
+  banners: 1,
+  visible: true,
+  "first p": BANNER,
+  owners: 1,
+  "owner text": `${OWNER} ${SUBSCRIPTION_LINK}`,
+  links: 1,
+  "link path": "/subscription",
+};
+const BANNER_FOR_THERAPIST = { banners: 1, visible: true, "first p": BANNER, owners: 0, "owner text": null, links: 0, "link path": null };
 
 /** Waits up to `ms` for `selector`'s text to be `want` somewhere on the page; never throws. */
 async function waitForText(page: Page, selector: string, want: string, ms = 8000) {
