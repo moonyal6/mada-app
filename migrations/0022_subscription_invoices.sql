@@ -95,6 +95,11 @@
 -- included): never write a price-named or halala-named identifier followed by
 -- an equals sign or a colon and a digit; use > 0 and expressions. Never write
 -- a write verb followed by the plans table.
+-- Other traps: outside comments, never write the clinical table's name as a
+-- standalone word, message strings included (SI1 strips comments and refuses
+-- it); no function-level SET of a custom mada.* setting (a non-superuser owner
+-- gets 42501), only search_path; the attempts id is IDENTITY, not serial;
+-- schema-qualify table names in function bodies (public.subscription_...).
 --
 -- This migration runs as the role that owns the tables (DATABASE_OWNER_URL).
 -- Numbering's max(number) runs as the issuing role and must see every clinic's
