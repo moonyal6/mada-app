@@ -129,7 +129,6 @@ function newClient(connectionString) {
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     query_timeout: QUERY_TIMEOUT_MS,
     application_name: APPLICATION_NAME,
-    options: "-c lock_timeout=10s",
   });
   client.on("error", () => {});
   return client;
@@ -166,7 +165,13 @@ function stepsFor(status, ended, graceOver) {
 async function processClinic(connectionString, clinicId, now) {
   const client = newClient(connectionString);
   try {
-    await client.connect();
+    try {
+      await client.connect();
+    } catch (e) {
+      throw mark(e, "connect");
+    }
+    // Set here, not as a startup option: URL query parameters can't override it.
+    await client.query("SET lock_timeout = '10s'");
     await client.query("BEGIN");
     await client.query("SELECT set_config('mada.subscription_cause', 'scheduled_job', true)");
     const { rows } = await client.query(
@@ -231,10 +236,19 @@ export async function runSubscriptionJob({ connectionString, now, report }) {
     } catch (e) {
       throw mark(e, "connect");
     }
-    const { rows: who } = await client.query(
-      `SELECT current_database() AS database, current_user AS role,
-              (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) AS bypass`,
-    );
+    /** @type {{ rows: { database: string, role: string, bypass: boolean | null }[] }} */
+    let who_;
+    try {
+      await client.query("SET lock_timeout = '10s'");
+      who_ = await client.query(
+        `SELECT current_database() AS database, current_user AS role,
+                (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) AS bypass`,
+      );
+    } catch (e) {
+      // A failed role query has no line of its own in D12: it reports as a listing failure.
+      throw mark(e, "list");
+    }
+    const who = who_.rows;
     target = { host: client.host, port: client.port, database: who[0].database, role: who[0].role };
     if (!who[0].bypass) {
       throw mark(
@@ -245,6 +259,7 @@ export async function runSubscriptionJob({ connectionString, now, report }) {
       );
     }
     try {
+      // Only a pre-filter: each clinic's decision is made from its locked row in processClinic.
       const listed = await client.query(
         `SELECT clinic_id FROM subscriptions
           WHERE (status IN ('trialing','comped','cancelled','active') AND current_period_end <= $1::timestamptz)
@@ -336,7 +351,13 @@ async function runCli() {
     /** @type {Record<string, string>} */
     const tags = { job: "subscription-transitions" };
     if (clinicId) tags.clinic_id = clinicId;
-    sentry.captureException(err, { tags });
+    // A connect failure's message can carry the host, database or user from
+    // DATABASE_OWNER_URL (D11), so only a fixed message is sent for it.
+    const sent =
+      typeof err === "object" && err !== null && stages.get(err) === "connect"
+        ? new Error(`subscription-job: could not connect to the database (${codeOf(err) ?? "no error code"})`)
+        : err;
+    sentry.captureException(sent, { tags });
   };
   const finish = async (/** @type {number} */ code, /** @type {string[]} */ stderr, /** @type {string} */ stdout) => {
     if (sentry) await Promise.resolve(sentry.flush(SENTRY_FLUSH_MS)).catch(() => {});

@@ -432,7 +432,7 @@ applies everything that came due meanwhile; a clinic whose period ended more
 than 14 days ago goes `past_due` and then `read_only` in one run, with one
 `subscription_events` row per step (cause `scheduled_job`). Only `status`
 changes. Ends are instants: a comp whose last day is D (`--comp-end D`) is
-stored as 00:00 Riyadh on D+1 and flips on the first run after that.
+stored as 00:00 Riyadh on D+1 and flips at or after that.
 
 The job refuses a role that is neither a superuser nor `BYPASSRLS`. One clinic
 failing (a held lock, a dropped connection) does not stop the others; it is
@@ -465,11 +465,13 @@ DATABASE_OWNER_URL='postgres://<you>@localhost:<port>/mada' node scripts/subscri
    reference variables to the app service's values in the same environment
    (check the app service's name with `describe-environment` first). Nothing
    else: no `DATABASE_URL`, no model or STT keys.
-3. Trigger a run ("Run now"). The log must show the JSON line with
+3. Push this commit to staging and wait for the deploy, then trigger a run
+   ("Run now", or `run-cron`). The log must show the JSON line with
    `target.host` = that environment's database host, `failed: []`, exit 0. In
    production the first run must show `changed: []`.
 4. Sentry check on staging: set `DATABASE_OWNER_URL` empty, run once: exit 2
-   and an issue with `job: subscription-transitions`. Then restore it.
+   and an issue with `job: subscription-transitions` and
+   `environment: staging`. Then restore it.
 5. After a day the cron history shows hourly runs, all exit 0. Add a Sentry
    alert on new issues tagged `job: subscription-transitions`.
 
