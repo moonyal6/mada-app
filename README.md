@@ -68,9 +68,9 @@ proxy (Caddy, nginx) in front when demoing over the LAN.
 | `WHISPER_SERVER`, `WHISPER_MODEL`, `WHISPER_PORT`, `FFMPEG_PATH` | no | Paths for the local whisper.cpp provider (defaults under `vendor/whisper-cpp/`, `ffmpeg` on PATH). |
 | `MADA_CLAUDE_MODEL` | no | Override the Claude model id. |
 | `DATABASE_URL` | yes | Postgres connection string as the app role `mada_app`. All data except audio lives here. Unset or empty → every request that needs the database fails. A superuser, a `BYPASSRLS` role or a table owner here → the server refuses to serve. Put `sslmode` in the URL if the server needs it. |
-| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, to change a clinic's subscription, and to create or retire plan versions (see "Creating a clinic and its owner" below). |
+| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, to change a clinic's subscription, and to create or retire plan versions (see "Creating a clinic and its owner" below). `scripts/subscription-job.mjs` reads only this (see "Scheduled subscription job"), with no fallback to `DATABASE_URL`. |
 | `MADA_DATA_DIR` | no | Recordings only, under `recordings/` (default `./data`). |
-| `SENTRY_DSN` | no | Server error tracking. Empty → the SDK is never initialised. |
+| `SENTRY_DSN` | no | Server error tracking. Empty → the SDK is never initialised. The subscription job's cron service also reads it, to report its failures (tag `job: subscription-transitions`). |
 | `NEXT_PUBLIC_SENTRY_DSN` | no | Browser error tracking, same DSN. Inlined at **build** time. The only `NEXT_PUBLIC_` variable: a DSN can only submit events, so it is public by design. |
 | `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | no | Source-map upload during `next build`, so stack traces are readable. Without the token nothing is generated or uploaded (CI and local builds need no secrets); after upload the maps are deleted so they are never served. |
 | `SENTRY_DEBUG_ROUTE` | no | `1` enables `/api/debug/sentry` and `/debug/sentry` (deliberate throws for `verify/sentry.mjs`). Remove it after verifying. |
@@ -414,6 +414,64 @@ server and send one code request, or submit the sign-in form once:
 curl -X POST localhost:3210/api/auth/code -H 'content-type: application/json' -d '{"identifier":"x@example.com"}'
 DATABASE_OWNER_URL='postgres://<you>@localhost:<port>/mada' node scripts/founder.mjs --clinic-id c1 --owner-name '<name>' --email '<address>'
 ```
+
+### Scheduled subscription job
+
+`scripts/subscription-job.mjs` (#133) moves each clinic's subscription on when
+one of its dates passes. It runs as the database owner role, on a Railway cron
+service, and exits when it is done.
+
+| From | When | To |
+|---|---|---|
+| `trialing`, `comped`, `cancelled` | `current_period_end` has passed | `read_only` |
+| `active` | `current_period_end` has passed | `past_due` (renewal is due; nothing charges yet) |
+| `past_due` | `current_period_end` + 14 × 24 h has passed | `read_only` |
+
+A row with no end, and a `read_only` row, never move. A run after missed runs
+applies everything that came due meanwhile; a clinic whose period ended more
+than 14 days ago goes `past_due` and then `read_only` in one run, with one
+`subscription_events` row per step (cause `scheduled_job`). Only `status`
+changes. Ends are instants: a comp whose last day is D (`--comp-end D`) is
+stored as 00:00 Riyadh on D+1 and flips on the first run after that.
+
+The job refuses a role that is neither a superuser nor `BYPASSRLS`. One clinic
+failing (a held lock, a dropped connection) does not stop the others; it is
+listed in `failed`, reported to Sentry, and tried again next run.
+
+| Exit | Meaning |
+|---|---|
+| 0 | No clinic failed. stdout is one JSON line: `target` (host, port, database, role), `now`, `changed` (clinicId, from, to, one per step) and `failed`. |
+| 1 | A run-level failure (connect, role, listing): stdout is empty and stderr has one line. Or some clinics failed: stdout is the JSON line and stderr has `subscription-job: clinic <id> failed (<code>).` for each. |
+| 2 | `DATABASE_OWNER_URL` is missing, has the wrong scheme or can't be read. No connection was opened. |
+
+By hand:
+
+```bash
+DATABASE_OWNER_URL='postgres://<you>@localhost:<port>/mada' node scripts/subscription-job.mjs
+```
+
+**Railway cron service** (staging first, then production):
+
+1. In the Mada project, environment `staging`: New → GitHub Repo → this repo,
+   as a new service named `subscription-job`.
+   - Settings → Source branch `staging` (`main` in production).
+   - Deploy → Start Command `node scripts/subscription-job.mjs`.
+   - Cron Schedule `5 * * * *` (hourly at minute 5, UTC; 00:00 Riyadh is 21:00
+     UTC, so end-of-day flips happen at 00:05 Riyadh).
+   - Restart Policy: Never. No domain, no volume, no healthcheck path.
+   - Build: leave the default (the full Next build; if it fails on
+     `next/font/google` with no code cause, re-run the deploy).
+2. Variables on that service only: `DATABASE_OWNER_URL` and `SENTRY_DSN`, as
+   reference variables to the app service's values in the same environment
+   (check the app service's name with `describe-environment` first). Nothing
+   else: no `DATABASE_URL`, no model or STT keys.
+3. Trigger a run ("Run now"). The log must show the JSON line with
+   `target.host` = that environment's database host, `failed: []`, exit 0. In
+   production the first run must show `changed: []`.
+4. Sentry check on staging: set `DATABASE_OWNER_URL` empty, run once: exit 2
+   and an issue with `job: subscription-transitions`. Then restore it.
+5. After a day the cron history shows hourly runs, all exit 0. Add a Sentry
+   alert on new issues tagged `job: subscription-transitions`.
 
 ### Login codes
 

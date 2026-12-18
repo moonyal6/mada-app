@@ -290,3 +290,11 @@ snapshot from there on. Why it mattered (#132): under READ COMMITTED a patient
 and session committed between two reads gave a session without its patient and
 no audit row for that patient. Pass the isolation level as the trailing
 optional parameter of `transaction`/`inClinic` so no other caller changes.
+
+## After a pg client-side query timeout, close with `client.end()`, not ROLLBACK
+pg keeps a timed-out query as the connection's active query, so a ROLLBACK sent
+next queues behind it and waits a second ~30 s. `end()` destroys the socket when
+a query is active, and closing the connection rolls the transaction back. Why it
+mattered (#133): the subscription job's per-clinic failure path sent ROLLBACK and
+a silent clinic took the run to ~60 s instead of ~30 s. Send no ROLLBACK after an
+error; end the client, ignore errors from `end()`, go on.
