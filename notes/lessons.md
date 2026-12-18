@@ -305,3 +305,11 @@ so the server stays up and answers 500. Why it mattered (#135): the payments
 config check was meant to refuse to start by throwing; the T15 test showed the
 server serving. To refuse a start, log the reason and `process.exit(1)` inside
 the `NEXT_RUNTIME === "nodejs"` branch of `instrumentation.ts`.
+
+## On PG 18 a deferred AFTER trigger runs as the role active when the event was queued
+Not as the session user at COMMIT, so a deferred check needs no SECURITY DEFINER:
+a later definer function owned by the owner role queues, and runs, the check as
+that owner. Also, Postgres reports the first failing CHECK in constraint-name
+order, so a test that expects one named CHECK must break only that rule. Why it
+mattered (#136): the deferred lines-sum check stayed SECURITY INVOKER like the
+other four functions and the tests could still assert exact constraint names.
