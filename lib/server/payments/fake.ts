@@ -24,6 +24,7 @@ export type FakeProvider = PaymentProvider & {
 };
 
 type PaymentRecord = {
+  hosted: boolean;
   status: "pending" | "paid" | "declined";
   total: number;
   returned: number;
@@ -104,14 +105,14 @@ export function createFakeProvider(opts?: { now?: () => Date }): FakeProvider {
         throw new Error("callbackUrl must be an absolute URL");
       }
       if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("callbackUrl must be an absolute web URL");
-      const paymentId = newPayment({ status: "pending", total: req.amountHalalas, returned: 0 });
+      const paymentId = newPayment({ hosted: true, status: "pending", total: req.amountHalalas, returned: 0 });
       url.searchParams.set("id", paymentId);
       return { paymentId, redirectUrl: url.toString() };
     },
 
     async readHostedPayment(paymentId: string): Promise<HostedPaymentResult> {
       const p = payments.get(paymentId);
-      if (!p) return { status: "not_found" };
+      if (!p || !p.hosted) return { status: "not_found" };
       if (p.status === "pending") return { status: "pending", paymentId };
       if (p.status === "declined") return { status: "declined", paymentId, code: p.code ?? "card_declined" };
       if (!p.token || !p.card) return { status: "not_found" }; // a charge, not a hosted payment
@@ -133,7 +134,7 @@ export function createFakeProvider(opts?: { now?: () => Date }): FakeProvider {
       }
 
       if (!tokens.has(req.token)) {
-        const paymentId = newPayment({ status: "declined", total: req.amountHalalas, returned: 0, code: "unknown_token" });
+        const paymentId = newPayment({ hosted: false, status: "declined", total: req.amountHalalas, returned: 0, code: "unknown_token" });
         queueEvent("payment.failed", paymentId, req.amountHalalas);
         const result: ChargeResult = { status: "declined", paymentId, code: "unknown_token" };
         charges.set(req.idempotencyKey, { token: req.token, amount: req.amountHalalas, result });
@@ -142,13 +143,13 @@ export function createFakeProvider(opts?: { now?: () => Date }): FakeProvider {
 
       const outcome = outcomes.shift() ?? "succeed";
       if (outcome === "decline") {
-        const paymentId = newPayment({ status: "declined", total: req.amountHalalas, returned: 0, code: "card_declined" });
+        const paymentId = newPayment({ hosted: false, status: "declined", total: req.amountHalalas, returned: 0, code: "card_declined" });
         queueEvent("payment.failed", paymentId, req.amountHalalas);
         const result: ChargeResult = { status: "declined", paymentId, code: "card_declined" };
         charges.set(req.idempotencyKey, { token: req.token, amount: req.amountHalalas, result });
         return result;
       }
-      const paymentId = newPayment({ status: "paid", total: req.amountHalalas, returned: 0 });
+      const paymentId = newPayment({ hosted: false, status: "paid", total: req.amountHalalas, returned: 0 });
       queueEvent("payment.paid", paymentId, req.amountHalalas);
       if (outcome === "timeout") {
         const result: ChargeResult = { status: "unknown" };
