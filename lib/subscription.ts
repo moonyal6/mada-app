@@ -1,0 +1,203 @@
+/**
+ * The owner's subscription view (#137): its types, its exact Arabic copy and
+ * the downloadable invoice file. No directive and no server-only, so the page,
+ * the component, the route, db.ts and a unit test can all use it. It imports
+ * only toAr.
+ */
+import { toAr } from "@/lib/arabic";
+
+export type SubscriptionStatus = "trialing" | "comped" | "active" | "past_due" | "read_only" | "cancelled";
+export type InvoiceStatus = "open" | "paid" | "void";
+
+export type BillingInvoice = {
+  number: number;
+  issuedAt: string;
+  periodStart: string;
+  periodEnd: string;
+  totalHalalas: number;
+  status: InvoiceStatus;
+};
+
+export type BillingView = {
+  status: SubscriptionStatus;
+  planName: string | null;
+  unitPriceHalalas: number | null;
+  seats: number;
+  seatsUsed: number;
+  periodEnd: string | null;
+  invoices: BillingInvoice[];
+};
+
+export type InvoiceLine = {
+  lineNo: number;
+  description: string;
+  quantity: number;
+  unitPriceHalalas: number;
+  amountHalalas: number;
+};
+
+export type InvoiceDoc = {
+  number: number;
+  clinicName: string;
+  issuedAt: string;
+  periodStart: string;
+  periodEnd: string;
+  lines: InvoiceLine[];
+  subtotalHalalas: number;
+  vatRateBasisPoints: number;
+  vatHalalas: number;
+  totalHalalas: number;
+  status: InvoiceStatus;
+  paidAt: string | null;
+};
+
+export const SUBSCRIPTION_PATH = "/subscription";
+
+export function invoicePath(n: number): string {
+  return `/api/subscription/invoices/${n}`;
+}
+
+/** A canonical positive 32-bit integer, or null. */
+export function parseInvoiceNumber(s: string): number | null {
+  if (!/^[1-9][0-9]{0,9}$/.test(s)) return null;
+  const n = Number(s);
+  return n <= 2147483647 ? n : null;
+}
+
+const MONTH = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+
+// Riyadh is UTC+3 with no DST, so a fixed offset gives its calendar day.
+const RIYADH_OFFSET_MS = 3 * 3_600_000;
+const DAY_MS = 24 * 3_600_000;
+
+function instantMs(iso: string): number {
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) throw new Error(`Not a date: ${iso}`);
+  return ms;
+}
+
+function riyadhDateOfMs(ms: number): string {
+  const t = new Date(ms + RIYADH_OFFSET_MS);
+  return `${toAr(t.getUTCDate())} ${MONTH[t.getUTCMonth()]} ${toAr(t.getUTCFullYear())}`;
+}
+
+/** The Riyadh calendar date of an instant, in Arabic, with no Intl. */
+export function riyadhDateText(iso: string): string {
+  return riyadhDateOfMs(instantMs(iso));
+}
+
+/** Halalas as riyals text, by integer arithmetic only. */
+export function halalasText(h: number): string {
+  if (!Number.isSafeInteger(h) || h < 0) throw new Error(`Not an amount in halalas: ${h}`);
+  return `${toAr(Math.trunc(h / 100))}.${toAr(String(h % 100).padStart(2, "0"))} ر.س`;
+}
+
+export const STATUS_LABEL: Record<SubscriptionStatus, string> = {
+  trialing: "فترة تجريبية",
+  comped: "مجاني",
+  active: "نشط",
+  past_due: "متأخر السداد",
+  read_only: "قراءة فقط",
+  cancelled: "ملغى",
+};
+
+export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
+  open: "غير مدفوعة",
+  paid: "مدفوعة",
+  void: "ملغاة",
+};
+
+export const NO_PLAN = "بدون خطة مدفوعة";
+export const NO_CHARGE = "لا توجد دفعة مجدولة.";
+export const NO_CARD = "لا توجد بطاقة محفوظة.";
+export const NO_INVOICES = "لا توجد فواتير بعد.";
+export const CONTACT = "لتغيير الخطة أو عدد المقاعد أو للدفع تواصل مع فريق مدى.";
+export const SUBSCRIPTION_LINK = "عرض الاشتراك والفواتير";
+export const NO_SEAT_PRICE = "—";
+
+const READ_ONLY_MEANING =
+  "العيادة في وضع القراءة فقط. كل البيانات متاحة للاطلاع والتصدير، لكن لا يمكن إضافة مرضى أو جلسات أو معالجين جدد ولا استخدام الذكاء الاصطناعي.";
+
+/** What a status means to the owner. past_due's end is end + 14 days, the job's grace period. */
+export function statusMeaning(status: SubscriptionStatus, periodEnd: string | null): string {
+  const d = periodEnd === null ? null : riyadhDateText(periodEnd);
+  switch (status) {
+    case "trialing":
+      return d === null
+        ? "الفترة التجريبية مجانية."
+        : `الفترة التجريبية مجانية. ابتداءً من ${d} تصبح العيادة في وضع القراءة فقط إلى أن تشترك في خطة مدفوعة.`;
+    case "comped":
+      return d === null
+        ? "اشتراك العيادة مقدم من فريق مدى دون رسوم."
+        : `اشتراك العيادة مقدم من فريق مدى دون رسوم. ابتداءً من ${d} تصبح العيادة في وضع القراءة فقط.`;
+    case "active":
+      return "الاشتراك نشط وكل مزايا الخطة متاحة.";
+    case "past_due":
+      return periodEnd === null
+        ? "لم يكتمل دفع الاشتراك."
+        : `لم يكتمل دفع الاشتراك. تعمل العيادة كالمعتاد، وابتداءً من ${riyadhDateOfMs(instantMs(periodEnd) + 14 * DAY_MS)} تصبح في وضع القراءة فقط إن لم يدفع المبلغ المستحق.`;
+    case "read_only":
+      return READ_ONLY_MEANING;
+    case "cancelled":
+      return d === null
+        ? "الاشتراك ملغى."
+        : `الاشتراك ملغى. تعمل العيادة كالمعتاد، وابتداءً من ${d} تصبح في وضع القراءة فقط.`;
+  }
+}
+
+/** Seats times the seat price, no VAT (0022 holds the rate at 0), only when a charge is due. */
+export function nextChargeText(v: Pick<BillingView, "status" | "seats" | "unitPriceHalalas" | "periodEnd">): string {
+  if (v.status !== "active" && v.status !== "past_due") return NO_CHARGE;
+  if (v.unitPriceHalalas === null) throw new Error(`A ${v.status} subscription has no seat price`);
+  const amount = v.seats * v.unitPriceHalalas;
+  if (!Number.isSafeInteger(amount)) throw new Error("The next charge is not a safe integer");
+  const text = halalasText(amount);
+  if (v.status === "active") return v.periodEnd === null ? NO_CHARGE : `${text} في ${riyadhDateText(v.periodEnd)}`;
+  return v.periodEnd === null ? `${text} مستحقة` : `${text} مستحقة منذ ${riyadhDateText(v.periodEnd)}`;
+}
+
+const esc = (s: string): string =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+function rateText(bp: number): string {
+  return bp % 100 === 0 ? toAr(bp / 100) : `${toAr(Math.trunc(bp / 100))}.${toAr(String(bp % 100).padStart(2, "0"))}`;
+}
+
+const INVOICE_STYLE =
+  "body{font-family:system-ui,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;color:#111}" +
+  "h1{font-size:22px}p{margin:6px 0}" +
+  "table{width:100%;border-collapse:collapse;margin:16px 0}" +
+  "th,td{border:1px solid #999;padding:6px 8px;text-align:right}" +
+  "@media print{body{margin:0}}";
+
+/** The invoice as one self-contained Arabic HTML file: no script, no resource, no link. Every database string is escaped. */
+export function invoiceHtml(doc: InvoiceDoc): string {
+  const d = riyadhDateText;
+  const h = halalasText;
+  const field = (name: string, text: string) => `<p data-invoice="${name}">${text}</p>`;
+  const fields = [
+    field("seller", "البائع: مدى"),
+    field("number", `رقم الفاتورة: ${toAr(doc.number)}`),
+    field("issued", `تاريخ الإصدار: ${d(doc.issuedAt)}`),
+    field("clinic", `العيادة: ${esc(doc.clinicName)}`),
+    field("period", `الفترة: من ${d(doc.periodStart)} إلى ${d(doc.periodEnd)}`),
+  ];
+  const rows = doc.lines.map(
+    (l) =>
+      `<tr data-invoice-line="${l.lineNo}"><td>${esc(l.description)}</td><td>${toAr(l.quantity)}</td><td>${h(l.unitPriceHalalas)}</td><td>${h(l.amountHalalas)}</td></tr>`,
+  );
+  const totals = [
+    field("subtotal", `المجموع قبل الضريبة: ${h(doc.subtotalHalalas)}`),
+    field("vat", `ضريبة القيمة المضافة (${rateText(doc.vatRateBasisPoints)}٪): ${h(doc.vatHalalas)}`),
+    field("total", `الإجمالي: ${h(doc.totalHalalas)}`),
+    field("status", `الحالة: ${INVOICE_STATUS_LABEL[doc.status]}`),
+  ];
+  if (doc.status === "paid" && doc.paidAt !== null) totals.push(field("paid", `تاريخ الدفع: ${d(doc.paidAt)}`));
+  return (
+    `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">` +
+    `<title>فاتورة اشتراك مدى رقم ${toAr(doc.number)}</title><style>${INVOICE_STYLE}</style></head><body>` +
+    `<h1>فاتورة اشتراك مدى</h1>${fields.join("")}` +
+    `<table><thead><tr><th>الوصف</th><th>الكمية</th><th>سعر الوحدة</th><th>المبلغ</th></tr></thead><tbody>${rows.join("")}</tbody></table>` +
+    `${totals.join("")}</body></html>`
+  );
+}

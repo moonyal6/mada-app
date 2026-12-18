@@ -25,6 +25,7 @@ import type {
   StaffMember,
 } from "@/lib/types";
 import { amountFromDb } from "@/lib/amount";
+import type { BillingView, InvoiceDoc, InvoiceStatus, SubscriptionStatus } from "@/lib/subscription";
 
 /** Recordings live under this directory (gitignored); everything else is in Postgres. */
 export const DATA_DIR =
@@ -1638,6 +1639,111 @@ FROM clinics c WHERE c.id = $1`,
   const { used, limit } = r;
   if (!Number.isInteger(used) || !Number.isInteger(limit)) throw new Error("clinics or memberships gave a non-integer seat count");
   return { used: used as number, limit: limit as number };
+}
+
+const ISO = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
+
+/**
+ * What the owner's subscription page shows (#137): the subscription with its
+ * plan, the seats in use and the invoices, newest first. One READ COMMITTED
+ * transaction that writes nothing; every query filters on the clinic as well
+ * as through row-level security. `void_reason` is never selected.
+ */
+export async function ownerBilling(clinicId: string): Promise<BillingView> {
+  return inClinic(clinicId, async (db) => {
+    const sub = (
+      await db.query(
+        `SELECT s.status, p.name_ar AS plan_name,
+  COALESCE(s.price_per_seat_override_halalas, p.price_per_seat_halalas) AS unit_price,
+  s.seats, to_char(s.current_period_end AT TIME ZONE 'UTC', ${ISO}) AS period_end
+FROM subscriptions s
+LEFT JOIN plans p ON p.code = s.plan_code AND p.version = s.plan_version
+WHERE s.clinic_id = $1`,
+        [clinicId],
+      )
+    ).rows[0];
+    if (!sub) throw new Error(`No subscription for clinic "${clinicId}".`);
+    const used = (
+      await db.query("SELECT count(*)::int AS n FROM memberships WHERE clinic_id = $1 AND deactivated_at IS NULL", [clinicId])
+    ).rows[0].n as number;
+    const invoices = (
+      await db.query(
+        `SELECT number, to_char(issued_at AT TIME ZONE 'UTC', ${ISO}) AS issued_at,
+  to_char(period_start AT TIME ZONE 'UTC', ${ISO}) AS period_start,
+  to_char(period_end AT TIME ZONE 'UTC', ${ISO}) AS period_end, total_halalas, status
+FROM subscription_invoices WHERE clinic_id = $1 ORDER BY number DESC`,
+        [clinicId],
+      )
+    ).rows;
+    return {
+      status: sub.status as SubscriptionStatus,
+      planName: (sub.plan_name as string | null) ?? null,
+      unitPriceHalalas: sub.unit_price === null ? null : Number(sub.unit_price),
+      seats: Number(sub.seats),
+      seatsUsed: used,
+      periodEnd: (sub.period_end as string | null) ?? null,
+      invoices: invoices.map((r) => ({
+        number: Number(r.number),
+        issuedAt: r.issued_at as string,
+        periodStart: r.period_start as string,
+        periodEnd: r.period_end as string,
+        totalHalalas: Number(r.total_halalas),
+        status: r.status as InvoiceStatus,
+      })),
+    };
+  });
+}
+
+/**
+ * One of the clinic's subscription invoices with its lines, for the owner's
+ * download (#137), or null when the clinic has no such number. The clinic
+ * filter is explicit on both queries as well as through row-level security,
+ * so another clinic's number reads as absent. `void_reason` is never selected.
+ */
+export async function ownerInvoice(clinicId: string, number: number): Promise<InvoiceDoc | null> {
+  return inClinic(clinicId, async (db) => {
+    const inv = (
+      await db.query(
+        `SELECT i.number, c.name AS clinic_name,
+  to_char(i.issued_at AT TIME ZONE 'UTC', ${ISO}) AS issued_at,
+  to_char(i.period_start AT TIME ZONE 'UTC', ${ISO}) AS period_start,
+  to_char(i.period_end AT TIME ZONE 'UTC', ${ISO}) AS period_end,
+  i.subtotal_halalas, i.vat_rate_basis_points, i.vat_halalas, i.total_halalas, i.status,
+  to_char(i.paid_at AT TIME ZONE 'UTC', ${ISO}) AS paid_at
+FROM subscription_invoices i JOIN clinics c ON c.id = i.clinic_id
+WHERE i.number = $1 AND i.clinic_id = $2`,
+        [number, clinicId],
+      )
+    ).rows[0];
+    if (!inv) return null;
+    const lines = (
+      await db.query(
+        `SELECT line_no, description, quantity, unit_price_halalas, amount_halalas
+FROM subscription_invoice_lines WHERE invoice_number = $1 AND clinic_id = $2 ORDER BY line_no`,
+        [number, clinicId],
+      )
+    ).rows;
+    return {
+      number: Number(inv.number),
+      clinicName: inv.clinic_name as string,
+      issuedAt: inv.issued_at as string,
+      periodStart: inv.period_start as string,
+      periodEnd: inv.period_end as string,
+      lines: lines.map((l) => ({
+        lineNo: Number(l.line_no),
+        description: l.description as string,
+        quantity: Number(l.quantity),
+        unitPriceHalalas: Number(l.unit_price_halalas),
+        amountHalalas: Number(l.amount_halalas),
+      })),
+      subtotalHalalas: Number(inv.subtotal_halalas),
+      vatRateBasisPoints: Number(inv.vat_rate_basis_points),
+      vatHalalas: Number(inv.vat_halalas),
+      totalHalalas: Number(inv.total_halalas),
+      status: inv.status as InvoiceStatus,
+      paidAt: (inv.paid_at as string | null) ?? null,
+    };
+  });
 }
 
 /**

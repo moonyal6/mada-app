@@ -12,6 +12,7 @@ import { initialsOf } from "@/lib/therapist";
 import { apiGet } from "@/lib/api";
 import { BANNER, OWNER } from "@/lib/readOnly";
 import { TRIAL_OWNER, trialText } from "@/lib/trial";
+import { SUBSCRIPTION_LINK, SUBSCRIPTION_PATH } from "@/lib/subscription";
 
 type NavItem = { key: string; href: string; label: string; icon: IconName };
 
@@ -28,6 +29,9 @@ const NAV: NavItem[] = [
 /** Shown to owners only, after inventory (#49). */
 const STAFF_ITEM: NavItem = { key: "staff", href: "/staff", label: "فريق العيادة", icon: "shield" };
 
+/** Shown to owners only, after the team item (#137). */
+const SUBSCRIPTION_ITEM: NavItem = { key: "subscription", href: SUBSCRIPTION_PATH, label: "اشتراك العيادة", icon: "billing" };
+
 const SUBTITLE: Record<string, string> = {
   dashboard: "نظرة سريعة على العيادة اليوم",
   appointments: "جدولة المواعيد والاستقبال",
@@ -37,6 +41,7 @@ const SUBTITLE: Record<string, string> = {
   billing: "فواتير المرضى والمدفوعات",
   inventory: "أصناف العيادة وتنبيهات النقص",
   staff: "إضافة المعالجين وإيقاف حساباتهم",
+  subscription: "الخطة والمقاعد وفواتير الاشتراك",
 };
 
 type Counts = { patients: number; apptsToday: number; lowStock: number };
@@ -65,7 +70,7 @@ export function ClinicShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [counts, setCounts] = useState<Counts | null>(null);
 
-  const nav = isOwner ? [...NAV, STAFF_ITEM] : NAV;
+  const nav = isOwner ? [...NAV, STAFF_ITEM, SUBSCRIPTION_ITEM] : NAV;
 
   const moduleKey =
     nav.find((n) => pathname === n.href || pathname.startsWith(n.href + "/"))
@@ -181,7 +186,8 @@ export function ClinicShell({
               <p style={{ margin: 0 }}>{BANNER}</p>
               {isOwner ? (
                 <p data-read-only-owner style={{ margin: "4px 0 0", fontWeight: 600 }}>
-                  {OWNER}
+                  {OWNER}{" "}
+                  <Link href={SUBSCRIPTION_PATH}>{SUBSCRIPTION_LINK}</Link>
                 </p>
               ) : null}
             </div>
@@ -202,7 +208,8 @@ export function ClinicShell({
               <p style={{ margin: 0 }}>{trialText(trialDaysLeft)}</p>
               {isOwner ? (
                 <p data-trial-owner style={{ margin: "4px 0 0", fontWeight: 600 }}>
-                  {TRIAL_OWNER}
+                  {TRIAL_OWNER}{" "}
+                  <Link href={SUBSCRIPTION_PATH}>{SUBSCRIPTION_LINK}</Link>
                 </p>
               ) : null}
             </div>
