@@ -298,3 +298,10 @@ a query is active, and closing the connection rolls the transaction back. Why it
 mattered (#133): the subscription job's per-clinic failure path sent ROLLBACK and
 a silent clinic took the run to ~60 s instead of ~30 s. Send no ROLLBACK after an
 error; end the client, ignore errors from `end()`, go on.
+
+## A throw from `register()` does not stop `next start` (Next 16.2.12)
+`prepare()` is fired with a `.catch` that only logs "Failed to prepare server",
+so the server stays up and answers 500. Why it mattered (#135): the payments
+config check was meant to refuse to start by throwing; the T15 test showed the
+server serving. To refuse a start, log the reason and `process.exit(1)` inside
+the `NEXT_RUNTIME === "nodejs"` branch of `instrumentation.ts`.
