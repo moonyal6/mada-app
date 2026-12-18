@@ -28,6 +28,16 @@ import ts from "typescript";
 // with exactly one problem: rule d (stale db export: subscriptionBanner). AI2
 // stays green.
 //
+// #135 (PR 135-0, tests only): the payments module, lib/server/payments/ (types.ts,
+// fake.ts, index.ts), three more `otherServerModules`. instrumentation.ts must
+// call the module's config check, so rule h gains a written per-file allow-list,
+// `rootServerImports`: a root file may import exactly the lib/server modules
+// listed for it, and a listed import that is missing is a problem of its own.
+// AI1 is red on main by design, until 135a merges, with exactly four problems:
+// rule e (stale server module) for each of the three payments files, and rule h
+// (stale root server import: instrumentation.ts imports lib/server/payments).
+// AI2 gains three drift cases, 23 to 25, and stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -97,6 +107,8 @@ export type Inventory = {
   internalReaders: string[];
   /** Every other lib/server file except db.ts. None may import a patient source. */
   otherServerModules: string[];
+  /** Per root `.ts` file, the lib/server modules (as module ids) it may import (rule h, #135). */
+  rootServerImports: Record<string, string[]>;
 };
 
 /** The db.ts exports that read or write a patient's data. The last five are #111's three open gates, #113's openPatientAudit and #132's exportClinic. */
@@ -261,12 +273,18 @@ export const INVENTORY: Inventory = {
     "lib/server/clinic.ts",
     "lib/server/loginCodeSender.ts",
     "lib/server/loginCodes.ts",
+    // #135 (PR 135-0): red on main until 135a merges, by design.
+    "lib/server/payments/fake.ts",
+    "lib/server/payments/index.ts",
+    "lib/server/payments/types.ts",
     "lib/server/sentryDebug.ts",
     "lib/server/transcribe/audio.ts",
     "lib/server/transcribe/errors.ts",
     "lib/server/transcribe/index.ts",
     "lib/server/transcribe/quality.ts",
   ],
+  // instrumentation.ts runs the payments config check before the server starts (#135, D15).
+  rootServerImports: { "instrumentation.ts": ["lib/server/payments"] },
 };
 
 /** A source tree: path from the repo root (with `/` separators) to the file's text. */
@@ -522,7 +540,9 @@ const sorted = (list: Iterable<string>) => [...new Set(list)].sort();
  *     imports.
  *  h. Nothing under components/ or lib/ outside lib/server/ imports from
  *     lib/server/; no "use server" directive anywhere; no root `.ts` file
- *     imports from lib/server/; no file under a root pages/ or src/.
+ *     imports from lib/server/, except the modules listed for that file in
+ *     rootServerImports, and a listed import the file doesn't have is a
+ *     problem too (#135); no file under a root pages/ or src/.
  *  i. Each recorded handler's file imports its gate (openPatient,
  *     openSession, openSessionList, createPatient, patchSession,
  *     finishSession, openPatientAudit, exportClinic), no other file under app/ does, and
@@ -683,9 +703,17 @@ export function auditProblems(tree: Tree, inventory: Inventory): string[] {
     const atRoot = !file.includes("/") && file.endsWith(".ts");
     for (const id of serverIds) {
       if (outsideApp) problems.push(`rule h: server code imported outside app/: ${file} imports ${id}`);
-      if (atRoot) problems.push(`rule h: root file imports server code: ${file} imports ${id}`);
+      if (atRoot && !(inventory.rootServerImports[file] ?? []).includes(id)) {
+        problems.push(`rule h: root file imports server code: ${file} imports ${id}`);
+      }
     }
     if (of(file).directives.includes("use server")) problems.push(`rule h: server action: ${file}`);
+  }
+  for (const [file, ids] of Object.entries(inventory.rootServerImports)) {
+    const imported = file in tree ? of(file).imports.map((imp) => targetOf(file, imp.spec)) : [];
+    for (const id of ids) {
+      if (!imported.includes(id)) problems.push(`rule h: stale root server import: ${file} imports ${id}`);
+    }
   }
   for (const file of files) {
     if (file.startsWith("pages/")) problems.push(`rule h: file under pages/: ${file}`);

@@ -37,6 +37,15 @@ import { INVENTORY, auditProblems, readTree, type AuditClass, type Inventory, ty
 // gains two doctorings, 21 and 22, so twenty-two in all; it stays green on
 // main and after 113a.
 //
+// #135 (PR 135-0, tests only): rule h gains `rootServerImports`, a written
+// per-file allow-list (instrumentation.ts may import lib/server/payments and
+// nothing else), and a listed import that is missing is a problem. AI1 is red
+// on main by design, until 135a merges, with exactly four problems: rule e
+// (stale server module) for each of lib/server/payments/fake.ts, index.ts and
+// types.ts, and rule h (stale root server import: instrumentation.ts imports
+// lib/server/payments). AI2 gains three doctorings, 23 to 25, so twenty-five
+// in all; it stays green on main and after 135a.
+//
 // A doctoring changes a copy of the tree or of the inventory in memory.
 // Nothing is written to disk. A doctoring that edits an existing file throws
 // when that file isn't in the tree, so a rename can't make a case pass
@@ -147,6 +156,7 @@ const BARE_HANDLER = `export async function GET() {
 `;
 
 const PROXY = "proxy.ts";
+const INSTRUMENTATION = "instrumentation.ts";
 const SRC_ROUTE = "src/app/api/x/route.ts";
 
 describe("the audit inventory: every route and server page is classified (#111)", () => {
@@ -157,7 +167,7 @@ describe("the audit inventory: every route and server page is classified (#111)"
     expect(auditProblems(readTree(ROOT), INVENTORY)).toEqual([]);
   });
 
-  it("AI2: each of twenty-two kinds of drift, applied to the real tree or inventory, adds exactly its named problems", () => {
+  it("AI2: each of twenty-five kinds of drift, applied to the real tree or inventory, adds exactly its named problems", () => {
     // Done-when 3's negative case. Green on main by design.
     const tree = readTree(ROOT);
     const own = auditProblems(tree, INVENTORY);
@@ -204,6 +214,13 @@ describe("the audit inventory: every route and server page is classified (#111)"
       "22. the patient route importing openPatientAudit": added(
         prepended(tree, PATIENT_ROUTE, 'import { openPatientAudit } from "@/lib/server/db";'),
       ),
+      "23. instrumentation.ts importing listSessions": added(
+        prepended(tree, INSTRUMENTATION, 'import { listSessions } from "@/lib/server/db";'),
+      ),
+      "24. proxy.ts importing the payments module": added(prepended(tree, PROXY, 'import { paymentProvider } from "@/lib/server/payments";')),
+      "25. instrumentation.ts importing the fake directly": added(
+        prepended(tree, INSTRUMENTATION, 'import { createFakeProvider } from "./lib/server/payments/fake";'),
+      ),
     }).toEqual({
       "1. a new route with a GET importing listSessions": ["rule a: unlisted handler: GET /api/exports"],
       "2. the same, listed none": ["rule f: listed none but imports a patient source: GET /api/exports imports listSessions"],
@@ -234,6 +251,11 @@ describe("the audit inventory: every route and server page is classified (#111)"
       "20. a DELETE FROM sessions statement in the dashboard route": [`rule k: DELETE FROM sessions written outside ${DB}: ${DASHBOARD_ROUTE}`],
       "21. two FROM audit_events statements appended to db.ts": [`rule j: FROM audit_events occurs more than once in ${DB}`],
       "22. the patient route importing openPatientAudit": [`rule i: openPatientAudit imported by another file under app/: ${PATIENT_ROUTE}`],
+      "23. instrumentation.ts importing listSessions": [`rule h: root file imports server code: ${INSTRUMENTATION} imports lib/server/db`],
+      "24. proxy.ts importing the payments module": [`rule h: root file imports server code: ${PROXY} imports lib/server/payments`],
+      "25. instrumentation.ts importing the fake directly": [
+        `rule h: root file imports server code: ${INSTRUMENTATION} imports lib/server/payments/fake`,
+      ],
     });
   });
 });
