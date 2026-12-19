@@ -1149,7 +1149,7 @@ describe("cancel a subscription (#142, 142a)", () => {
             "FOR NO KEY UPDATE": problem("x", "SELECT 1 FROM public.subscriptions FOR NO KEY UPDATE").writesForbidden,
             "the clinical table": problem("x", "SELECT 1 FROM public.invoices").clinicalInvoices,
             "a subscription invoice table": problem("x", "SELECT 1 FROM public.subscription_invoices").clinicalInvoices,
-            "an amount": problem("x", "v_price_halalas := 15000").priceAssigned,
+            "an amount": problem("x", "v_price_halalas = 15000").priceAssigned,
             comment: problem("x", "SELECT 1 -- note").comment,
             "exception handler": problem("x", "BEGIN PERFORM 1; EXCEPTION WHEN others THEN NULL; END").exceptionHandler,
             "raise exception": problem("x", "RAISE EXCEPTION 'x' USING ERRCODE = '22023'").exceptionHandler,
