@@ -336,17 +336,26 @@ describe("the owner's checkout page as HTML, through next start (#138)", () => {
   );
 
   it(
-    "T25: with no provider, checkout=pending with a payment shows the outcome line and no simulator buttons",
+    "T25: with no provider, no checkout= value shows an outcome line or simulator buttons",
     () =>
       withServer("", async ({ db, server }) => {
         const o1 = await signIn(server.base, db, { clinicId: "c1", role: "owner" });
-        const a = await get(server, "/subscription?checkout=pending&payment=pay_fake_abcdefgh_1", o1.cookie);
-        expect({
-          status: a.status,
-          outcome: textOfMarker(a.html, "data-billing", "checkout-outcome"),
-          title: a.html.includes(SIMULATOR_TITLE),
-          buttons: countOf(a.html, "data-simulate"),
-        }).toEqual({ status: 200, outcome: OUTCOME.pending, title: false, buttons: 0 });
+        for (const q of [
+          "checkout=paid",
+          "checkout=declined",
+          "checkout=pending&payment=pay_fake_abcdefgh_1",
+          "checkout=not_applied",
+          "checkout=unknown",
+        ]) {
+          const a = await get(server, `/subscription?${q}`, o1.cookie);
+          expect({
+            q,
+            status: a.status,
+            outcome: countOf(a.html, "data-billing", "checkout-outcome"),
+            title: a.html.includes(SIMULATOR_TITLE),
+            buttons: countOf(a.html, "data-simulate"),
+          }).toEqual({ q, status: 200, outcome: 0, title: false, buttons: 0 });
+        }
       }),
     TIMEOUT,
   );

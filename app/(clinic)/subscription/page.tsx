@@ -33,9 +33,10 @@ export default async function SubscriptionPage({
   const checkout = one(params.checkout);
   const payment = one(params.payment);
   const view = await ownerBilling(signIn.clinicId);
-  const canPay = paymentsEnabled() && (view.status === "trialing" || view.status === "comped" || view.status === "read_only");
+  const paymentsOn = paymentsEnabled();
+  const canPay = paymentsOn && (view.status === "trialing" || view.status === "comped" || view.status === "read_only");
   const plans = canPay ? await checkoutPlans() : [];
-  const outcome = checkout !== null && isCheckoutOutcome(checkout) ? checkout : null;
+  const outcome = paymentsOn && checkout !== null && isCheckoutOutcome(checkout) ? checkout : null;
   const showForm = plans.length > 0;
   const showPayer = outcome === "pending" && payment !== null && payment !== "" && paymentSimulator() !== null;
   return (
