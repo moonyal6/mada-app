@@ -688,7 +688,7 @@ const UNIQUE = [
   "subscription_renewals(key_prefix)",
 ].sort();
 
-/** The twenty-five migrations, in the order the runner applies them. */
+/** The twenty-six migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -724,6 +724,8 @@ const LEDGER = [
   "0024_renewals.sql",
   // #140 (PR 140a-0): red on main until 140a merges, by design.
   "0025_renewal_retries.sql",
+  // #140 (PR 140b-0): red on main until 140b merges, by design.
+  "0026_renewal_payment.sql",
 ];
 
 /**
@@ -963,7 +965,7 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly twenty-five migrations, 0001_init.sql,
+        // choice, but it holds exactly twenty-six migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
@@ -976,7 +978,8 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         // 0020_audit_export.sql (#132) and 0021_trial.sql (#134) and
         // 0022_subscription_invoices.sql (#136) and 0023_checkout.sql (#138)
         // and 0024_renewals.sql (#139) and 0025_renewal_retries.sql (#140,
-        // PR 140a-0), one row each.
+        // PR 140a-0) and 0026_renewal_payment.sql (#140, PR 140b-0), one row
+        // each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
