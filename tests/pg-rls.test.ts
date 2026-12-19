@@ -656,6 +656,11 @@ describe("row-level security (#10)", () => {
             // main until 136a merges, by design.
             "public.subscription_invoice_lines": "SELECT",
             "public.subscription_invoices": "SELECT",
+            // 0023_checkout.sql (#138, PR 138a-0): the app role reads its
+            // clinic's masked card and never writes it; it has no privilege
+            // on the checkouts or the card tokens. Red on main until 138a
+            // merges, by design.
+            "public.subscription_cards": "SELECT",
           },
           "column grants": [],
           "schema grants": { public: "USAGE" },

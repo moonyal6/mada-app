@@ -1144,7 +1144,7 @@ describe("every clinic has a subscription (#129)", () => {
         expect(
           writers.filter((f) => f.executable === true).map((f) => f.proname),
           "functions mada_app may execute whose prosrc writes the new tables",
-        ).toEqual([]);
+        ).toEqual(["checkout_paid"]); // #138 (PR 138a-0): checkout_paid (0023) activates the subscription; red on main until 138a merges, by design.
         expect(
           writers.map((f) => f.proname),
           "control: the regex matches subscription_create_default and subscription_record",

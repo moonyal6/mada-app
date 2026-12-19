@@ -837,6 +837,13 @@ describe("staff accounts and clinic membership (#43)", () => {
             "auth_session_create(text, text)",
             "auth_session_lookup(text)",
             "auth_session_revoke(text)",
+            // 0023_checkout.sql (#138, PR 138a-0): the four checkout
+            // functions, executable by mada_app only: red on main until 138a
+            // merges, by design.
+            "checkout_begin(text, text, text, integer)",
+            "checkout_declined(text, text)",
+            "checkout_paid(text, integer, text, text, text, integer, integer)",
+            "checkout_record(text, text, text, integer, integer, text, text)",
             "login_code_check(text, text, text)",
             "login_code_issue(text, text, text)",
             "sign_in_lookup(text)",
