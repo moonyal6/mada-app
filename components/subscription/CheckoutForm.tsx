@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, apiSend } from "@/lib/api";
 import {
   CHECKOUT_ERROR,
@@ -28,6 +28,17 @@ export function CheckoutForm({ plans }: { plans: CheckoutPlan[] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latch = useRef(false);
+
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        latch.current = false;
+        setBusy(false);
+      }
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
 
   const plan = plans.find((p) => p.code === code) ?? plans[0];
   const valid = Number.isSafeInteger(seats) && seats >= plan.minSeats && seats <= plan.maxSeats;
@@ -63,6 +74,7 @@ export function CheckoutForm({ plans }: { plans: CheckoutPlan[] }) {
               name="plan"
               data-plan={p.code}
               checked={p.code === plan.code}
+              disabled={busy}
               onChange={() => choose(p)}
               style={{ width: "auto", flex: "none" }}
             />
@@ -78,6 +90,7 @@ export function CheckoutForm({ plans }: { plans: CheckoutPlan[] }) {
           inputMode="numeric"
           min={plan.minSeats}
           max={plan.maxSeats}
+          disabled={busy}
           value={Number.isNaN(seats) ? "" : seats}
           onChange={(e) => setSeats(e.target.valueAsNumber)}
         />

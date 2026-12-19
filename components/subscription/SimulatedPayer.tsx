@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiSend } from "@/lib/api";
 import { SIMULATE_DECLINE, SIMULATE_SUCCEED, SIMULATOR_TITLE } from "@/lib/subscription";
 
@@ -10,6 +10,17 @@ type Choice = "succeed" | "decline";
 export function SimulatedPayer({ paymentId }: { paymentId: string }) {
   const [busy, setBusy] = useState(false);
   const latch = useRef(false);
+
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        latch.current = false;
+        setBusy(false);
+      }
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
 
   async function complete(outcome: Choice) {
     if (latch.current) return;
