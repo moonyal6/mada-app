@@ -15,8 +15,8 @@ export type {
 } from "./types";
 export type { WebhookDelivery } from "./fake";
 
-/** What a route may drive on the fake: the payer's page and the webhook queue. */
-export type PaymentSimulator = Pick<FakeProvider, "completeHostedPayment" | "takeWebhooks">;
+/** What a route may drive on the fake: the payer's page, the webhook queue and the queued charge outcomes (#139). */
+export type PaymentSimulator = Pick<FakeProvider, "completeHostedPayment" | "takeWebhooks" | "queueChargeOutcomes">;
 
 declare global {
   var __madaPaymentsFake: FakeProvider | undefined;

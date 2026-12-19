@@ -2007,3 +2007,119 @@ export async function recordCheckoutDeclined(paymentId: string, code: string): P
   }
   throw new Error("checkout_declined returned an unexpected result");
 }
+
+/* ─── Renewals (#139) ─────────────────────────────────────────────────── */
+// renewal_due, renewal_begin, renewal_paid and renewal_declined (0024) are
+// SECURITY DEFINER. Errors keep only the SQLSTATE, as for checkout.
+
+/** The clinics whose renewal is due now. */
+export async function renewalsDue(): Promise<string[]> {
+  await ready();
+  const result = await callCheckoutFn(pool(), "renewal_due", []);
+  if (Array.isArray(result) && result.every((x) => typeof x === "string")) return result as string[];
+  throw new Error("renewal_due returned an unexpected result");
+}
+
+export type RenewalBegin =
+  | {
+      status: "charge";
+      attemptId: number;
+      idempotencyKey: string;
+      amountHalalas: number;
+      description: string;
+      token: string;
+      invoiceNumber: number;
+    }
+  | { status: "no_card"; invoiceNumber: number }
+  | { status: "not_due" }
+  | { status: "settled" }
+  | { status: "already_failed" }
+  | { status: "not_billable" };
+
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v !== "";
+const whole = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
+
+/** Opens or resumes this clinic's renewal attempt (#139). The answer is checked field by field and never printed. */
+export async function beginRenewal(clinicId: string): Promise<RenewalBegin> {
+  await ready();
+  const raw = await callCheckoutFn(pool(), "renewal_begin", [clinicId]);
+  const v = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const result = v.result;
+  if (result === "not_due" || result === "settled" || result === "already_failed" || result === "not_billable") {
+    return { status: result } as RenewalBegin;
+  }
+  if (result === "no_card" && whole(v.invoice_number)) return { status: "no_card", invoiceNumber: v.invoice_number };
+  if (
+    result === "charge" &&
+    typeof v.attempt_id === "number" &&
+    typeof v.amount_halalas === "number" &&
+    nonEmpty(v.idempotency_key) &&
+    nonEmpty(v.description) &&
+    nonEmpty(v.token) &&
+    whole(v.invoice_number)
+  ) {
+    return {
+      status: "charge",
+      attemptId: v.attempt_id,
+      idempotencyKey: v.idempotency_key,
+      amountHalalas: v.amount_halalas,
+      description: v.description,
+      token: v.token,
+      invoiceNumber: v.invoice_number,
+    };
+  }
+  throw new Error("renewal_begin returned an unexpected result");
+}
+
+export type RenewalPaidResult = "renewed" | "already_paid" | "not_applied" | "amount_mismatch" | "conflict" | "unknown_attempt";
+
+/** Settles a paid renewal charge: one autocommit call. */
+export async function recordRenewalPaid(attemptId: number, paymentId: string, amountHalalas: number): Promise<RenewalPaidResult> {
+  await ready();
+  const result = await callCheckoutFn(pool(), "renewal_paid", [attemptId, paymentId, amountHalalas]);
+  if (
+    result === "renewed" ||
+    result === "already_paid" ||
+    result === "not_applied" ||
+    result === "amount_mismatch" ||
+    result === "conflict" ||
+    result === "unknown_attempt"
+  ) {
+    return result;
+  }
+  throw new Error("renewal_paid returned an unexpected result");
+}
+
+export type RenewalDeclinedResult = "past_due" | "declined" | "already" | "conflict" | "unknown_attempt";
+
+/** Settles a declined renewal charge: one autocommit call. */
+export async function recordRenewalDeclined(attemptId: number, paymentId: string | null, code: string): Promise<RenewalDeclinedResult> {
+  await ready();
+  const result = await callCheckoutFn(pool(), "renewal_declined", [attemptId, paymentId, code]);
+  if (result === "past_due" || result === "declined" || result === "already" || result === "conflict" || result === "unknown_attempt") {
+    return result;
+  }
+  throw new Error("renewal_declined returned an unexpected result");
+}
+
+/**
+ * Runs `fn` while holding the renewals advisory lock on a session of its own,
+ * or answers "running" when another pass holds it. The connection is destroyed
+ * on release unless the lock was never taken, so a held lock can't return to
+ * the pool.
+ */
+export async function withRenewalsLock<T>(fn: () => Promise<T>): Promise<T | "running"> {
+  await ready();
+  const client = await pool().connect();
+  let destroy = true;
+  try {
+    const got = await client.query<{ got: boolean }>("SELECT pg_try_advisory_lock(4, 0) AS got");
+    if (got.rows[0]?.got !== true) {
+      destroy = false;
+      return "running";
+    }
+    return await fn();
+  } finally {
+    client.release(destroy);
+  }
+}

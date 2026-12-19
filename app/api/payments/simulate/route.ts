@@ -1,6 +1,6 @@
 import { currentSignIn } from "@/lib/server/authSession";
 import { forbidden, signedOut } from "@/lib/server/clinic";
-import { paymentSimulator } from "@/lib/server/payments";
+import { paymentSimulator, type PaymentSimulator } from "@/lib/server/payments";
 
 export const runtime = "nodejs";
 
@@ -13,8 +13,10 @@ const answer = (status: number, body: Record<string, unknown>) => Response.json(
  * page. It needs an owner's session, though it isn't per clinic. Checked in
  * order: 401, 403, 404 with no simulator; then `{ action: "complete",
  * paymentId, outcome: "succeed" | "decline" }` (200, or 409 not_pending) or
- * `{ action: "webhooks", duplicate?, order? }` (200 `{ deliveries }`); anything
- * else is 400 invalid_request.
+ * `{ action: "webhooks", duplicate?, order? }` (200 `{ deliveries }`) or
+ * `{ action: "charge_outcomes", outcomes }` (1 to 20 of succeed, decline,
+ * timeout, queued for the next renewal charges; 200 `{ ok }`); anything else
+ * is 400 invalid_request.
  */
 export async function POST(request: Request) {
   const signIn = await currentSignIn();
@@ -49,6 +51,16 @@ export async function POST(request: Request) {
     if (duplicate !== undefined && typeof duplicate !== "boolean") return answer(400, { error: "invalid_request" });
     if (order !== undefined && order !== "as_occurred" && order !== "reversed") return answer(400, { error: "invalid_request" });
     return answer(200, { deliveries: simulator.takeWebhooks({ duplicate, order }) });
+  }
+  if (fields.action === "charge_outcomes") {
+    const { outcomes } = fields;
+    const valid = (o: unknown): o is Parameters<PaymentSimulator["queueChargeOutcomes"]>[number] =>
+      o === "succeed" || o === "decline" || o === "timeout";
+    if (!Array.isArray(outcomes) || outcomes.length < 1 || outcomes.length > 20 || !outcomes.every(valid)) {
+      return answer(400, { error: "invalid_request" });
+    }
+    simulator.queueChargeOutcomes(...outcomes);
+    return answer(200, { ok: true });
   }
   return answer(400, { error: "invalid_request" });
 }
