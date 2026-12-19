@@ -93,6 +93,9 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   // #139 (PR 139b-0): red on main until 139b merges, by design. The renewals pass
   // writes with no session and stays open in every status.
   "POST /api/payments/renewals": "open-write",
+  // #140 (PR 140c-0): red on main until 140c merges, by design. The owner pays the
+  // open renewal invoice, also while the clinic is read_only (D12).
+  "POST /api/subscription/pay": "open-write",
 
   // No clinic data (5).
   "POST /api/auth/code": "no-clinic-data",
