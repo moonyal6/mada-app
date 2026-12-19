@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
 import { currentSignIn } from "@/lib/server/authSession";
-import { checkoutPlans, ownerBilling, renewalPaymentState } from "@/lib/server/db";
+import { checkoutPlans, ownerBilling, planChangeState, renewalPaymentState } from "@/lib/server/db";
 import { paymentSimulator, paymentsEnabled } from "@/lib/server/payments";
 import { PAY_DUE_IN_PROGRESS, isCheckoutOutcome } from "@/lib/subscription";
 import { SubscriptionView } from "@/components/subscription/SubscriptionView";
+import { ChangeForm } from "@/components/subscription/ChangeForm";
 import { CheckoutForm } from "@/components/subscription/CheckoutForm";
 import { PayDueForm } from "@/components/subscription/PayDueForm";
 import { SimulatedPayer } from "@/components/subscription/SimulatedPayer";
@@ -41,6 +42,9 @@ export default async function SubscriptionPage({
       ? await renewalPaymentState(signIn.clinicId, signIn.staffId)
       : ({ state: "none" } as const);
   const plans = canPay && payState.state === "none" ? await checkoutPlans() : [];
+  // #141: an active owner may change seats or plan.
+  const change =
+    paymentsEnabled() && view.status === "active" ? await planChangeState(signIn.clinicId, signIn.staffId) : null;
   const outcome = checkout !== null && isCheckoutOutcome(checkout) ? checkout : null;
   const form =
     payState.state === "payable" ? (
@@ -49,6 +53,8 @@ export default async function SubscriptionPage({
       <p data-billing="pay-in-progress">{PAY_DUE_IN_PROGRESS}</p>
     ) : plans.length > 0 ? (
       <CheckoutForm plans={plans} />
+    ) : change !== null ? (
+      <ChangeForm change={change} seatsUsed={view.seatsUsed} />
     ) : null;
   const showPayer = outcome === "pending" && payment !== null && payment !== "" && paymentSimulator() !== null;
   return (
@@ -57,6 +63,7 @@ export default async function SubscriptionPage({
       outcome={outcome}
       showContact={form === null}
       form={form}
+      scheduled={change?.scheduled ?? null}
       payer={showPayer ? <SimulatedPayer paymentId={payment} /> : null}
     />
   );

@@ -316,3 +316,91 @@ export const PAY_DUE_ERROR = {
   payments_unavailable: CHECKOUT_ERROR.payments_unavailable,
   other: CHECKOUT_ERROR.other,
 } as const;
+
+/* ─── Change seats or plan (#141) ────────────────────────────────────── */
+
+export type ChangeOption = CheckoutPlan & { version: number; current: boolean };
+
+export type ScheduledChange = {
+  planCode: string;
+  planVersion: number;
+  nameAr: string;
+  seats: number;
+  unitPriceHalalas: number;
+};
+
+export type PlanChangeView = {
+  seats: number;
+  periodEnd: string;
+  daysLeft: number;
+  periodDays: number;
+  options: ChangeOption[];
+  scheduled: ScheduledChange | null;
+};
+
+/**
+ * What the owner owes now for the rest of the period (D3): the rise in the
+ * monthly amount times the Riyadh days left, over the days in the period,
+ * rounded up to the next halala. Throws on anything that is not a whole,
+ * in-range, safe number.
+ */
+export function prorationHalalas(deltaHalalas: number, daysLeft: number, periodDays: number): number {
+  if (!Number.isSafeInteger(deltaHalalas) || !Number.isSafeInteger(daysLeft) || !Number.isSafeInteger(periodDays)) {
+    throw new Error("The proration inputs are not safe integers");
+  }
+  if (deltaHalalas < 1 || daysLeft < 1 || daysLeft > periodDays) throw new Error("The proration inputs are out of range");
+  const a = deltaHalalas * daysLeft;
+  if (!Number.isSafeInteger(a)) throw new Error("The proration product is not a safe integer");
+  return a % periodDays === 0 ? a / periodDays : Math.floor(a / periodDays) + 1;
+}
+
+/** D2: a seat rise that costs more takes effect now; every other change waits for the renewal. */
+export function planChangeKind(
+  current: { code: string; seats: number; unitPriceHalalas: number },
+  option: ChangeOption,
+  seats: number,
+): "same" | "now" | "later" {
+  if (option.code === current.code && seats === current.seats) return "same";
+  const delta = option.pricePerSeatHalalas * seats - current.unitPriceHalalas * current.seats;
+  return seats > current.seats && delta > 0 ? "now" : "later";
+}
+
+export const CHANGE_TITLE = "تغيير الخطة أو عدد المقاعد";
+
+export function currentPlanOptionText(p: CheckoutPlan): string {
+  return `${planOptionText(p)} (خطتك الحالية)`;
+}
+
+export const CHANGE_NOW_BUTTON = "ادفع وطبّق التغيير الآن";
+export const CHANGE_LATER_BUTTON = "جدولة التغيير عند التجديد";
+export const NO_CHANGE = "هذه خطتك وعدد مقاعدك الحاليان.";
+
+export function changeNowText(amountHalalas: number, daysLeft: number, periodDays: number): string {
+  return `يُطبَّق التغيير فور نجاح الدفع. المبلغ المستحق الآن عن بقية الفترة الحالية (الأيام المتبقية: ${toAr(daysLeft)} من ${toAr(periodDays)}): ${halalasText(amountHalalas)}`;
+}
+
+export function changeLaterText(end: string): string {
+  return `يُطبَّق التغيير عند تجديد الاشتراك في ${riyadhDateText(end)}، وتبقى خطتك ومقاعدك الحالية حتى ذلك الحين.`;
+}
+
+export function scheduledText(s: ScheduledChange, end: string): string {
+  return `تغيير مجدول: ابتداءً من ${riyadhDateText(end)} تصبح الخطة ${s.nameAr} وعدد المقاعد ${toAr(s.seats)}.`;
+}
+
+export const UNDO_BUTTON = "إلغاء التغيير المجدول";
+export const SCHEDULED_WILL_GO = "أي تغيير جديد يلغي التغيير المجدول الحالي.";
+
+export function seatsOverText(used: number, seats: number): string {
+  return `عدد الحسابات النشطة (${toAr(used)}) أكبر من عدد المقاعد الجديد (${toAr(seats)}). لن يُوقَف أي حساب، لكن لن تتمكن من إضافة معالج أو إعادة تفعيل حساب حتى توقف الحسابات الزائدة.`;
+}
+
+export const CHANGE_ERROR = {
+  change_not_allowed: "لا يمكن تغيير الخطة أو المقاعد في حالة الاشتراك الحالية. حدّث الصفحة.",
+  invalid_plan: CHECKOUT_ERROR.invalid_plan,
+  seats_out_of_range: "عدد المقاعد خارج حدود هذه الخطة.",
+  no_change: NO_CHANGE,
+  change_changed: "تغيّر المبلغ أو الخطة منذ فتح الصفحة. حدّث الصفحة وحاول مرة أخرى.",
+  nothing_scheduled: "لا يوجد تغيير مجدول. حدّث الصفحة.",
+  payments_unavailable: CHECKOUT_ERROR.payments_unavailable,
+  other: CHECKOUT_ERROR.other,
+} as const;

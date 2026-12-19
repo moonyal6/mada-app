@@ -14,9 +14,12 @@ import {
   invoicePath,
   nextChargeText,
   riyadhDateText,
+  scheduledText,
+  seatsOverText,
   statusMeaning,
   type BillingView,
   type CheckoutOutcome,
+  type ScheduledChange,
 } from "@/lib/subscription";
 
 const ROW = { display: "flex", flexWrap: "wrap", gap: "4px 16px", justifyContent: "space-between", padding: "6px 0" } as const;
@@ -37,12 +40,14 @@ export function SubscriptionView({
   form = null,
   payer = null,
   showContact = true,
+  scheduled = null,
 }: {
   view: BillingView;
   outcome?: CheckoutOutcome | null;
   form?: ReactNode;
   payer?: ReactNode;
   showContact?: boolean;
+  scheduled?: ScheduledChange | null;
 }) {
   const d = riyadhDateText;
   return (
@@ -81,8 +86,22 @@ export function SubscriptionView({
       <div className="card">
         <h3>الدفعة القادمة</h3>
         <p data-billing="next-charge" style={{ margin: 0 }}>
-          {nextChargeText(view)}
+          {nextChargeText(
+            scheduled !== null && view.status === "active" && view.periodEnd !== null
+              ? { ...view, seats: scheduled.seats, unitPriceHalalas: scheduled.unitPriceHalalas }
+              : view,
+          )}
         </p>
+        {scheduled !== null && view.status === "active" && view.periodEnd !== null ? (
+          <p data-billing="scheduled" style={{ margin: "8px 0 0", lineHeight: 1.7 }}>
+            {scheduledText(scheduled, view.periodEnd)}
+          </p>
+        ) : null}
+        {scheduled !== null && view.status === "active" && scheduled.seats < view.seatsUsed ? (
+          <p data-billing="scheduled-over" style={{ margin: "8px 0 0", lineHeight: 1.7 }}>
+            {seatsOverText(view.seatsUsed, scheduled.seats)}
+          </p>
+        ) : null}
       </div>
       <div className="card">
         <h3>البطاقة المحفوظة</h3>
