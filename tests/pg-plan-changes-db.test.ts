@@ -1320,16 +1320,27 @@ describe("plan changes (#141, 141a)", () => {
             requested_by: o,
           },
         ]);
-        expect(await state(db, "x", o), "the state shows the schedule").toMatchObject({
-          result: "ok",
-          scheduled: { plan_code: "clinic", plan_version: 2, name_ar: CLINIC_NAME_AR, seats: 2, price_per_seat_halalas: CLINIC_V2_PRICE },
+        const s1 = await state(db, "x", o);
+        expect(s1.result, "the state is ok").toBe("ok");
+        expect(s1.scheduled, "the state shows the schedule").toEqual({
+          plan_code: "clinic",
+          plan_version: 2,
+          name_ar: CLINIC_NAME_AR,
+          seats: 2,
+          price_per_seat_halalas: CLINIC_V2_PRICE,
         });
 
         // A second schedule replaces the first.
         expect(await schedule(db, "x", o, "individual", 1), "schedule individual 1").toEqual({ result: "scheduled", period_end: E_ISO_MS });
         expect((await changesOf(db, "x")).map((r) => r.kind), "a new row").toEqual(["scheduled", "scheduled"]);
-        expect(await state(db, "x", o), "the state shows individual").toMatchObject({
-          scheduled: { plan_code: "individual", plan_version: 1, name_ar: INDIVIDUAL_NAME_AR, seats: 1, price_per_seat_halalas: INDIVIDUAL_PRICE },
+        const s2 = await state(db, "x", o);
+        expect(s2.result, "the state is ok after the replace").toBe("ok");
+        expect(s2.scheduled, "the state shows individual").toEqual({
+          plan_code: "individual",
+          plan_version: 1,
+          name_ar: INDIVIDUAL_NAME_AR,
+          seats: 1,
+          price_per_seat_halalas: INDIVIDUAL_PRICE,
         });
 
         // Undo.
@@ -1366,6 +1377,10 @@ describe("plan changes (#141, 141a)", () => {
 
         // A renewal row for (x, E) blocks them a microsecond before E.
         const r = await planWorld(defer, "t5r", [act("x")]);
+        // #141 (PR 141a-0, tests review): a live schedule must exist before the renewal row, so the
+        // renewal-row liveness test (D7) and step 4's refusals are both exercised.
+        await setClock(r, T0);
+        expect(await schedule(r, "x", o, "clinic", 2), "setup: x scheduled before the renewal row").toMatchObject({ result: "scheduled" });
         await r.query(`
           DO $$
           DECLARE n integer;
@@ -1382,6 +1397,7 @@ describe("plan changes (#141, 141a)", () => {
         expect(await noWrite(r, "schedule with a renewal row", () => schedule(r, "x", o, "clinic", 2)), "schedule").toEqual({ result: "not_allowed" });
         expect(await noWrite(r, "undo with a renewal row", () => undo(r, "x", o)), "undo").toEqual({ result: "not_allowed" });
         expect(await noWrite(r, "state with a renewal row", () => state(r, "x", o)), "state").toEqual({ result: "not_allowed" });
+        expect(await scheduledId(r, "x"), "plan_change_scheduled with a renewal row").toBeNull();
       }),
     ONE_SERVER_MS * 3,
   );
