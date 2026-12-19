@@ -18,6 +18,8 @@ const answer = (status: number, body: Record<string, unknown>) => Response.json(
  */
 export async function POST(request: Request) {
   if (!paymentsEnabled()) return answer(404, { error: "not_found" });
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY) return answer(413, { error: "payload_too_large" });
   const raw = await request.text();
   if (raw.length > MAX_BODY) return answer(413, { error: "payload_too_large" });
   const event = await paymentProvider().verifyWebhook(raw, request.headers);

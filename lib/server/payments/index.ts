@@ -68,6 +68,6 @@ export function paymentsEnabled(): boolean {
  * fake has them; a route never needs to know which provider runs.
  */
 export function paymentSimulator(): PaymentSimulator | null {
-  if (chosenProvider() === "") return null;
+  if (chosenProvider() !== "fake") return null;
   return paymentProvider() as FakeProvider;
 }
