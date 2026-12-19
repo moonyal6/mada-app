@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { toAr } from "@/lib/arabic";
 import {
+  CHECKOUT_OUTCOME,
   CONTACT,
   INVOICE_STATUS_LABEL,
   NO_CARD,
@@ -8,12 +9,14 @@ import {
   NO_PLAN,
   NO_SEAT_PRICE,
   STATUS_LABEL,
+  cardText,
   halalasText,
   invoicePath,
   nextChargeText,
   riyadhDateText,
   statusMeaning,
   type BillingView,
+  type CheckoutOutcome,
 } from "@/lib/subscription";
 
 const ROW = { display: "flex", flexWrap: "wrap", gap: "4px 16px", justifyContent: "space-between", padding: "6px 0" } as const;
@@ -28,10 +31,29 @@ function Row({ label, k, children }: { label: string; k: string; children: React
 }
 
 /** The owner's subscription: plan, seats, status, next charge, card and invoices (#137). A server component. */
-export function SubscriptionView({ view }: { view: BillingView }) {
+export function SubscriptionView({
+  view,
+  outcome = null,
+  form = null,
+  payer = null,
+  showContact = true,
+}: {
+  view: BillingView;
+  outcome?: CheckoutOutcome | null;
+  form?: ReactNode;
+  payer?: ReactNode;
+  showContact?: boolean;
+}) {
   const d = riyadhDateText;
   return (
     <>
+      {outcome === null ? null : (
+        <div className="card">
+          <p data-billing="checkout-outcome" style={{ margin: 0, lineHeight: 1.7 }}>
+            {CHECKOUT_OUTCOME[outcome]}
+          </p>
+        </div>
+      )}
       <div className="card">
         <h3>الاشتراك</h3>
         <Row label="الخطة" k="plan">
@@ -65,12 +87,16 @@ export function SubscriptionView({ view }: { view: BillingView }) {
       <div className="card">
         <h3>البطاقة المحفوظة</h3>
         <p data-billing="card" style={{ margin: 0 }}>
-          {NO_CARD}
+          {view.card === null ? NO_CARD : cardText(view.card)}
         </p>
-        <p data-billing="contact" style={{ margin: "8px 0 0" }}>
-          {CONTACT}
-        </p>
+        {showContact ? (
+          <p data-billing="contact" style={{ margin: "8px 0 0" }}>
+            {CONTACT}
+          </p>
+        ) : null}
       </div>
+      {form}
+      {payer}
       <div className="card">
         <h3>الفواتير</h3>
         {view.invoices.length === 0 ? (

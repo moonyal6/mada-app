@@ -26,7 +26,26 @@ export type BillingView = {
   seatsUsed: number;
   periodEnd: string | null;
   invoices: BillingInvoice[];
+  card: SavedCard | null;
 };
+
+export type SavedCard = {
+  brand: string;
+  last4: string;
+  expMonth: number;
+  expYear: number;
+};
+
+/** An active public plan the owner can start (#138). */
+export type CheckoutPlan = {
+  code: string;
+  nameAr: string;
+  pricePerSeatHalalas: number;
+  minSeats: number;
+  maxSeats: number;
+};
+
+export type CheckoutOutcome = "paid" | "declined" | "pending" | "not_applied" | "unknown";
 
 export type InvoiceLine = {
   lineNo: number;
@@ -200,4 +219,62 @@ export function invoiceHtml(doc: InvoiceDoc): string {
     `<table><thead><tr><th>الوصف</th><th>الكمية</th><th>سعر الوحدة</th><th>المبلغ</th></tr></thead><tbody>${rows.join("")}</tbody></table>` +
     `${totals.join("")}</body></html>`
   );
+}
+
+/* ─── Start a paid plan (#138) ───────────────────────────────────────── */
+
+export const CHECKOUT_TITLE = "اختر خطتك";
+export const SEATS_LABEL = "عدد المقاعد";
+export const PAY_BUTTON = "ادفع وابدأ الاشتراك";
+
+export const CHECKOUT_ERROR = {
+  checkout_not_allowed: "لا يمكن بدء خطة مدفوعة في حالة الاشتراك الحالية.",
+  payments_unavailable: "الدفع الإلكتروني غير متاح حالياً. تواصل مع فريق مدى.",
+  invalid_plan: "هذه الخطة لم تعد متاحة. حدّث الصفحة واختر خطة.",
+  other: "تعذّر بدء الدفع. حاول مرة أخرى.",
+} as const;
+
+export const CHECKOUT_OUTCOME: Record<CheckoutOutcome, string> = {
+  paid: "تم الدفع وأصبح الاشتراك نشطاً.",
+  declined: "لم يكتمل الدفع: رُفضت البطاقة. لم يتغير شيء في اشتراكك، ويمكنك المحاولة مرة أخرى.",
+  pending: "لم يكتمل الدفع بعد.",
+  not_applied: "استلمنا الدفع لكن تعذّر تفعيل الاشتراك تلقائياً. سيتواصل معك فريق مدى.",
+  unknown: "لم نجد عملية الدفع هذه.",
+};
+
+export const SIMULATOR_TITLE = "محاكاة صفحة الدفع (بيئة الاختبار)";
+export const SIMULATE_SUCCEED = "دفع ناجح";
+export const SIMULATE_DECLINE = "رفض البطاقة";
+
+/** True only for the five outcome keys (own keys, so `constructor` and the like fail). */
+export function isCheckoutOutcome(s: string): s is CheckoutOutcome {
+  return Object.hasOwn(CHECKOUT_OUTCOME, s);
+}
+
+const BRAND_AR: Record<string, string> = {
+  visa: "فيزا",
+  mastercard: "ماستركارد",
+  mada: "مدى",
+  amex: "أمريكان إكسبريس",
+};
+const BRAND_OTHER = "بطاقة";
+
+/** The saved card as one Arabic line, in Arabic-Indic digits. */
+export function cardText(card: SavedCard): string {
+  const key = card.brand.trim().toLowerCase();
+  const brand = Object.hasOwn(BRAND_AR, key) ? BRAND_AR[key] : BRAND_OTHER;
+  const month = toAr(String(card.expMonth).padStart(2, "0"));
+  return `${brand} تنتهي بـ ${toAr(card.last4)}، صالحة حتى ${month}/${toAr(card.expYear)}`;
+}
+
+export function planOptionText(p: CheckoutPlan): string {
+  return `${p.nameAr}، ${halalasText(p.pricePerSeatHalalas)} للمقعد شهرياً`;
+}
+
+export function seatsRangeText(min: number, max: number): string {
+  return `عدد المقاعد لهذه الخطة من ${toAr(min)} إلى ${toAr(max)}.`;
+}
+
+export function monthlyTotalText(h: number): string {
+  return `المبلغ الشهري: ${halalasText(h)}`;
 }

@@ -25,7 +25,7 @@ import type {
   StaffMember,
 } from "@/lib/types";
 import { amountFromDb } from "@/lib/amount";
-import type { BillingView, InvoiceDoc, InvoiceStatus, SubscriptionStatus } from "@/lib/subscription";
+import type { BillingView, CheckoutPlan, InvoiceDoc, InvoiceStatus, SubscriptionStatus } from "@/lib/subscription";
 
 /** Recordings live under this directory (gitignored); everything else is in Postgres. */
 export const DATA_DIR =
@@ -1675,6 +1675,12 @@ FROM subscription_invoices WHERE clinic_id = $1 ORDER BY number DESC`,
         [clinicId],
       )
     ).rows;
+    const card = (
+      await db.query(
+        "SELECT brand, last4, exp_month, exp_year FROM subscription_cards WHERE clinic_id = $1",
+        [clinicId],
+      )
+    ).rows[0];
     return {
       status: sub.status as SubscriptionStatus,
       planName: (sub.plan_name as string | null) ?? null,
@@ -1690,8 +1696,30 @@ FROM subscription_invoices WHERE clinic_id = $1 ORDER BY number DESC`,
         totalHalalas: Number(r.total_halalas),
         status: r.status as InvoiceStatus,
       })),
+      card: card
+        ? {
+            brand: card.brand as string,
+            last4: card.last4 as string,
+            expMonth: Number(card.exp_month),
+            expYear: Number(card.exp_year),
+          }
+        : null,
     };
   });
+}
+
+/** The active, public plans an owner can start (#138), cheapest range first. */
+export async function checkoutPlans(): Promise<CheckoutPlan[]> {
+  const found = await clinicsRows(
+    "SELECT code, name_ar, price_per_seat_halalas, min_seats, max_seats FROM plans WHERE active AND public ORDER BY min_seats, code",
+  );
+  return found.map((r) => ({
+    code: r.code as string,
+    nameAr: r.name_ar as string,
+    pricePerSeatHalalas: Number(r.price_per_seat_halalas),
+    minSeats: Number(r.min_seats),
+    maxSeats: Number(r.max_seats),
+  }));
 }
 
 /**
