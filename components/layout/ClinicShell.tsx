@@ -12,7 +12,7 @@ import { initialsOf } from "@/lib/therapist";
 import { apiGet } from "@/lib/api";
 import { BANNER, OWNER } from "@/lib/readOnly";
 import { TRIAL_OWNER, trialText } from "@/lib/trial";
-import { SUBSCRIPTION_LINK, SUBSCRIPTION_PATH } from "@/lib/subscription";
+import { PAST_DUE_OWNER, SUBSCRIPTION_LINK, SUBSCRIPTION_PATH, pastDueText } from "@/lib/subscription";
 
 type NavItem = { key: string; href: string; label: string; icon: IconName };
 
@@ -53,6 +53,7 @@ export function ClinicShell({
   isOwner,
   readOnly,
   trialDaysLeft,
+  pastDueDaysLeft,
 }: {
   children: ReactNode;
   /** The signed-in clinic's name, read from `clinics` by the server layout. */
@@ -65,6 +66,8 @@ export function ClinicShell({
   readOnly: boolean;
   /** Days left of the trial (#134), or null when the clinic isn't trialing. */
   trialDaysLeft: number | null;
+  /** Days left of the past_due grace period (#140), or null when the clinic isn't past due. */
+  pastDueDaysLeft: number | null;
 }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -209,6 +212,28 @@ export function ClinicShell({
               {isOwner ? (
                 <p data-trial-owner style={{ margin: "4px 0 0", fontWeight: 600 }}>
                   {TRIAL_OWNER}{" "}
+                  <Link href={SUBSCRIPTION_PATH}>{SUBSCRIPTION_LINK}</Link>
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {pastDueDaysLeft !== null ? (
+            <div
+              data-past-due-banner
+              style={{
+                background: "var(--gold-soft)",
+                color: "var(--gold-ink)",
+                border: "1px solid var(--gold-line)",
+                borderRadius: "var(--radius-sm)",
+                margin: "12px 24px 0",
+                padding: "10px 14px",
+                lineHeight: 1.7,
+              }}
+            >
+              <p style={{ margin: 0 }}>{pastDueText(pastDueDaysLeft)}</p>
+              {isOwner ? (
+                <p data-past-due-owner style={{ margin: "4px 0 0", fontWeight: 600 }}>
+                  {PAST_DUE_OWNER}{" "}
                   <Link href={SUBSCRIPTION_PATH}>{SUBSCRIPTION_LINK}</Link>
                 </p>
               ) : null}

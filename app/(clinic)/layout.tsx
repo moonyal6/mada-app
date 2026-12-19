@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { ClinicShell } from "@/components/layout/ClinicShell";
 import { trialDaysLeft } from "@/lib/trial";
+import { graceDaysLeft } from "@/lib/subscription";
 import { currentSignIn } from "@/lib/server/authSession";
 import { clinicName, staffName, subscriptionBanner } from "@/lib/server/db";
 
@@ -25,6 +26,7 @@ export default async function ClinicLayout({ children }: { children: ReactNode }
       isOwner={signIn.role === "owner"}
       readOnly={b?.status === "read_only"}
       trialDaysLeft={b?.status === "trialing" && b.periodEnd ? trialDaysLeft(b.periodEnd, new Date()) : null}
+      pastDueDaysLeft={b?.status === "past_due" && b.periodEnd ? graceDaysLeft(b.periodEnd, new Date()) : null}
     >
       {children}
     </ClinicShell>
