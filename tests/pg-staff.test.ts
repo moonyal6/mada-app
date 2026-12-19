@@ -846,6 +846,13 @@ describe("staff accounts and clinic membership (#43)", () => {
             "checkout_record(text, text, text, integer, integer, text, text)",
             "login_code_check(text, text, text)",
             "login_code_issue(text, text, text)",
+            // 0024_renewals.sql (#139, PR 139a-0): the four renewal and two
+            // webhook functions, executable by mada_app only: red on main
+            // until 139a merges, by design.
+            "renewal_begin(text)",
+            "renewal_declined(bigint, text, text)",
+            "renewal_due()",
+            "renewal_paid(bigint, text, integer)",
             "sign_in_lookup(text)",
             // 0008_manage_staff.sql (#49, PR 49-0) adds the two staff
             // functions, executable by mada_app only: red on main until 49a
@@ -856,6 +863,8 @@ describe("staff accounts and clinic membership (#43)", () => {
             // executable by mada_app only: red on main until 69a merges, by
             // design.
             "staff_reactivate(text, text, text)",
+            "webhook_processed(text, text)",
+            "webhook_receive(text, text, text, integer, timestamp with time zone)",
           ],
           [`${APP_ROLE} may CREATE in schema public`]: false,
         });

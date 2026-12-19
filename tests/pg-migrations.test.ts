@@ -152,6 +152,14 @@ import {
 // `subscription_checkouts(payment_id, clinic_id)`, and the ledger gains 0023
 // ("twenty-three"). INDEXES is unchanged. #138 (PR 138a-0): red on main until
 // 138a merges, by design.
+//
+// For #139 (PR 139a-0, tests only) its constants gain what 0024_renewals.sql
+// builds: `subscription_renewals` and `payment_webhook_events`. PRIMARY_KEYS
+// gains two, FOREIGN_KEYS gains three (renewals: clinic and the composite
+// invoice; webhooks: clinic), UNIQUE gains `subscription_renewals(invoice_number)`
+// and `subscription_renewals(key_prefix)`, and the ledger gains 0024
+// ("twenty-four"). INDEXES is unchanged. #139 (PR 139a-0): red on main until
+// 139a merges, by design.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -499,6 +507,29 @@ const TABLES: Record<string, Record<string, Col>> = {
     token: text(),
     saved_at: tz,
   },
+  // #139 (PR 139a-0): red on main until 139a merges, by design.
+  // 0024_renewals.sql: one row per renewed period, immutable. No default.
+  subscription_renewals: {
+    clinic_id: text(),
+    period_start: tz,
+    invoice_number: int(),
+    key_prefix: text(),
+    created_at: tz,
+  },
+  // #139 (PR 139a-0): one row per verified provider event.
+  payment_webhook_events: {
+    event_id: text(),
+    type: text(),
+    payment_id: text(),
+    amount_halalas: int(),
+    occurred_at: nullableTz,
+    clinic_id: nullableText,
+    received_at: tz,
+    last_received_at: tz,
+    deliveries: int(),
+    outcome: nullableText,
+    processed_at: nullableTz,
+  },
 };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
@@ -524,6 +555,9 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   subscription_checkouts: ["payment_id"],
   subscription_cards: ["clinic_id"],
   subscription_card_tokens: ["clinic_id"],
+  // #139 (PR 139a-0): red on main until 139a merges, by design.
+  subscription_renewals: ["clinic_id", "period_start"],
+  payment_webhook_events: ["event_id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -617,6 +651,13 @@ const FOREIGN_KEYS = [
   `subscription_cards(clinic_id) → clinics(id) ${NO_ACTION}`,
   `subscription_cards(payment_id, clinic_id) → subscription_checkouts(payment_id, clinic_id) ${NO_ACTION}`,
   `subscription_card_tokens(clinic_id) → clinics(id) ${NO_ACTION}`,
+
+  // 0024_renewals.sql (#139, PR 139a-0): red on main until 139a merges, by
+  // design. A renewal's clinic and its invoice (composite, so it stays in the
+  // invoice's clinic); a webhook event's matched clinic.
+  `subscription_renewals(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `subscription_renewals(invoice_number, clinic_id) → subscription_invoices(number, clinic_id) ${NO_ACTION}`,
+  `payment_webhook_events(clinic_id) → clinics(id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -642,9 +683,12 @@ const UNIQUE = [
   "subscription_invoice_attempts(method, reference)",
   // #138 (PR 138a-0): red on main until 138a merges, by design.
   "subscription_checkouts(payment_id, clinic_id)",
+  // #139 (PR 139a-0): red on main until 139a merges, by design.
+  "subscription_renewals(invoice_number)",
+  "subscription_renewals(key_prefix)",
 ].sort();
 
-/** The twenty-three migrations, in the order the runner applies them. */
+/** The twenty-four migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -676,6 +720,8 @@ const LEDGER = [
   "0022_subscription_invoices.sql",
   // #138 (PR 138a-0): red on main until 138a merges, by design.
   "0023_checkout.sql",
+  // #139 (PR 139a-0): red on main until 139a merges, by design.
+  "0024_renewals.sql",
 ];
 
 /**
@@ -915,7 +961,7 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly twenty-three migrations, 0001_init.sql,
+        // choice, but it holds exactly twenty-four migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
@@ -926,8 +972,8 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         // 0017_plans.sql (#128), 0018_subscriptions.sql (#129) and
         // 0019_seat_limit_follows_subscription.sql (#130) and
         // 0020_audit_export.sql (#132) and 0021_trial.sql (#134) and
-        // 0022_subscription_invoices.sql (#136) and 0023_checkout.sql (#138),
-        // one row each.
+        // 0022_subscription_invoices.sql (#136) and 0023_checkout.sql (#138)
+        // and 0024_renewals.sql (#139), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
