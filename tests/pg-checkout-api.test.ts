@@ -365,6 +365,9 @@ async function waitForLog(server: Server, text: string): Promise<boolean> {
 
 const occurrences = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
+// #139 (PR 139c-0): a snapshot without the webhook record, which counts deliveries (red until 139c).
+const withoutWebhookRows = (s: Snap): Snap => Object.fromEntries(Object.entries(s).filter(([t]) => t !== "payment_webhook_events"));
+
 /* ─── Tests ────────────────────────────────────────────────────────────── */
 
 describe("starting a paid plan through the checkout routes, through next start (#138)", () => {
@@ -563,7 +566,14 @@ describe("starting a paid plan through the checkout routes, through next start (
         for (const d of ds) want(again, "repeat webhook", await deliverCall(server, d), 200, { ok: true });
         wantRedirect(again, "repeat return", await returnCall(server, p.payId), "/subscription?checkout=paid");
         expect(again).toEqual([]);
-        expect(changedTables(afterBarrage, await snapshot(db)), "repeats change nothing").toEqual({});
+        // #139 (PR 139c-0): the webhook record counts every delivery, so it is left out of the comparison and checked on its own.
+        // Red on main until 139c merges: no row exists.
+        expect(changedTables(withoutWebhookRows(afterBarrage), withoutWebhookRows(await snapshot(db))), "repeats change nothing").toEqual({});
+        const paidEventId = (JSON.parse(ds[0].body) as { id: string }).id;
+        expect(
+          await db.query(`SELECT deliveries, outcome FROM payment_webhook_events WHERE event_id = $1`, [paidEventId]),
+          "the paid event's row counts all four deliveries",
+        ).toEqual([{ deliveries: 4, outcome: "checkout_paid" }]);
         expect((await invoiceOfPayment(db, p.payId)).paid_ms, "paid_at unchanged by the repeats").toBe(settled.paid_ms);
 
         // A second clinic: A is superseded by B, A is declined, B is paid, and the deliveries arrive reversed.
@@ -615,7 +625,13 @@ describe("starting a paid plan through the checkout routes, through next start (
         const delivered: string[] = [];
         for (const d of ds) want(delivered, "payment.failed", await deliverCall(server, d), 200, { ok: true });
         expect(delivered).toEqual([]);
-        expect(changedTables(afterReturn, await snapshot(db)), "nothing more changed").toEqual({});
+        // #139 (PR 139c-0): the webhook record is the one thing that changes, so it is left out of the comparison and checked on its own.
+        // Red on main until 139c merges: no row exists.
+        expect(changedTables(withoutWebhookRows(afterReturn), withoutWebhookRows(await snapshot(db))), "nothing more changed").toEqual({});
+        expect(
+          await db.query(`SELECT event_id, type, deliveries, outcome FROM payment_webhook_events`),
+          "one row, checkout_declined, delivered twice",
+        ).toEqual([{ event_id: (JSON.parse(ds[0].body) as { id: string }).id, type: "payment.failed", deliveries: 2, outcome: "checkout_declined" }]);
       }),
     TIMEOUT,
   );
