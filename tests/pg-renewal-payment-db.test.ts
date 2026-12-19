@@ -1326,11 +1326,14 @@ describe("renewal payment (#140, 140b)", () => {
   );
 
   it(
-    "T17: a payment that can't be applied (invoice paid first, the month over, the clinic cancelled) changes only its attempt and keeps the card and token; the boundary is exact; a repeat and a wrong amount change nothing",
+    "T17: a payment that can't be applied (invoice paid first, the month over, the clinic cancelled, the period moved, the invoice paid and the period put back) changes only its attempt and keeps the card and token; the boundary is exact; a repeat and a wrong amount change nothing",
     () =>
       withCleanup(async (defer) => {
-        // One template copy per case, no server. On main checkout_paid answers
-        // not_applied for every case, including the control.
+        // One template copy per case, no server. On main startPay's first call
+        // fails 42883. Cases (a) to (e): the invoice paid first, the month's
+        // edge, a cancelled clinic, (d) the founder moved the period under an
+        // open invoice, (e) the invoice paid and the founder put the clinic
+        // back on E.
         const fixture = async (tag: string) => {
           const db = await payWorld(defer, tag, [dueAtE("rp")]);
           await makePastDue(db, "rp");
@@ -1395,6 +1398,33 @@ describe("renewal payment (#140, 140b)", () => {
           expect(await paid(db, s.pay, s.amount), "(c) cancelled").toBe("not_applied");
           await expectOnlyAttempt(db, snap, s.pay, "(c) cancelled");
           expect((await subRow(db, "rp")).status, "(c) the clinic stays cancelled").toBe("cancelled");
+        }
+
+        // (d) The invoice is open, but the founder moved the period: the payment doesn't apply.
+        {
+          const { db, s } = await fixture("t17d");
+          await setClock(db, D(3));
+          await founder(db, "rp", `current_period_start = ${at("2026-03-14T21:00:00Z")}, current_period_end = ${at("2026-04-14T21:00:00Z")}`);
+          const snap = await snapshot(db);
+          expect(await paid(db, s.pay, s.amount), "(d) period moved").toBe("not_applied");
+          await expectOnlyAttempt(db, snap, s.pay, "(d) period moved");
+          expect(await subRow(db, "rp"), "(d) the founder's period stands").toMatchObject({
+            status: "past_due",
+            current_period_start: "2026-03-14T21:00:00Z",
+            current_period_end: "2026-04-14T21:00:00Z",
+          });
+        }
+
+        // (e) The invoice is paid and the founder put the clinic back on E: the hosted payment doesn't apply.
+        {
+          const { db, s } = await fixture("t17e");
+          await setClock(db, D(3));
+          const retry = await charged(db, "rp");
+          expect(await paidR(db, retry.attempt_id, "pay_ok_retry", retry.amount_halalas), "(e) setup").toBe("renewed");
+          await founder(db, "rp", `status = 'past_due', current_period_start = ${at(E_ISO)} - interval '1 month', current_period_end = ${at(E_ISO)}`);
+          const snap = await snapshot(db);
+          expect(await paid(db, s.pay, s.amount), "(e) invoice already paid").toBe("not_applied");
+          await expectOnlyAttempt(db, snap, s.pay, "(e) invoice already paid");
         }
       }),
     ONE_SERVER_MS * 4,
@@ -1536,6 +1566,7 @@ describe("renewal payment (#140, 140b)", () => {
         const a = await clientOn(db.url, defer);
         const b = await clientOn(db.url, defer);
         await a.query("BEGIN");
+        await a.query(`SELECT set_config('app.clinic_id', 'la', true)`);
         const beginA = (await a.query(`SELECT public.renewal_pay_begin($1, $2) AS r`, ["la", ownerOf("la")])).rows[0].r as Answer;
         expect(beginA.result, "A: ready").toBe("ready");
         const recordA = (await a.query(`SELECT public.renewal_pay_record($1, $2, $3, $4, $5) AS r`, ["la", ownerOf("la"), invoice, "pay_la_1", payUrl("pay_la_1")])).rows[0].r as Answer;
@@ -1562,6 +1593,7 @@ describe("renewal payment (#140, 140b)", () => {
         const c = await clientOn(two.url, defer);
         const d = await clientOn(two.url, defer);
         await c.query("BEGIN");
+        await c.query(`SELECT set_config('app.clinic_id', 'lb', true)`);
         const recordC = (await c.query(`SELECT public.renewal_pay_record($1, $2, $3, $4, $5) AS r`, ["lb", ownerOf("lb"), invoiceB, "pay_lb_1", payUrl("pay_lb_1")])).rows[0].r as Answer;
         expect(recordC.result, "C: recorded").toBe("recorded");
         const pidD = await backendPid(d);
