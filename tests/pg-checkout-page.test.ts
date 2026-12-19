@@ -111,9 +111,13 @@ async function founder(db: TestDb, clinicId: string, set: string) {
 /** A full subscription state with every column spelled out. Paid statuses sit on the active clinic v2 (a subscription can't name a retired version). */
 function stateOf(status: Status): string {
   const plan = status === "active" || status === "past_due" || status === "cancelled";
+  // #141 (PR 141c-0): `active` alone carries a price override of 14000, so under D1 the
+  // active owner keeps the contact line and no change form whatever the real date. Every
+  // other status keeps NULL, and every expectation below is unchanged.
+  const override = status === "active" ? "14000" : "NULL";
   return (
     `status = '${status}', plan_code = ${plan ? "'clinic'" : "NULL"}, plan_version = ${plan ? "2" : "NULL"}, ` +
-    `price_per_seat_override_halalas = NULL, seats = 3, current_period_start = '${START}', current_period_end = '${E1}'`
+    `price_per_seat_override_halalas = ${override}, seats = 3, current_period_start = '${START}', current_period_end = '${E1}'`
   );
 }
 
