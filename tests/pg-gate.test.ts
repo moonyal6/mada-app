@@ -38,6 +38,16 @@ import {
 // G1 and G2 are red on main by design, until 137a merges: neither the route
 // nor the page exists, so `gated includes ...` is false for each.
 //
+// #138 (PR 138b-0, tests only): OPEN_HANDLERS gains `GET
+// /api/subscription/checkout/return` and `POST /api/payments/webhook` (the
+// provider has no session), and REQUIRED_GATED_HANDLERS gains `POST
+// /api/subscription/checkout` and `POST /api/payments/simulate` (Q9: gated).
+// The server runs with MADA_PAYMENTS empty, so both open handlers answer 404
+// `{"error":"not_found"}` with no-store. G1 is red on main by design, until
+// 138b merges: none of the four routes exists, so the open handlers found are
+// the old seven, the two gated includes are false, and the two open ones
+// answer a bare 404 page. G2 is not edited and stays green.
+//
 // The tests import no app code: everything goes through HTTP or SQL (G1, G2
 // and G6 read files as text). Each server test starts one server on its own
 // copy of a database migrated once in this file, with
@@ -204,6 +214,7 @@ async function startOn(db: Db, defer: Defer): Promise<Server> {
       DATABASE_URL: db.url,
       DATABASE_OWNER_URL: db.ownerUrl,
       RAILWAY_ENVIRONMENT_NAME: "",
+      MADA_PAYMENTS: "", // #138: no provider
       SENTRY_DEBUG_ROUTE: "",
       MADA_CLINIC_ID: undefined,
     },
@@ -275,6 +286,7 @@ const told = (a: Answer) => ({ status: a.status, body: a.text.length > 200 ? `${
 const isJson = (a: Answer) => (a.contentType ?? "").includes("application/json");
 const isHtml = (a: Answer) => (a.contentType ?? "").includes("text/html");
 const noStore = (a: Answer) => (a.headers.get("cache-control") ?? "").includes("no-store");
+const noStoreTold = (a: Answer) => ({ ...told(a), "no-store": noStore(a) });
 
 const SIGNED_OUT_BODY = '{"error":"signed_out"}';
 
@@ -509,11 +521,13 @@ async function snapshotRows(db: Db): Promise<Record<string, string[]>> {
 const OPEN_HANDLERS = [
   "GET /api/auth/session",
   "GET /api/debug/sentry",
+  "GET /api/subscription/checkout/return", // #138 (PR 138b-0): no session, the provider's redirect
   "POST /api/auth/code",
   "POST /api/auth/code/check",
   "POST /api/auth/signout",
   "POST /api/debug/sentry",
   "POST /api/handout/x/log",
+  "POST /api/payments/webhook", // #138 (PR 138b-0): no session, the provider's call
 ];
 
 const REQUIRED_GATED_HANDLERS = [
@@ -527,6 +541,8 @@ const REQUIRED_GATED_HANDLERS = [
   "GET /api/dashboard",
   "PATCH /api/sessions/x",
   "GET /api/subscription/invoices/x",
+  "POST /api/subscription/checkout", // #138 (PR 138b-0)
+  "POST /api/payments/simulate", // #138 (PR 138b-0), Q9: an owner session is required
 ];
 
 const OPEN_PAGES = ["/", "/debug/sentry", "/h/x", "/signin", "/signout"];
@@ -553,7 +569,7 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
   }, 60_000);
 
   it(
-    "G1: every API handler but the pinned open seven refuses six signed-out cookies with 401 signed_out, no-store, before validating and with no write; a valid session is never refused, and the open handlers stay open",
+    "G1: every API handler but the pinned open nine refuses six signed-out cookies with 401 signed_out, no-store, before validating and with no write; a valid session is never refused, and the open handlers stay open",
     () =>
       withCleanup(async (defer) => {
         // Done-when "a test requests every clinic route signed out" (D1,
@@ -599,6 +615,9 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           "GET /api/debug/sentry": (await call(server, "GET", "/api/debug/sentry", null)).status,
           "POST /api/debug/sentry": (await call(server, "POST", "/api/debug/sentry", null)).status,
           "POST /api/handout/nope/log": told(await call(server, "POST", "/api/handout/nope/log", null, { exIdx: 0 })),
+          // #138 (PR 138b-0): with no provider both answer the JSON 404, no-store.
+          "GET /api/subscription/checkout/return": noStoreTold(await call(server, "GET", "/api/subscription/checkout/return?id=x", null)),
+          "POST /api/payments/webhook": noStoreTold(await call(server, "POST", "/api/payments/webhook", null, "x")),
         };
 
         expect({
@@ -627,6 +646,8 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
             "GET /api/debug/sentry": 404,
             "POST /api/debug/sentry": 404,
             "POST /api/handout/nope/log": { status: 404, body: '{"error":"not_found"}' },
+            "GET /api/subscription/checkout/return": { status: 404, body: '{"error":"not_found"}', "no-store": true },
+            "POST /api/payments/webhook": { status: 404, body: '{"error":"not_found"}', "no-store": true },
           },
         });
       }),

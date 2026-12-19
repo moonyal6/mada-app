@@ -188,9 +188,13 @@ export const OTHER_EXPORTS = [
   // #137 (PR 137-0): red on main until 137a merges, by design.
   "ownerBilling",
   "ownerInvoice",
+  // #138 (PR 138b-0): red on main until 138b merges, by design.
+  "startCheckout",
+  "recordCheckoutPaid",
+  "recordCheckoutDeclined",
 ];
 
-/** The inventory: 42 handlers in 34 route files, and the 20 other files under app/. */
+/** The inventory: 46 handlers in 38 route files, and the 20 other files under app/. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -250,6 +254,12 @@ export const INVENTORY: Inventory = {
     "GET /api/stt": "none",
     // The owner's invoice download (#137).
     "GET /api/subscription/invoices/x": "none",
+    // #138 (PR 138b-0): red on main until 138b merges, by design. Four handlers
+    // of the checkout and the payments webhook; none reads or writes a patient.
+    "POST /api/subscription/checkout": "none",
+    "GET /api/subscription/checkout/return": "none",
+    "POST /api/payments/webhook": "none",
+    "POST /api/payments/simulate": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
@@ -282,6 +292,8 @@ export const INVENTORY: Inventory = {
   internalReaders: ["lib/server/transcribe/queue.ts"],
   otherServerModules: [
     "lib/server/authSession.ts",
+    // #138 (PR 138b-0): red on main until 138b merges, by design.
+    "lib/server/checkout.ts",
     "lib/server/claude.ts",
     "lib/server/clientIp.ts",
     "lib/server/clinic.ts",

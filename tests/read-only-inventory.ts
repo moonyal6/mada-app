@@ -84,6 +84,13 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "GET /api/auth/session": "read",
   "GET /api/subscription/invoices/x": "read",
 
+  // #138 (PR 138b-0): red on main until 138b merges, by design. Checkout, return
+  // and webhook write and stay open in every status; simulate touches no clinic data.
+  "POST /api/subscription/checkout": "open-write",
+  "GET /api/subscription/checkout/return": "open-write",
+  "POST /api/payments/webhook": "open-write",
+  "POST /api/payments/simulate": "no-clinic-data",
+
   // No clinic data (5).
   "POST /api/auth/code": "no-clinic-data",
   "POST /api/auth/code/check": "no-clinic-data",
