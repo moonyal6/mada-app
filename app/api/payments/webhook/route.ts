@@ -1,4 +1,4 @@
-import { settleCheckoutPayment } from "@/lib/server/checkout";
+import { handlePaymentWebhook } from "@/lib/server/webhooks";
 import { paymentProvider, paymentsEnabled } from "@/lib/server/payments";
 
 export const runtime = "nodejs";
@@ -11,10 +11,10 @@ const answer = (status: number, body: Record<string, unknown>) => Response.json(
 /**
  * The provider's webhook (#138, D15). No session. 404 with no provider; 413
  * over 64 KiB, before anything is verified; 401 when the delivery isn't
- * genuine (one log line, no body or header content); otherwise a paid or
- * failed event settles that payment, re-read from the provider, and a
- * refunded one is acknowledged and ignored. A database error is not caught:
- * the answer is 500 and the provider retries. Nothing is recorded here (#139).
+ * genuine (one log line, no body or header content). Every verified event is
+ * recorded first (#139); a paid or failed checkout payment then settles,
+ * re-read from the provider, and a refunded one is recorded as ignored. A
+ * database error is not caught: the answer is 500 and the provider retries.
  */
 export async function POST(request: Request) {
   if (!paymentsEnabled()) return answer(404, { error: "not_found" });
@@ -27,6 +27,6 @@ export async function POST(request: Request) {
     console.error("[payments] webhook refused: not verified");
     return answer(401, { error: "invalid_signature" });
   }
-  if (event.type === "payment.paid" || event.type === "payment.failed") await settleCheckoutPayment(event.paymentId);
+  await handlePaymentWebhook(event);
   return answer(200, { ok: true });
 }

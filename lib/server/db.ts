@@ -25,6 +25,7 @@ import type {
   StaffMember,
 } from "@/lib/types";
 import { amountFromDb } from "@/lib/amount";
+import type { WebhookEvent } from "@/lib/server/payments";
 import type { BillingView, CheckoutPlan, InvoiceDoc, InvoiceStatus, SubscriptionStatus } from "@/lib/subscription";
 
 /** Recordings live under this directory (gitignored); everything else is in Postgres. */
@@ -2122,4 +2123,48 @@ export async function withRenewalsLock<T>(fn: () => Promise<T>): Promise<T | "ru
   } finally {
     client.release(destroy);
   }
+}
+
+export type WebhookReceipt =
+  | { delivery: "mismatch"; processed: boolean }
+  | { delivery: "new" | "repeat"; kind: "checkout" | "renewal" | "unknown"; processed: false }
+  | { delivery: "new" | "repeat"; kind?: "checkout" | "renewal" | "unknown"; processed: true; outcome: string };
+
+/** Records one verified webhook delivery (webhook_receive, 0024): one autocommit call. */
+export async function receiveWebhook(event: WebhookEvent): Promise<WebhookReceipt> {
+  await ready();
+  const at = Date.parse(event.occurredAt);
+  const raw = await callCheckoutFn(pool(), "webhook_receive", [
+    event.id,
+    event.type,
+    event.paymentId,
+    event.amountHalalas,
+    Number.isFinite(at) ? new Date(at).toISOString() : null,
+  ]);
+  if (raw !== null && typeof raw === "object") {
+    const r = raw as { delivery?: unknown; processed?: unknown; kind?: unknown; outcome?: unknown };
+    const delivery = r.delivery === "new" || r.delivery === "repeat" || r.delivery === "mismatch" ? r.delivery : null;
+    if (delivery && typeof r.processed === "boolean") {
+      if (delivery === "mismatch") return { delivery, processed: r.processed };
+      const kind = r.kind === "checkout" || r.kind === "renewal" || r.kind === "unknown" ? r.kind : undefined;
+      if (r.processed) {
+        if (typeof r.outcome === "string" && r.outcome !== "") {
+          return { delivery, ...(kind ? { kind } : {}), processed: true, outcome: r.outcome };
+        }
+      } else if (kind) {
+        return { delivery, kind, processed: false };
+      }
+    }
+  }
+  throw new Error("webhook_receive returned an unexpected result");
+}
+
+export type WebhookProcessedResult = "recorded" | "already" | "unknown_event";
+
+/** Marks a received webhook processed with its outcome (webhook_processed, 0024). */
+export async function markWebhookProcessed(eventId: string, outcome: string): Promise<WebhookProcessedResult> {
+  await ready();
+  const result = await callCheckoutFn(pool(), "webhook_processed", [eventId, outcome]);
+  if (result === "recorded" || result === "already" || result === "unknown_event") return result;
+  throw new Error("webhook_processed returned an unexpected result");
 }
