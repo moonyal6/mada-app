@@ -1,10 +1,11 @@
 import { redirect } from "next/navigation";
 import { currentSignIn } from "@/lib/server/authSession";
-import { checkoutPlans, ownerBilling } from "@/lib/server/db";
+import { checkoutPlans, ownerBilling, renewalPaymentState } from "@/lib/server/db";
 import { paymentSimulator, paymentsEnabled } from "@/lib/server/payments";
-import { isCheckoutOutcome } from "@/lib/subscription";
+import { PAY_DUE_IN_PROGRESS, isCheckoutOutcome } from "@/lib/subscription";
 import { SubscriptionView } from "@/components/subscription/SubscriptionView";
 import { CheckoutForm } from "@/components/subscription/CheckoutForm";
+import { PayDueForm } from "@/components/subscription/PayDueForm";
 import { SimulatedPayer } from "@/components/subscription/SimulatedPayer";
 
 export const dynamic = "force-dynamic";
@@ -34,16 +35,28 @@ export default async function SubscriptionPage({
   const payment = one(params.payment);
   const view = await ownerBilling(signIn.clinicId);
   const canPay = paymentsEnabled() && (view.status === "trialing" || view.status === "comped" || view.status === "read_only");
-  const plans = canPay ? await checkoutPlans() : [];
+  // #140: a past_due or read_only owner may be able to pay the open renewal invoice.
+  const payState =
+    paymentsEnabled() && (view.status === "past_due" || view.status === "read_only")
+      ? await renewalPaymentState(signIn.clinicId, signIn.staffId)
+      : ({ state: "none" } as const);
+  const plans = canPay && payState.state === "none" ? await checkoutPlans() : [];
   const outcome = checkout !== null && isCheckoutOutcome(checkout) ? checkout : null;
-  const showForm = plans.length > 0;
+  const form =
+    payState.state === "payable" ? (
+      <PayDueForm amountHalalas={payState.amountHalalas} />
+    ) : payState.state === "in_progress" ? (
+      <p data-billing="pay-in-progress">{PAY_DUE_IN_PROGRESS}</p>
+    ) : plans.length > 0 ? (
+      <CheckoutForm plans={plans} />
+    ) : null;
   const showPayer = outcome === "pending" && payment !== null && payment !== "" && paymentSimulator() !== null;
   return (
     <SubscriptionView
       view={view}
       outcome={outcome}
-      showContact={!showForm}
-      form={showForm ? <CheckoutForm plans={plans} /> : null}
+      showContact={form === null}
+      form={form}
       payer={showPayer ? <SimulatedPayer paymentId={payment} /> : null}
     />
   );

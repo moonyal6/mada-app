@@ -1950,6 +1950,78 @@ export async function startCheckout(
   });
 }
 
+export type RenewalPaymentStart =
+  | { status: "redirect"; redirectUrl: string }
+  | { status: "forbidden" | "nothing_due" | "in_progress" | "changed" };
+
+/**
+ * Starts a hosted payment of the open renewal invoice (#140): renewal_pay_begin,
+ * then `open` (the provider call) for a `ready` answer, then renewal_pay_record,
+ * in one READ COMMITTED transaction, as startCheckout does. An `open` throw
+ * rolls everything back and is rethrown.
+ */
+export async function startRenewalPayment(
+  clinicId: string,
+  actorId: string,
+  open: (payment: { amountHalalas: number; description: string }) => Promise<{ paymentId: string; redirectUrl: string }>,
+): Promise<RenewalPaymentStart> {
+  return transaction(async (db) => {
+    const begun = (await callCheckoutFn(db, "renewal_pay_begin", [clinicId, actorId])) as Record<string, unknown> | undefined;
+    const result = begun?.result;
+    if (result === "existing") return { status: "redirect", redirectUrl: String(begun?.redirect_url) } as const;
+    if (result === "forbidden" || result === "nothing_due" || result === "in_progress") return { status: result } as const;
+    if (result !== "ready") throw new Error("renewal_pay_begin returned an unexpected result");
+
+    const started = await open({ amountHalalas: Number(begun?.amount_halalas), description: String(begun?.description) });
+    const recorded = (await callCheckoutFn(db, "renewal_pay_record", [
+      clinicId,
+      actorId,
+      Number(begun?.invoice_number),
+      started.paymentId,
+      started.redirectUrl,
+    ])) as Record<string, unknown> | undefined;
+    const outcome = recorded?.result;
+    if (outcome === "recorded") return { status: "redirect", redirectUrl: started.redirectUrl } as const;
+    if (outcome === "existing") return { status: "redirect", redirectUrl: String(recorded?.redirect_url) } as const;
+    if (outcome === "changed") return { status: "changed" } as const;
+    if (outcome === "forbidden" || outcome === "nothing_due" || outcome === "in_progress") return { status: outcome } as const;
+    throw new Error("renewal_pay_record returned an unexpected result");
+  });
+}
+
+export type RenewalPaymentState =
+  | { state: "payable"; invoiceNumber: number; amountHalalas: number }
+  | { state: "in_progress" }
+  | { state: "none" };
+
+/**
+ * What the subscription page offers the owner for a past_due or read_only
+ * clinic (#140): one renewal_pay_begin call, which writes nothing. It runs in
+ * a short transaction whose first statement sets a 2 second lock_timeout
+ * (SET LOCAL, via set_config), because renewal_pay_begin locks the
+ * subscription row and a pay start holds that row across the provider call. A
+ * page load must not queue behind it: on a lock timeout (SQLSTATE 55P03) the
+ * page answers `none`, which shows the plain page. Any other error is rethrown.
+ */
+export async function renewalPaymentState(clinicId: string, actorId: string): Promise<RenewalPaymentState> {
+  let r: Record<string, unknown> | undefined;
+  try {
+    r = await transaction(async (db) => {
+      await db.query("SELECT set_config('lock_timeout', '2000', true)");
+      return (await callCheckoutFn(db, "renewal_pay_begin", [clinicId, actorId])) as Record<string, unknown> | undefined;
+    });
+  } catch (e) {
+    if (e instanceof Error && e.message === "renewal_pay_begin failed: 55P03") return { state: "none" };
+    throw e;
+  }
+  const result = r?.result;
+  if (result === "ready" || result === "existing") {
+    return { state: "payable", invoiceNumber: Number(r?.invoice_number), amountHalalas: Number(r?.amount_halalas) };
+  }
+  if (result === "in_progress") return { state: "in_progress" };
+  return { state: "none" };
+}
+
 export type CheckoutPaidResult =
   | "activated"
   | "already_activated"

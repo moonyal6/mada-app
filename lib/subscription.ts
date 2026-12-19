@@ -278,3 +278,41 @@ export function seatsRangeText(min: number, max: number): string {
 export function monthlyTotalText(h: number): string {
   return `المبلغ الشهري: ${halalasText(h)}`;
 }
+
+/* ─── Pay what is due (#140) ─────────────────────────────────────────── */
+
+/** past_due's grace period, in days: the job's own end + 14 days. */
+export const GRACE_DAYS = 14;
+
+/**
+ * Whole Riyadh calendar days from `now` to the end of the grace period
+ * (`end` + 14 days); can be 0 or negative. Same fixed-offset rule as trialDaysLeft.
+ */
+export function graceDaysLeft(end: Date, now: Date): number {
+  const day = (ms: number): number => Math.floor((ms + RIYADH_OFFSET_MS) / DAY_MS);
+  return day(end.getTime() + GRACE_DAYS * DAY_MS) - day(now.getTime());
+}
+
+export const PAST_DUE_ENDED = "لم يكتمل دفع اشتراك العيادة وانتهت مهلة السداد. ستصبح العيادة في وضع القراءة فقط.";
+
+export function pastDueText(n: number): string {
+  return n >= 1 ? `لم يكتمل دفع اشتراك العيادة. الأيام المتبقية قبل وضع القراءة فقط: ${toAr(n)}.` : PAST_DUE_ENDED;
+}
+
+export const PAST_DUE_OWNER = "لسداد المبلغ المستحق أو تغيير البطاقة:";
+export const PAY_DUE_TITLE = "سداد المبلغ المستحق";
+export const PAY_DUE_NOTE =
+  "تدفع في صفحة مزوّد الدفع، وتُحفظ البطاقة التي تدفع بها بدلاً من البطاقة الحالية لتجديد الاشتراك القادم.";
+
+export function payDueButtonText(h: number): string {
+  return `ادفع ${halalasText(h)}`;
+}
+
+export const PAY_DUE_IN_PROGRESS = "جارٍ تحصيل دفعة من البطاقة المحفوظة. حدّث الصفحة بعد دقائق.";
+
+export const PAY_DUE_ERROR = {
+  nothing_due: "لا يوجد مبلغ مستحق يمكن دفعه الآن. حدّث الصفحة.",
+  payment_in_progress: PAY_DUE_IN_PROGRESS,
+  payments_unavailable: CHECKOUT_ERROR.payments_unavailable,
+  other: CHECKOUT_ERROR.other,
+} as const;
