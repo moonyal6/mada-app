@@ -192,6 +192,8 @@ export const OTHER_EXPORTS = [
   "startCheckout",
   "recordCheckoutPaid",
   "recordCheckoutDeclined",
+  // #138 (PR 138c-0): red on main until 138c merges, by design.
+  "checkoutPlans",
 ];
 
 /** The inventory: 46 handlers in 38 route files, and the 20 other files under app/. */

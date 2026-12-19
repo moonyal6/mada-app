@@ -47,6 +47,31 @@ type Sub = {
   invoiceHtml: (doc: InvoiceDoc) => string;
 };
 
+// #138 (PR 138c-0): the checkout form's copy and helpers. Red on main until
+// 138c merges: lib/subscription.ts has none of them.
+type SavedCard = { brand: string; last4: string; expMonth: number; expYear: number };
+type CheckoutPlan = { code: string; nameAr: string; pricePerSeatHalalas: number; minSeats: number; maxSeats: number };
+type Checkout = {
+  cardText: (card: SavedCard) => string;
+  planOptionText: (p: CheckoutPlan) => string;
+  seatsRangeText: (min: number, max: number) => string;
+  monthlyTotalText: (h: number) => string;
+  CHECKOUT_TITLE: string;
+  SEATS_LABEL: string;
+  PAY_BUTTON: string;
+  CHECKOUT_ERROR: Record<string, string>;
+  CHECKOUT_OUTCOME: Record<string, string>;
+  SIMULATOR_TITLE: string;
+  SIMULATE_SUCCEED: string;
+  SIMULATE_DECLINE: string;
+  NO_CARD: string;
+  CONTACT: string;
+};
+
+async function loadCheckout(): Promise<Checkout> {
+  return (await import(/* @vite-ignore */ MODULE)) as Checkout;
+}
+
 async function load(): Promise<Sub> {
   return (await import(/* @vite-ignore */ MODULE)) as Sub;
 }
@@ -324,5 +349,111 @@ describe("the subscription view's pure module (#137)", () => {
       const text = html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<[^>]*>/g, " ");
       expect(text.match(/[A-Za-z]+/g) ?? [], "Latin letters in the visible text").toEqual([]);
     });
+  });
+});
+
+describe("the checkout form's pure module (#138)", () => {
+  const LATIN = /[A-Za-z]/;
+
+  it("T24: cardText maps the brand (trimmed, lower case) to its Arabic name and writes the last four and the zero-padded month in Arabic-Indic digits", async () => {
+    const m = await loadCheckout();
+    const card = (brand: string, expMonth = 3): SavedCard => ({ brand, last4: "0123", expMonth, expYear: 2030 });
+    expect({
+      visa: m.cardText(card("visa")),
+      " VISA ": m.cardText(card(" VISA ")),
+      mastercard: m.cardText(card("mastercard")),
+      mada: m.cardText(card("mada")),
+      amex: m.cardText(card("amex")),
+      discover: m.cardText(card("discover")),
+      unknown: m.cardText(card("unknown")),
+      "month 12": m.cardText(card("visa", 12)),
+      "month 1": m.cardText(card("visa", 1)),
+    }).toEqual({
+      visa: "فيزا تنتهي بـ ٠١٢٣، صالحة حتى ٠٣/٢٠٣٠",
+      " VISA ": "فيزا تنتهي بـ ٠١٢٣، صالحة حتى ٠٣/٢٠٣٠",
+      mastercard: "ماستركارد تنتهي بـ ٠١٢٣، صالحة حتى ٠٣/٢٠٣٠",
+      mada: "مدى تنتهي بـ ٠١٢٣، صالحة حتى ٠٣/٢٠٣٠",
+      amex: "أمريكان إكسبريس تنتهي بـ ٠١٢٣، صالحة حتى ٠٣/٢٠٣٠",
+      discover: "بطاقة تنتهي بـ ٠١٢٣، صالحة حتى ٠٣/٢٠٣٠",
+      unknown: "بطاقة تنتهي بـ ٠١٢٣، صالحة حتى ٠٣/٢٠٣٠",
+      "month 12": "فيزا تنتهي بـ ٠١٢٣، صالحة حتى ١٢/٢٠٣٠",
+      "month 1": "فيزا تنتهي بـ ٠١٢٣، صالحة حتى ٠١/٢٠٣٠",
+    });
+  });
+
+  it("T24: every new constant and helper is the spec's exact text", async () => {
+    const m = await loadCheckout();
+    expect({
+      CHECKOUT_TITLE: m.CHECKOUT_TITLE,
+      SEATS_LABEL: m.SEATS_LABEL,
+      PAY_BUTTON: m.PAY_BUTTON,
+      SIMULATOR_TITLE: m.SIMULATOR_TITLE,
+      SIMULATE_SUCCEED: m.SIMULATE_SUCCEED,
+      SIMULATE_DECLINE: m.SIMULATE_DECLINE,
+      NO_CARD: m.NO_CARD,
+      CONTACT: m.CONTACT,
+    }).toEqual({
+      CHECKOUT_TITLE: "اختر خطتك",
+      SEATS_LABEL: "عدد المقاعد",
+      PAY_BUTTON: "ادفع وابدأ الاشتراك",
+      SIMULATOR_TITLE: "محاكاة صفحة الدفع (بيئة الاختبار)",
+      SIMULATE_SUCCEED: "دفع ناجح",
+      SIMULATE_DECLINE: "رفض البطاقة",
+      NO_CARD: "لا توجد بطاقة محفوظة.",
+      CONTACT: "لتغيير الخطة أو عدد المقاعد أو للدفع تواصل مع فريق مدى.",
+    });
+    expect(m.CHECKOUT_ERROR).toEqual({
+      checkout_not_allowed: "لا يمكن بدء خطة مدفوعة في حالة الاشتراك الحالية.",
+      payments_unavailable: "الدفع الإلكتروني غير متاح حالياً. تواصل مع فريق مدى.",
+      invalid_plan: "هذه الخطة لم تعد متاحة. حدّث الصفحة واختر خطة.",
+      other: "تعذّر بدء الدفع. حاول مرة أخرى.",
+    });
+    expect(m.CHECKOUT_OUTCOME).toEqual({
+      paid: "تم الدفع وأصبح الاشتراك نشطاً.",
+      declined: "لم يكتمل الدفع: رُفضت البطاقة. لم يتغير شيء في اشتراكك، ويمكنك المحاولة مرة أخرى.",
+      pending: "لم يكتمل الدفع بعد.",
+      not_applied: "استلمنا الدفع لكن تعذّر تفعيل الاشتراك تلقائياً. سيتواصل معك فريق مدى.",
+      unknown: "لم نجد عملية الدفع هذه.",
+    });
+
+    const plan: CheckoutPlan = { code: "clinic", nameAr: "العيادة", pricePerSeatHalalas: 15000, minSeats: 2, maxSeats: 10 };
+    expect({
+      planOptionText: m.planOptionText(plan),
+      "planOptionText, 12345": m.planOptionText({ ...plan, nameAr: "الفردي", pricePerSeatHalalas: 12345 }),
+      seatsRangeText: m.seatsRangeText(2, 10),
+      "seatsRangeText, 1 to 1": m.seatsRangeText(1, 1),
+      monthlyTotalText: m.monthlyTotalText(45000),
+      "monthlyTotalText, 0": m.monthlyTotalText(0),
+    }).toEqual({
+      planOptionText: "العيادة، ١٥٠.٠٠ ر.س للمقعد شهرياً",
+      "planOptionText, 12345": "الفردي، ١٢٣.٤٥ ر.س للمقعد شهرياً",
+      seatsRangeText: "عدد المقاعد لهذه الخطة من ٢ إلى ١٠.",
+      "seatsRangeText, 1 to 1": "عدد المقاعد لهذه الخطة من ١ إلى ١.",
+      monthlyTotalText: "المبلغ الشهري: ٤٥٠.٠٠ ر.س",
+      "monthlyTotalText, 0": "المبلغ الشهري: ٠.٠٠ ر.س",
+    });
+  });
+
+  it("T24: no output of the new helpers or constants holds a Latin letter", async () => {
+    const m = await loadCheckout();
+    const plan: CheckoutPlan = { code: "clinic", nameAr: "العيادة", pricePerSeatHalalas: 15000, minSeats: 2, maxSeats: 10 };
+    const outputs: string[] = [
+      ...["visa", " VISA ", "mastercard", "mada", "amex", "discover", "unknown", ""].map((brand) =>
+        m.cardText({ brand, last4: "1111", expMonth: 12, expYear: 2030 }),
+      ),
+      m.planOptionText(plan),
+      m.seatsRangeText(2, 10),
+      m.monthlyTotalText(45000),
+      m.CHECKOUT_TITLE,
+      m.SEATS_LABEL,
+      m.PAY_BUTTON,
+      ...Object.values(m.CHECKOUT_ERROR),
+      ...Object.values(m.CHECKOUT_OUTCOME),
+      m.SIMULATOR_TITLE,
+      m.SIMULATE_SUCCEED,
+      m.SIMULATE_DECLINE,
+    ];
+    expect(outputs.length, "something was checked").toBeGreaterThan(20);
+    expect(outputs.filter((o) => LATIN.test(o)), "outputs with a Latin letter").toEqual([]);
   });
 });
