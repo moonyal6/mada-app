@@ -206,9 +206,13 @@ export const OTHER_EXPORTS = [
   // #140 (PR 140c-0): red on main until 140c merges, by design.
   "startRenewalPayment",
   "renewalPaymentState",
+  // #141 (PR 141c-0): red on main until 141c merges, by design.
+  "planChangeState",
+  "startPlanChange",
+  "undoPlanChange",
 ];
 
-/** The inventory: 48 handlers in 40 route files, and the 20 other files under app/. */
+/** The inventory: 50 handlers in 42 route files, and the 20 other files under app/. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -278,6 +282,9 @@ export const INVENTORY: Inventory = {
     "POST /api/payments/renewals": "none",
     // #140 (PR 140c-0): red on main until 140c merges, by design. The owner's renewal payment touches no patient.
     "POST /api/subscription/pay": "none",
+    // #141 (PR 141c-0): red on main until 141c merges, by design. The owner's plan or seat change touches no patient.
+    "POST /api/subscription/change": "none",
+    "POST /api/subscription/change/undo": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
