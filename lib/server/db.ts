@@ -1852,3 +1852,130 @@ export async function reactivateStaff(
   }
   throw new Error("staff_reactivate returned an unexpected result");
 }
+
+/* ─── Checkout (#138) ─────────────────────────────────────────────────── */
+// checkout_begin, checkout_record, checkout_paid and checkout_declined (0023)
+// are SECURITY DEFINER and write the invoice, attempt, subscription and card
+// together. The app role reaches them only through these three exports. A
+// database error is rethrown with its SQLSTATE and nothing else: a pg error's
+// detail can hold a card token.
+
+/** Runs `SELECT public.<fn>(...)`, rethrowing a database error as `<fn> failed: <SQLSTATE>`. */
+async function callCheckoutFn(db: Pick<ClientBase, "query">, fn: string, args: unknown[]): Promise<unknown> {
+  const marks = args.map((_, i) => `$${i + 1}`).join(", ");
+  try {
+    return ((await db.query<{ result: unknown }>(`SELECT public.${fn}(${marks}) AS result`, args)).rows[0] ?? {}).result;
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    throw new Error(`${fn} failed: ${typeof code === "string" ? code : "unknown"}`);
+  }
+}
+
+export type CheckoutStart =
+  | { status: "redirect"; redirectUrl: string }
+  | { status: "forbidden" | "not_allowed" | "invalid_plan" | "changed" }
+  | { status: "seats_out_of_range"; min: number; max: number };
+
+/**
+ * Starts a hosted payment for the owner's clinic (#138, D3): checkout_begin,
+ * then `open` (the provider call) for a `ready` answer, then checkout_record,
+ * in one READ COMMITTED transaction. An `open` throw rolls everything back and
+ * is rethrown, so no invoice number is used.
+ */
+export async function startCheckout(
+  clinicId: string,
+  actorId: string,
+  choice: { planCode: string; seats: number },
+  open: (payment: { amountHalalas: number; description: string }) => Promise<{ paymentId: string; redirectUrl: string }>,
+): Promise<CheckoutStart> {
+  return transaction(async (db) => {
+    const begun = (await callCheckoutFn(db, "checkout_begin", [clinicId, actorId, choice.planCode, choice.seats])) as
+      | Record<string, unknown>
+      | undefined;
+    const result = begun?.result;
+    if (result === "existing") return { status: "redirect", redirectUrl: String(begun?.redirect_url) } as const;
+    if (result === "forbidden" || result === "not_allowed" || result === "invalid_plan") return { status: result } as const;
+    if (result === "seats_out_of_range") {
+      return { status: "seats_out_of_range", min: Number(begun?.min), max: Number(begun?.max) } as const;
+    }
+    if (result !== "ready") throw new Error("checkout_begin returned an unexpected result");
+
+    const started = await open({ amountHalalas: Number(begun?.amount_halalas), description: String(begun?.description) });
+    const recorded = (await callCheckoutFn(db, "checkout_record", [
+      clinicId,
+      actorId,
+      choice.planCode,
+      Number(begun?.plan_version),
+      choice.seats,
+      started.paymentId,
+      started.redirectUrl,
+    ])) as Record<string, unknown> | undefined;
+    const outcome = recorded?.result;
+    if (outcome === "recorded") return { status: "redirect", redirectUrl: started.redirectUrl } as const;
+    if (outcome === "plan_changed") return { status: "changed" } as const;
+    if (outcome === "forbidden" || outcome === "not_allowed" || outcome === "invalid_plan") return { status: outcome } as const;
+    if (outcome === "seats_out_of_range") {
+      return { status: "seats_out_of_range", min: Number(recorded?.min), max: Number(recorded?.max) } as const;
+    }
+    throw new Error("checkout_record returned an unexpected result");
+  });
+}
+
+export type CheckoutPaidResult =
+  | "activated"
+  | "already_activated"
+  | "not_applied"
+  | "already_not_applied"
+  | "amount_mismatch"
+  | "conflict"
+  | "unknown_payment";
+
+/**
+ * Settles a paid hosted payment (#138, D4): one autocommit call, so the
+ * attempt, invoice, subscription and card change together or not at all.
+ */
+export async function recordCheckoutPaid(
+  paymentId: string,
+  paid: { amountHalalas: number; token: string; card: { brand: string; last4: string; expMonth: number; expYear: number } },
+): Promise<CheckoutPaidResult> {
+  await ready();
+  const result = await callCheckoutFn(pool(), "checkout_paid", [
+    paymentId,
+    paid.amountHalalas,
+    paid.token,
+    paid.card.brand,
+    paid.card.last4,
+    paid.card.expMonth,
+    paid.card.expYear,
+  ]);
+  if (
+    result === "activated" ||
+    result === "already_activated" ||
+    result === "not_applied" ||
+    result === "already_not_applied" ||
+    result === "amount_mismatch" ||
+    result === "conflict" ||
+    result === "unknown_payment"
+  ) {
+    return result;
+  }
+  throw new Error("checkout_paid returned an unexpected result");
+}
+
+export type CheckoutDeclinedResult = "declined" | "already" | "conflict_paid" | "conflict" | "unknown_payment";
+
+/** Settles a declined hosted payment (#138): the attempt fails, nothing else changes. */
+export async function recordCheckoutDeclined(paymentId: string, code: string): Promise<CheckoutDeclinedResult> {
+  await ready();
+  const result = await callCheckoutFn(pool(), "checkout_declined", [paymentId, code]);
+  if (
+    result === "declined" ||
+    result === "already" ||
+    result === "conflict_paid" ||
+    result === "conflict" ||
+    result === "unknown_payment"
+  ) {
+    return result;
+  }
+  throw new Error("checkout_declined returned an unexpected result");
+}
