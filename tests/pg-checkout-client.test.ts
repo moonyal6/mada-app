@@ -41,6 +41,9 @@ const STATUS_TRIALING = "فترة تجريبية";
 const INVOICE_PAID = "مدفوعة";
 const NO_CARD = "لا توجد بطاقة محفوظة.";
 
+/** 3 seats at 150.00. The total only shows once the form has hydrated and the choice has been made. */
+const MONTHLY_THREE = "٤٥٠.٠٠ ر.س";
+
 const ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const toAr = (n: number | string) => String(n).replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)]);
 
@@ -125,8 +128,11 @@ async function textOf(page: Page, selector: string): Promise<string | null> {
 /** Chooses the clinic plan with 3 seats and presses pay as the owner would, twice quickly. */
 async function chooseClinicThreeAndDoubleClick(page: Page, base: string) {
   await page.goto(`${base}/subscription`);
+  // `goto` resolves at load, before the client form hydrates: wait for the network to settle, then for the choice to take effect.
+  await page.waitForLoadState("networkidle");
   await page.locator('[data-plan="clinic"]').first().check({ timeout: STEP });
   await page.locator('input[type="number"]').first().fill("3", { timeout: STEP });
+  await page.getByText(`المبلغ الشهري: ${MONTHLY_THREE}`).first().waitFor({ timeout: STEP });
   await page.getByRole("button", { name: PAY_BUTTON }).dblclick({ timeout: STEP });
 }
 
@@ -150,6 +156,7 @@ describe("the owner's checkout in the browser (#138)", () => {
           "pending: the decline button": await textOf(page, '[data-simulate="decline"]'),
         };
 
+        await page.waitForLoadState("networkidle");
         await page.locator('[data-simulate="succeed"]').first().click({ timeout: STEP });
         await page.waitForURL(/\/subscription\?checkout=paid/, { timeout: STEP });
         await page.locator('[data-billing="checkout-outcome"]').first().waitFor({ timeout: STEP });
@@ -200,6 +207,7 @@ describe("the owner's checkout in the browser (#138)", () => {
 
         await chooseClinicThreeAndDoubleClick(page, server.base);
         await page.waitForURL(/\/subscription\?checkout=pending/, { timeout: STEP });
+        await page.waitForLoadState("networkidle");
         await page.locator('[data-simulate="decline"]').first().click({ timeout: STEP });
         await page.waitForURL(/\/subscription\?checkout=declined/, { timeout: STEP });
         await page.locator('[data-billing="checkout-outcome"]').first().waitFor({ timeout: STEP });
