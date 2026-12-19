@@ -251,6 +251,13 @@ BEGIN
   FROM public.subscription_card_tokens t
   WHERE t.clinic_id = p_clinic_id;
 
+  IF EXISTS (
+    SELECT 1 FROM public.subscription_invoice_attempts a
+    WHERE a.invoice_number = v_renewal.invoice_number AND a.clinic_id = p_clinic_id AND a.status = 'succeeded'
+  ) THEN
+    RETURN jsonb_build_object('result', 'settled');
+  END IF;
+
   SELECT a.* INTO v_attempt
   FROM public.subscription_invoice_attempts a
   WHERE a.invoice_number = v_renewal.invoice_number AND a.clinic_id = p_clinic_id AND a.status = 'pending'
@@ -265,12 +272,6 @@ BEGIN
       RETURN jsonb_build_object('result', 'no_card', 'invoice_number', v_renewal.invoice_number);
     END IF;
   ELSE
-    IF EXISTS (
-      SELECT 1 FROM public.subscription_invoice_attempts a
-      WHERE a.invoice_number = v_renewal.invoice_number AND a.clinic_id = p_clinic_id AND a.status = 'succeeded'
-    ) THEN
-      RETURN jsonb_build_object('result', 'settled');
-    END IF;
     IF EXISTS (
       SELECT 1 FROM public.subscription_invoice_attempts a
       WHERE a.invoice_number = v_renewal.invoice_number AND a.clinic_id = p_clinic_id AND a.status = 'failed'
