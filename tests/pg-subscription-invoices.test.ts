@@ -1661,6 +1661,9 @@ describe("subscription invoices (#136)", () => {
           "checkout_declined",
           "checkout_paid",
           "checkout_record",
+          // #141 (PR 141b-0): plan_change_record writes the change invoice: red
+          // on main until 141b merges, by design.
+          "plan_change_record",
           "renewal_begin",
           "renewal_declined",
           "renewal_paid",
@@ -1719,6 +1722,9 @@ describe("subscription invoices (#136)", () => {
           "checkout_declined",
           "checkout_paid",
           "checkout_record",
+          // #141 (PR 141b-0): plan_change_record writes the change invoice: red
+          // on main until 141b merges, by design.
+          "plan_change_record",
           "renewal_begin",
           "renewal_declined",
           "renewal_paid",
