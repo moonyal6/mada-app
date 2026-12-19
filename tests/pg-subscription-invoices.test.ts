@@ -1656,6 +1656,7 @@ describe("subscription invoices (#136)", () => {
         // write the attempts, invoices and lines; red on main until 138a merges, by design.
         // #139 (PR 139a-0): 0024's renewal_begin, renewal_declined and renewal_paid write them
         // too; red on main until 139a merges, by design.
+        // #140 (PR 140b-0): so does 0026's renewal_pay_record (it inserts an attempt); red on main until 140b merges, by design.
         expect(await appWriters(db), "functions mada_app may execute that write to the new tables").toEqual([
           "checkout_declined",
           "checkout_paid",
@@ -1663,6 +1664,7 @@ describe("subscription invoices (#136)", () => {
           "renewal_begin",
           "renewal_declined",
           "renewal_paid",
+          "renewal_pay_record",
         ]);
         const planted = `CREATE FUNCTION f() RETURNS void AS $$ BEGIN INSERT INTO public.subscription_invoice_lines VALUES (1); END $$`;
         expect(
@@ -1712,6 +1714,7 @@ describe("subscription invoices (#136)", () => {
         ).toEqual([{ number: 4, clinic_id: "c2", lines: 1 }]);
         // #138 (PR 138a-0): the three checkout writers of 0023 are flagged too; red on main until 138a merges, by design.
         // #139 (PR 139a-0): so are the three renewal writers of 0024; red on main until 139a merges, by design.
+        // #140 (PR 140b-0): and so is 0026's renewal_pay_record; red on main until 140b merges, by design.
         expect(await appWriters(billing), "billing path: the source check flags test_issue").toEqual([
           "checkout_declined",
           "checkout_paid",
@@ -1719,6 +1722,7 @@ describe("subscription invoices (#136)", () => {
           "renewal_begin",
           "renewal_declined",
           "renewal_paid",
+          "renewal_pay_record",
           "test_issue",
         ]);
 

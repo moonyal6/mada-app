@@ -853,6 +853,11 @@ describe("staff accounts and clinic membership (#43)", () => {
             "renewal_declined(bigint, text, text)",
             "renewal_due()",
             "renewal_paid(bigint, text, integer)",
+            // 0026_renewal_payment.sql (#140, PR 140b-0): the two renewal
+            // payment functions, executable by mada_app only: red on main
+            // until 140b merges, by design.
+            "renewal_pay_begin(text, text)",
+            "renewal_pay_record(text, text, integer, text, text)",
             "sign_in_lookup(text)",
             // 0008_manage_staff.sql (#49, PR 49-0) adds the two staff
             // functions, executable by mada_app only: red on main until 49a
