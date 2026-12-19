@@ -38,6 +38,10 @@ import {
 // G1 and G2 are red on main by design, until 137a merges: neither the route
 // nor the page exists, so `gated includes ...` is false for each.
 //
+// #139 (PR 139b-0, tests only): OPEN_HANDLERS gains `POST /api/payments/renewals` (a
+// bearer secret, no session), its no-cookie answer is the JSON 404, and the title
+// says "open ten". G1 is red on main until 139b merges: the route does not exist.
+//
 // #138 (PR 138b-0, tests only): OPEN_HANDLERS gains `GET
 // /api/subscription/checkout/return` and `POST /api/payments/webhook` (the
 // provider has no session), and REQUIRED_GATED_HANDLERS gains `POST
@@ -527,6 +531,7 @@ const OPEN_HANDLERS = [
   "POST /api/auth/signout",
   "POST /api/debug/sentry",
   "POST /api/handout/x/log",
+  "POST /api/payments/renewals", // #139 (PR 139b-0): no session, a bearer secret; red until 139b merges
   "POST /api/payments/webhook", // #138 (PR 138b-0): no session, the provider's call
 ];
 
@@ -569,7 +574,7 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
   }, 60_000);
 
   it(
-    "G1: every API handler but the pinned open nine refuses six signed-out cookies with 401 signed_out, no-store, before validating and with no write; a valid session is never refused, and the open handlers stay open",
+    "G1: every API handler but the pinned open ten refuses six signed-out cookies with 401 signed_out, no-store, before validating and with no write; a valid session is never refused, and the open handlers stay open",
     () =>
       withCleanup(async (defer) => {
         // Done-when "a test requests every clinic route signed out" (D1,
@@ -618,6 +623,8 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           // #138 (PR 138b-0): with no provider both answer the JSON 404, no-store.
           "GET /api/subscription/checkout/return": noStoreTold(await call(server, "GET", "/api/subscription/checkout/return?id=x", null)),
           "POST /api/payments/webhook": noStoreTold(await call(server, "POST", "/api/payments/webhook", null, "x")),
+          // #139 (PR 139b-0): with no provider the renewals route answers the JSON 404, no-store. Red until 139b merges.
+          "POST /api/payments/renewals": noStoreTold(await call(server, "POST", "/api/payments/renewals", null, "x")),
         };
 
         expect({
@@ -648,6 +655,7 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
             "POST /api/handout/nope/log": { status: 404, body: '{"error":"not_found"}' },
             "GET /api/subscription/checkout/return": { status: 404, body: '{"error":"not_found"}', "no-store": true },
             "POST /api/payments/webhook": { status: 404, body: '{"error":"not_found"}', "no-store": true },
+            "POST /api/payments/renewals": { status: 404, body: '{"error":"not_found"}', "no-store": true }, // #139 (PR 139b-0)
           },
         });
       }),

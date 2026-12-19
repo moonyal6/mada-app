@@ -194,9 +194,15 @@ export const OTHER_EXPORTS = [
   "recordCheckoutDeclined",
   // #138 (PR 138c-0): red on main until 138c merges, by design.
   "checkoutPlans",
+  // #139 (PR 139b-0): red on main until 139b merges, by design.
+  "renewalsDue",
+  "beginRenewal",
+  "recordRenewalPaid",
+  "recordRenewalDeclined",
+  "withRenewalsLock",
 ];
 
-/** The inventory: 46 handlers in 38 route files, and the 20 other files under app/. */
+/** The inventory: 47 handlers in 39 route files, and the 20 other files under app/. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -262,6 +268,8 @@ export const INVENTORY: Inventory = {
     "GET /api/subscription/checkout/return": "none",
     "POST /api/payments/webhook": "none",
     "POST /api/payments/simulate": "none",
+    // #139 (PR 139b-0): red on main until 139b merges, by design. The renewals pass touches no patient.
+    "POST /api/payments/renewals": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
@@ -305,6 +313,8 @@ export const INVENTORY: Inventory = {
     "lib/server/payments/fake.ts",
     "lib/server/payments/index.ts",
     "lib/server/payments/types.ts",
+    // #139 (PR 139b-0): red on main until 139b merges, by design.
+    "lib/server/renewals.ts",
     "lib/server/sentryDebug.ts",
     "lib/server/transcribe/audio.ts",
     "lib/server/transcribe/errors.ts",
