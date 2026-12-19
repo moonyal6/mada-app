@@ -1144,7 +1144,7 @@ describe("every clinic has a subscription (#129)", () => {
         expect(
           writers.filter((f) => f.executable === true).map((f) => f.proname),
           "functions mada_app may execute whose prosrc writes the new tables",
-        ).toEqual(["checkout_paid", "renewal_begin", "renewal_declined", "renewal_paid"]); // #138 (PR 138a-0): checkout_paid (0023) activates the subscription; #139 (PR 139a-0): 0024's renewal_begin, renewal_declined and renewal_paid write it too; red on main until 139a merges, by design.
+        ).toEqual(["cancellation_request", "cancellation_undo", "checkout_paid", "renewal_begin", "renewal_declined", "renewal_paid"]); // #142 (PR 142a-0): cancellation_request and cancellation_undo (0029) set the status; red on main until 142a merges, by design. // #138 (PR 138a-0): checkout_paid (0023) activates the subscription; #139 (PR 139a-0): 0024's renewal_begin, renewal_declined and renewal_paid write it too; red on main until 139a merges, by design.
         expect(
           writers.map((f) => f.proname),
           "control: the regex matches subscription_create_default and subscription_record",
