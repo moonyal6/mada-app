@@ -160,6 +160,15 @@ import {
 // and `subscription_renewals(key_prefix)`, and the ledger gains 0024
 // ("twenty-four"). INDEXES is unchanged. #139 (PR 139a-0): red on main until
 // 139a merges, by design.
+//
+// For #141 (PR 141a-0, tests only) its constants gain what 0027_plan_changes.sql
+// builds: `subscription_changes` (id identity; clinic, kind, period end, the
+// from-plan and its seats, the nullable to-plan, seats and invoice, the
+// requester and the time). PRIMARY_KEYS gains one, FOREIGN_KEYS gains five
+// (clinic, the two plan pairs, the composite invoice, the requester), UNIQUE
+// gains `subscription_changes(invoice_number)`, and the ledger gains 0027
+// ("twenty-seven"). INDEXES is unchanged. Red on main until 141a merges, by
+// design.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -516,6 +525,24 @@ const TABLES: Record<string, Record<string, Col>> = {
     key_prefix: text(),
     created_at: tz,
   },
+  // #141 (PR 141a-0): red on main until 141a merges, by design.
+  // 0027_plan_changes.sql: one row per owner request, immutable. No default
+  // besides the identity.
+  subscription_changes: {
+    id: { type: "bigint", notNull: true, identity: true },
+    clinic_id: text(),
+    kind: text(),
+    period_end: tz,
+    from_plan_code: text(),
+    from_plan_version: int(),
+    from_seats: int(),
+    to_plan_code: nullableText,
+    to_plan_version: nullableInt,
+    to_seats: nullableInt,
+    invoice_number: nullableInt,
+    requested_by: text(),
+    created_at: tz,
+  },
   // #139 (PR 139a-0): one row per verified provider event.
   payment_webhook_events: {
     event_id: text(),
@@ -558,6 +585,8 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   // #139 (PR 139a-0): red on main until 139a merges, by design.
   subscription_renewals: ["clinic_id", "period_start"],
   payment_webhook_events: ["event_id"],
+  // #141 (PR 141a-0): red on main until 141a merges, by design.
+  subscription_changes: ["id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -658,6 +687,16 @@ const FOREIGN_KEYS = [
   `subscription_renewals(clinic_id) → clinics(id) ${NO_ACTION}`,
   `subscription_renewals(invoice_number, clinic_id) → subscription_invoices(number, clinic_id) ${NO_ACTION}`,
   `payment_webhook_events(clinic_id) → clinics(id) ${NO_ACTION}`,
+
+  // 0027_plan_changes.sql #141 (PR 141a-0): red on main until 141a merges,
+  // by design. A change's clinic, its from-plan and to-plan versions, its
+  // invoice (composite, so it stays in the invoice's clinic) and its
+  // requester.
+  `subscription_changes(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `subscription_changes(from_plan_code, from_plan_version) → plans(code, version) ${NO_ACTION}`,
+  `subscription_changes(to_plan_code, to_plan_version) → plans(code, version) ${NO_ACTION}`,
+  `subscription_changes(invoice_number, clinic_id) → subscription_invoices(number, clinic_id) ${NO_ACTION}`,
+  `subscription_changes(requested_by) → staff(id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -686,9 +725,11 @@ const UNIQUE = [
   // #139 (PR 139a-0): red on main until 139a merges, by design.
   "subscription_renewals(invoice_number)",
   "subscription_renewals(key_prefix)",
+  // #141 (PR 141a-0): red on main until 141a merges, by design.
+  "subscription_changes(invoice_number)",
 ].sort();
 
-/** The twenty-six migrations, in the order the runner applies them. */
+/** The twenty-seven migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -726,6 +767,8 @@ const LEDGER = [
   "0025_renewal_retries.sql",
   // #140 (PR 140b-0): red on main until 140b merges, by design.
   "0026_renewal_payment.sql",
+  // #141 (PR 141a-0): red on main until 141a merges, by design.
+  "0027_plan_changes.sql",
 ];
 
 /**
@@ -965,7 +1008,7 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly twenty-six migrations, 0001_init.sql,
+        // choice, but it holds exactly twenty-seven migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
@@ -978,8 +1021,8 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         // 0020_audit_export.sql (#132) and 0021_trial.sql (#134) and
         // 0022_subscription_invoices.sql (#136) and 0023_checkout.sql (#138)
         // and 0024_renewals.sql (#139) and 0025_renewal_retries.sql (#140,
-        // PR 140a-0) and 0026_renewal_payment.sql (#140, PR 140b-0), one row
-        // each.
+        // PR 140a-0) and 0026_renewal_payment.sql (#140, PR 140b-0) and
+        // 0027_plan_changes.sql #141 (PR 141a-0), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
