@@ -28,7 +28,10 @@ export async function handlePaymentWebhook(event: WebhookEvent): Promise<void> {
     const result = await settleCheckoutPayment(event.paymentId);
     if (result !== "pending") await markWebhookProcessed(event.id, `checkout_${result}`);
   } catch (e) {
-    const m = e instanceof Error && /^\w+ failed: \w+$/.test(e.message) ? e.message : "unexpected error";
+    const m =
+      e instanceof Error && /^(webhook_receive|webhook_processed|checkout_\w+) failed: \w+$/.test(e.message)
+        ? e.message
+        : "unexpected error";
     console.error(`[payments] webhook failed: ${event.id} (${m})`);
     throw e;
   }
