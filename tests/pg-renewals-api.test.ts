@@ -748,7 +748,14 @@ describe("the renewals route, through next start (#139)", () => {
         const probe = new pg.Client({ connectionString: db.ownerUrl });
         await probe.connect();
         try {
-          const got = (await probe.query(`SELECT pg_try_advisory_lock(4, 0) AS got`)).rows[0].got;
+          // #139 (PR 139b-0): release(true) ends the pass's connection asynchronously, so poll
+          // briefly (well under the pool's 10 s idle timeout, which would hide a plain release()).
+          let got = false;
+          const until = Date.now() + 2000;
+          while (!got && Date.now() < until) {
+            got = (await probe.query(`SELECT pg_try_advisory_lock(4, 0) AS got`)).rows[0].got;
+            if (!got) await new Promise((r) => setTimeout(r, 100));
+          }
           expect(got, "the pass released its session lock").toBe(true);
           await probe.query(`SELECT pg_advisory_unlock(4, 0)`);
         } finally {

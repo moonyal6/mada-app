@@ -202,7 +202,7 @@ export const OTHER_EXPORTS = [
   "withRenewalsLock",
 ];
 
-/** The inventory: 46 handlers in 38 route files, and the 20 other files under app/. */
+/** The inventory: 47 handlers in 39 route files, and the 20 other files under app/. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
