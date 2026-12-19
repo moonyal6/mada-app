@@ -846,6 +846,13 @@ describe("staff accounts and clinic membership (#43)", () => {
             "checkout_record(text, text, text, integer, integer, text, text)",
             "login_code_check(text, text, text)",
             "login_code_issue(text, text, text)",
+            // 0027_plan_changes.sql #141 (PR 141a-0): the four plan-change
+            // writers, executable by mada_app only: red on main until 141a
+            // merges, by design.
+            "plan_change_begin(text, text, text, integer)",
+            "plan_change_schedule(text, text, text, integer)",
+            "plan_change_state(text, text)",
+            "plan_change_undo(text, text)",
             // 0024_renewals.sql (#139, PR 139a-0): the four renewal and two
             // webhook functions, executable by mada_app only: red on main
             // until 139a merges, by design.
