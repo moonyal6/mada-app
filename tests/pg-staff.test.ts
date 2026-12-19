@@ -837,6 +837,15 @@ describe("staff accounts and clinic membership (#43)", () => {
             "auth_session_create(text, text)",
             "auth_session_lookup(text)",
             "auth_session_revoke(text)",
+            // 0029_cancellations.sql #142 (PR 142a-0): the six cancellation
+            // writers, executable by mada_app only: red on main until 142a
+            // merges, by design.
+            "cancellation_card_begin(text)",
+            "cancellation_card_removed(text, text)",
+            "cancellation_cards_due()",
+            "cancellation_request(text, text)",
+            "cancellation_state(text, text)",
+            "cancellation_undo(text, text)",
             // 0023_checkout.sql (#138, PR 138a-0): the four checkout
             // functions, executable by mada_app only: red on main until 138a
             // merges, by design.

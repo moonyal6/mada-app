@@ -173,6 +173,13 @@ import {
 // For #141 (PR 141b-0, tests only) the ledger gains 0028 ("twenty-eight"):
 // 0028_plan_change_payment.sql adds two functions and no table, column or
 // key. Red on main until 141b merges, by design.
+//
+// For #142 (PR 142a-0, tests only) its constants gain what
+// 0029_cancellations.sql builds: `subscription_cancellations` (id identity;
+// clinic, kind, period end, the nullable requester and the time). PRIMARY_KEYS
+// gains one, FOREIGN_KEYS gains two (clinic, requester), and the ledger gains
+// 0029 ("twenty-nine"). UNIQUE and INDEXES are unchanged. Red on main until
+// 142a merges, by design.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -547,6 +554,17 @@ const TABLES: Record<string, Record<string, Col>> = {
     requested_by: text(),
     created_at: tz,
   },
+  // #142 (PR 142a-0): red on main until 142a merges, by design.
+  // 0029_cancellations.sql: one row per cancel, undo or card removal,
+  // immutable. No default besides the identity.
+  subscription_cancellations: {
+    id: { type: "bigint", notNull: true, identity: true },
+    clinic_id: text(),
+    kind: text(),
+    period_end: tz,
+    requested_by: nullableText,
+    created_at: tz,
+  },
   // #139 (PR 139a-0): one row per verified provider event.
   payment_webhook_events: {
     event_id: text(),
@@ -591,6 +609,8 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   payment_webhook_events: ["event_id"],
   // #141 (PR 141a-0): red on main until 141a merges, by design.
   subscription_changes: ["id"],
+  // #142 (PR 142a-0): red on main until 142a merges, by design.
+  subscription_cancellations: ["id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -701,6 +721,11 @@ const FOREIGN_KEYS = [
   `subscription_changes(to_plan_code, to_plan_version) → plans(code, version) ${NO_ACTION}`,
   `subscription_changes(invoice_number, clinic_id) → subscription_invoices(number, clinic_id) ${NO_ACTION}`,
   `subscription_changes(requested_by) → staff(id) ${NO_ACTION}`,
+
+  // 0029_cancellations.sql #142 (PR 142a-0): red on main until 142a merges,
+  // by design. A cancellation row's clinic and its requester.
+  `subscription_cancellations(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `subscription_cancellations(requested_by) → staff(id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -733,7 +758,7 @@ const UNIQUE = [
   "subscription_changes(invoice_number)",
 ].sort();
 
-/** The twenty-eight migrations, in the order the runner applies them. */
+/** The twenty-nine migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -775,6 +800,8 @@ const LEDGER = [
   "0027_plan_changes.sql",
   // #141 (PR 141b-0): red on main until 141b merges, by design.
   "0028_plan_change_payment.sql",
+  // #142 (PR 142a-0): red on main until 142a merges, by design.
+  "0029_cancellations.sql",
 ];
 
 /**
@@ -1014,7 +1041,7 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly twenty-eight migrations, 0001_init.sql,
+        // choice, but it holds exactly twenty-nine migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
@@ -1029,7 +1056,8 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         // and 0024_renewals.sql (#139) and 0025_renewal_retries.sql (#140,
         // PR 140a-0) and 0026_renewal_payment.sql (#140, PR 140b-0) and
         // 0027_plan_changes.sql #141 (PR 141a-0) and 0028_plan_change_payment.sql
-        // #141 (PR 141b-0), one row each.
+        // #141 (PR 141b-0) and 0029_cancellations.sql #142 (PR 142a-0), one row
+        // each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
