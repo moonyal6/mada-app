@@ -200,6 +200,9 @@ export const OTHER_EXPORTS = [
   "recordRenewalPaid",
   "recordRenewalDeclined",
   "withRenewalsLock",
+  // #139 (PR 139c-0): red on main until 139c merges, by design.
+  "receiveWebhook",
+  "markWebhookProcessed",
 ];
 
 /** The inventory: 47 handlers in 39 route files, and the 20 other files under app/. */
@@ -320,6 +323,8 @@ export const INVENTORY: Inventory = {
     "lib/server/transcribe/errors.ts",
     "lib/server/transcribe/index.ts",
     "lib/server/transcribe/quality.ts",
+    // #139 (PR 139c-0): red on main until 139c merges, by design.
+    "lib/server/webhooks.ts",
   ],
   // instrumentation.ts runs the payments config check before the server starts (#135, D15).
   rootServerImports: { "instrumentation.ts": ["lib/server/payments"] },
