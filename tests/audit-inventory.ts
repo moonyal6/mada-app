@@ -203,9 +203,12 @@ export const OTHER_EXPORTS = [
   // #139 (PR 139c-0): red on main until 139c merges, by design.
   "receiveWebhook",
   "markWebhookProcessed",
+  // #140 (PR 140c-0): red on main until 140c merges, by design.
+  "startRenewalPayment",
+  "renewalPaymentState",
 ];
 
-/** The inventory: 47 handlers in 39 route files, and the 20 other files under app/. */
+/** The inventory: 48 handlers in 40 route files, and the 20 other files under app/. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -273,6 +276,8 @@ export const INVENTORY: Inventory = {
     "POST /api/payments/simulate": "none",
     // #139 (PR 139b-0): red on main until 139b merges, by design. The renewals pass touches no patient.
     "POST /api/payments/renewals": "none",
+    // #140 (PR 140c-0): red on main until 140c merges, by design. The owner's renewal payment touches no patient.
+    "POST /api/subscription/pay": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",

@@ -548,6 +548,7 @@ const REQUIRED_GATED_HANDLERS = [
   "GET /api/subscription/invoices/x",
   "POST /api/subscription/checkout", // #138 (PR 138b-0)
   "POST /api/payments/simulate", // #138 (PR 138b-0), Q9: an owner session is required
+  "POST /api/subscription/pay", // #140 (PR 140c-0): red until 140c merges, the route does not exist
 ];
 
 const OPEN_PAGES = ["/", "/debug/sentry", "/h/x", "/signin", "/signout"];
