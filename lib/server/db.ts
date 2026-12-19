@@ -26,7 +26,14 @@ import type {
 } from "@/lib/types";
 import { amountFromDb } from "@/lib/amount";
 import type { WebhookEvent } from "@/lib/server/payments";
-import type { BillingView, CheckoutPlan, InvoiceDoc, InvoiceStatus, SubscriptionStatus } from "@/lib/subscription";
+import type {
+  BillingView,
+  CheckoutPlan,
+  InvoiceDoc,
+  InvoiceStatus,
+  PlanChangeView,
+  SubscriptionStatus,
+} from "@/lib/subscription";
 
 /** Recordings live under this directory (gitignored); everything else is in Postgres. */
 export const DATA_DIR =
@@ -2020,6 +2027,136 @@ export async function renewalPaymentState(clinicId: string, actorId: string): Pr
   }
   if (result === "in_progress") return { state: "in_progress" };
   return { state: "none" };
+}
+
+/* ─── Change seats or plan (#141) ─────────────────────────────────────── */
+// plan_change_state, plan_change_begin, plan_change_schedule, plan_change_record
+// and plan_change_undo (0027, 0028) are SECURITY DEFINER; the app reaches them
+// only through these three exports.
+
+/** What the subscription page offers an owner who can change the plan (#141): one autocommit call that writes nothing. */
+export async function planChangeState(clinicId: string, actorId: string): Promise<PlanChangeView | null> {
+  await ready();
+  const r = (await callCheckoutFn(pool(), "plan_change_state", [clinicId, actorId])) as Record<string, unknown> | undefined;
+  const result = r?.result;
+  if (result === "forbidden" || result === "not_allowed") return null;
+  if (result !== "ok") throw new Error("plan_change_state returned an unexpected result");
+  const options = (r?.options as Record<string, unknown>[]).map((o) => ({
+    code: String(o.code),
+    version: Number(o.version),
+    nameAr: String(o.name_ar),
+    pricePerSeatHalalas: Number(o.price_per_seat_halalas),
+    minSeats: Number(o.min_seats),
+    maxSeats: Number(o.max_seats),
+    current: o.current === true,
+  }));
+  const s = r?.scheduled as Record<string, unknown> | null | undefined;
+  return {
+    seats: Number(r?.seats),
+    periodEnd: new Date(String(r?.period_end)).toISOString(),
+    daysLeft: Number(r?.days_left),
+    periodDays: Number(r?.period_days),
+    options,
+    scheduled:
+      s === null || s === undefined
+        ? null
+        : {
+            planCode: String(s.plan_code),
+            planVersion: Number(s.plan_version),
+            nameAr: String(s.name_ar),
+            seats: Number(s.seats),
+            unitPriceHalalas: Number(s.price_per_seat_halalas),
+          },
+  };
+}
+
+export type PlanChangeStart =
+  | { status: "redirect"; redirectUrl: string }
+  | { status: "scheduled" }
+  | { status: "forbidden" | "not_allowed" | "invalid_plan" | "no_change" | "changed" }
+  | { status: "seats_out_of_range"; min: number; max: number };
+
+/**
+ * Starts a plan or seat change for the owner's clinic (#141): plan_change_begin,
+ * then plan_change_schedule for a `schedule` answer, or `open` (the provider
+ * call) and plan_change_record for a `ready` one, in one READ COMMITTED
+ * transaction, as startCheckout does. An `open` throw rolls everything back
+ * and is rethrown.
+ */
+export async function startPlanChange(
+  clinicId: string,
+  actorId: string,
+  choice: { planCode: string; seats: number },
+  open: (payment: { amountHalalas: number; description: string }) => Promise<{ paymentId: string; redirectUrl: string }>,
+): Promise<PlanChangeStart> {
+  return transaction(async (db): Promise<PlanChangeStart> => {
+    const begun = (await callCheckoutFn(db, "plan_change_begin", [clinicId, actorId, choice.planCode, choice.seats])) as
+      | Record<string, unknown>
+      | undefined;
+    const result = begun?.result;
+    if (result === "existing") return { status: "redirect", redirectUrl: String(begun?.redirect_url) };
+    if (result === "forbidden" || result === "not_allowed" || result === "invalid_plan" || result === "no_change") {
+      return { status: result };
+    }
+    if (result === "seats_out_of_range") {
+      return { status: "seats_out_of_range", min: Number(begun?.min), max: Number(begun?.max) };
+    }
+    if (result === "schedule") {
+      const scheduled = (await callCheckoutFn(db, "plan_change_schedule", [
+        clinicId,
+        actorId,
+        choice.planCode,
+        choice.seats,
+      ])) as Record<string, unknown> | undefined;
+      const outcome = scheduled?.result;
+      if (outcome === "scheduled") return { status: "scheduled" };
+      if (outcome === "forbidden" || outcome === "not_allowed" || outcome === "invalid_plan" || outcome === "no_change") {
+        return { status: outcome };
+      }
+      if (outcome === "seats_out_of_range") {
+        return { status: "seats_out_of_range", min: Number(scheduled?.min), max: Number(scheduled?.max) };
+      }
+      if (outcome === "ready" || outcome === "existing") return { status: "changed" };
+      throw new Error("plan_change_schedule returned an unexpected result");
+    }
+    if (result !== "ready") throw new Error("plan_change_begin returned an unexpected result");
+
+    const started = await open({ amountHalalas: Number(begun?.amount_halalas), description: String(begun?.description) });
+    const recorded = (await callCheckoutFn(db, "plan_change_record", [
+      clinicId,
+      actorId,
+      choice.planCode,
+      Number(begun?.plan_version),
+      choice.seats,
+      Number(begun?.amount_halalas),
+      started.paymentId,
+      started.redirectUrl,
+    ])) as Record<string, unknown> | undefined;
+    const outcome = recorded?.result;
+    if (outcome === "recorded") return { status: "redirect", redirectUrl: started.redirectUrl };
+    if (outcome === "changed" || outcome === "schedule" || outcome === "ready" || outcome === "existing") {
+      return { status: "changed" };
+    }
+    if (outcome === "forbidden" || outcome === "not_allowed" || outcome === "invalid_plan" || outcome === "no_change") {
+      return { status: outcome };
+    }
+    if (outcome === "seats_out_of_range") {
+      return { status: "seats_out_of_range", min: Number(recorded?.min), max: Number(recorded?.max) };
+    }
+    throw new Error("plan_change_record returned an unexpected result");
+  });
+}
+
+/** Cancels the clinic's scheduled change (#141): one autocommit call. */
+export async function undoPlanChange(
+  clinicId: string,
+  actorId: string,
+): Promise<"undone" | "nothing_scheduled" | "forbidden" | "not_allowed"> {
+  await ready();
+  const r = (await callCheckoutFn(pool(), "plan_change_undo", [clinicId, actorId])) as Record<string, unknown> | undefined;
+  const result = r?.result;
+  if (result === "undone" || result === "nothing_scheduled" || result === "forbidden" || result === "not_allowed") return result;
+  throw new Error("plan_change_undo returned an unexpected result");
 }
 
 export type CheckoutPaidResult =
