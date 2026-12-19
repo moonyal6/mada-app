@@ -1150,14 +1150,14 @@ describe("renewal retries (#140, 140a)", () => {
           { reference: null, status: "pending" },
         ]);
 
-        // (c) xi: a failed hosted attempt at D(0,+2h).
+        // (c) xi: a failed hosted attempt at D(1,+1h), in window 1, so counting it as a window would hold the retry.
         const i = await worldDb(defer, "t8i", [dueAtE("xi")]);
         await setClock(i, D(0, { h: 1 }));
         const xi = await chargeAndDecline(i, "xi");
         expect(xi.outcome, "(c) setup: the day-0 decline").toBe("past_due");
-        await seedHosted(i, "xi", "pay_hosted_xi", D(0, { h: 2 }), "failed");
-        await setClock(i, D(1));
-        expect(await dueR(i), "(c) D(1): a retry is due").toEqual(["xi"]);
+        await seedHosted(i, "xi", "pay_hosted_xi", D(1, { h: 1 }), "failed");
+        await setClock(i, D(1, { h: 2 }));
+        expect(await dueR(i), "(c) D(1,+2h): a retry is due").toEqual(["xi"]);
         const hostedBefore = (await attemptsOf(i, "xi")).find((a) => a.reference === "pay_hosted_xi");
         const retryI = await charged(i, "xi");
         expect(retryI.attempt_id, "(c) a new attempt").not.toBe(xi.charge.attempt_id);
