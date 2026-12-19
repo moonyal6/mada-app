@@ -138,7 +138,7 @@ export function ChangeForm({ change, seatsUsed }: { change: PlanChangeView; seat
         {valid ? monthlyTotalText(seats * option.pricePerSeatHalalas) : ""}
       </p>
       <p data-change-preview style={{ margin: "0 0 12px", lineHeight: 1.7 }}>
-        {kind === "same" ? NO_CHANGE : kind === "later" ? changeLaterText(change.periodEnd) : amount === null ? "" : changeNowText(amount, change.daysLeft, change.periodDays)}
+        {!valid ? "" : kind === "same" ? NO_CHANGE : kind === "later" ? changeLaterText(change.periodEnd) : amount === null ? "" : changeNowText(amount, change.daysLeft, change.periodDays)}
       </p>
       {kind === "now" && valid ? (
         <p data-change-note style={{ margin: "0 0 12px", lineHeight: 1.7 }}>
