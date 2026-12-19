@@ -53,8 +53,8 @@
 //
 // For later issues:
 //  - #134 stores trial ends as 00:00 Riyadh after the last day.
-//  - #139 charges before the active -> past_due step; on success it starts the
-//    next period and the row stays active.
+//  - #139: renewals run in the app through POST /api/payments/renewals; this
+//    job's active -> past_due step stays as the fallback.
 //  - #139 and #140 keep current_period_end at the renewal date while past_due.
 //  - #142 always sets an end on cancelled (a NULL end never moves).
 //  - #142's deletion of the saved card is a later hook on the cancelled ->
