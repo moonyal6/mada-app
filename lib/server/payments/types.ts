@@ -32,11 +32,15 @@ export type WebhookEvent = {
   occurredAt: string; // ISO 8601, the provider's time of the event
 };
 
+export type CardRemovalResult = { status: "deleted" } | { status: "not_found" };
+
 export interface PaymentProvider {
   startHostedPayment(req: HostedPaymentRequest): Promise<HostedPaymentStarted>;
   readHostedPayment(paymentId: string): Promise<HostedPaymentResult>;
   charge(req: ChargeRequest): Promise<ChargeResult>;
   refund(paymentId: string, amountHalalas: number): Promise<RefundResult>;
+  /** Deletes the saved card behind a token. Throws when the provider could not be reached or refused; the card may still exist. */
+  deleteSavedCard(token: string): Promise<CardRemovalResult>;
   /** The event when `rawBody` and `headers` are a genuine delivery from this provider; otherwise null. Never throws for bad input. */
   verifyWebhook(rawBody: string, headers: Headers): Promise<WebhookEvent | null>;
 }

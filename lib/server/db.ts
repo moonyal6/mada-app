@@ -2230,6 +2230,39 @@ export async function renewalsDue(): Promise<string[]> {
   throw new Error("renewal_due returned an unexpected result");
 }
 
+/** The clinics whose cancelled subscription still has a saved card to remove (#142). */
+export async function cancelCardsDue(): Promise<string[]> {
+  await ready();
+  const result = await callCheckoutFn(pool(), "cancellation_cards_due", []);
+  if (Array.isArray(result) && result.every((x) => typeof x === "string")) return result as string[];
+  throw new Error("cancellation_cards_due returned an unexpected result");
+}
+
+/**
+ * Removes the saved card of a clinic whose cancellation has taken effect
+ * (#142, D9). One READ COMMITTED transaction: cancellation_card_begin takes the
+ * subscription row lock and returns the token; `remove` (the provider call)
+ * runs under that lock; cancellation_card_removed then deletes the rows. A
+ * `remove` throw rolls back (nothing was written) and is rethrown, so the card
+ * rows stay. The token is never logged or put in an error.
+ */
+export async function removeCancelledCard(
+  clinicId: string,
+  remove: (token: string) => Promise<void>,
+): Promise<"removed" | "not_due" | "changed"> {
+  return transaction(async (db) => {
+    const begun = await callCheckoutFn(db, "cancellation_card_begin", [clinicId]);
+    const b = (typeof begun === "object" && begun !== null ? begun : {}) as Record<string, unknown>;
+    if (b.result === "not_due") return "not_due" as const;
+    if (b.result !== "remove" || !nonEmpty(b.token)) throw new Error("cancellation_card_begin returned an unexpected result");
+    const token = b.token;
+    await remove(token);
+    const done = await callCheckoutFn(db, "cancellation_card_removed", [clinicId, token]);
+    if (done === "removed" || done === "changed" || done === "not_due") return done;
+    throw new Error("cancellation_card_removed returned an unexpected result");
+  });
+}
+
 export type RenewalBegin =
   | {
       status: "charge";
