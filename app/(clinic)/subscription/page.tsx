@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
 import { currentSignIn } from "@/lib/server/authSession";
-import { checkoutPlans, ownerBilling, planChangeState, renewalPaymentState } from "@/lib/server/db";
+import { cancellationState, checkoutPlans, ownerBilling, planChangeState, renewalPaymentState } from "@/lib/server/db";
 import { paymentSimulator, paymentsEnabled } from "@/lib/server/payments";
 import { PAY_DUE_IN_PROGRESS, isCheckoutOutcome } from "@/lib/subscription";
 import { SubscriptionView } from "@/components/subscription/SubscriptionView";
+import { CancelForm } from "@/components/subscription/CancelForm";
 import { ChangeForm } from "@/components/subscription/ChangeForm";
 import { CheckoutForm } from "@/components/subscription/CheckoutForm";
 import { PayDueForm } from "@/components/subscription/PayDueForm";
@@ -21,7 +22,8 @@ function one(v: string | string[] | undefined): string | null {
  * every load, so a therapist (or an owner who has since become one) is sent
  * to the dashboard. It works in every subscription status, read-only included.
  * With a payment provider, a trialing, comped or read-only clinic can start a
- * paid plan here (#138); every other case shows the contact line.
+ * paid plan here (#138); every other case shows the contact line. An active
+ * owner may also cancel, and a cancelled one may undo (#142).
  */
 export default async function SubscriptionPage({
   searchParams,
@@ -45,8 +47,13 @@ export default async function SubscriptionPage({
   // #141: an active owner may change seats or plan.
   const change =
     paymentsEnabled() && view.status === "active" ? await planChangeState(signIn.clinicId, signIn.staffId) : null;
+  // #142: an active owner may cancel; the owner who cancelled may undo until the period ends.
+  const cancel =
+    paymentsEnabled() && (view.status === "active" || view.status === "cancelled")
+      ? await cancellationState(signIn.clinicId, signIn.staffId)
+      : null;
   const outcome = checkout !== null && isCheckoutOutcome(checkout) ? checkout : null;
-  const form =
+  const existing =
     payState.state === "payable" ? (
       <PayDueForm amountHalalas={payState.amountHalalas} />
     ) : payState.state === "in_progress" ? (
@@ -56,6 +63,15 @@ export default async function SubscriptionPage({
     ) : change !== null ? (
       <ChangeForm change={change} seatsUsed={view.seatsUsed} />
     ) : null;
+  const form =
+    cancel === null ? (
+      existing
+    ) : (
+      <>
+        {existing}
+        <CancelForm cancel={cancel} />
+      </>
+    );
   const showPayer = outcome === "pending" && payment !== null && payment !== "" && paymentSimulator() !== null;
   return (
     <SubscriptionView
