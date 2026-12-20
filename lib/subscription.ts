@@ -404,3 +404,33 @@ export const CHANGE_ERROR = {
   payments_unavailable: CHECKOUT_ERROR.payments_unavailable,
   other: CHECKOUT_ERROR.other,
 } as const;
+
+/* ─── Cancel a subscription (#142) ───────────────────────────────────── */
+
+export type CancelView = { state: "cancellable" | "cancelled"; periodEnd: string };
+
+export const CANCEL_TITLE = "إلغاء الاشتراك";
+export const CANCEL_BUTTON = "إلغاء الاشتراك";
+export const CANCEL_CONFIRM = "تأكيد إلغاء الاشتراك";
+export const CANCEL_BACK = "رجوع";
+
+export function cancelText(end: string): string {
+  const d = riyadhDateText;
+  return `تعمل العيادة كالمعتاد حتى نهاية الفترة المدفوعة، وابتداءً من ${d(end)} تصبح في وضع القراءة فقط. لا يُحذف شيء، وتبقى كل البيانات متاحة للاطلاع والتصدير. لا تُخصم أي دفعة بعد ذلك، ولا يُسترد مبلغ عن الأيام المتبقية من الفترة الحالية. تُحذف البطاقة المحفوظة عند انتهاء الفترة، ويمكنك التراجع عن الإلغاء قبل ${d(end)}.`;
+}
+
+export const UNDO_CANCEL_TITLE = "التراجع عن الإلغاء";
+export const UNDO_CANCEL_BUTTON = "التراجع عن الإلغاء";
+
+export function undoCancelText(end: string): string {
+  const d = riyadhDateText;
+  return `يمكنك التراجع عن الإلغاء قبل ${d(end)}، فيعود الاشتراك نشطاً ويُجدَّد تلقائياً في ${d(end)}.`;
+}
+
+export const CANCEL_ERROR = {
+  cancel_not_allowed: "لا يمكن إلغاء الاشتراك في حالته الحالية. حدّث الصفحة.",
+  payment_in_progress: "لم تكتمل عملية دفع بدأتها لتغيير الخطة أو المقاعد. أكملها أو انتظر ربع ساعة ثم حاول مرة أخرى.",
+  undo_not_allowed: "لا يمكن التراجع عن الإلغاء الآن. حدّث الصفحة.",
+  payments_unavailable: CHECKOUT_ERROR.payments_unavailable,
+  other: CHECKOUT_ERROR.other,
+} as const;

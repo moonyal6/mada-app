@@ -28,6 +28,7 @@ import { amountFromDb } from "@/lib/amount";
 import type { WebhookEvent } from "@/lib/server/payments";
 import type {
   BillingView,
+  CancelView,
   CheckoutPlan,
   InvoiceDoc,
   InvoiceStatus,
@@ -2157,6 +2158,41 @@ export async function undoPlanChange(
   const result = r?.result;
   if (result === "undone" || result === "nothing_scheduled" || result === "forbidden" || result === "not_allowed") return result;
   throw new Error("plan_change_undo returned an unexpected result");
+}
+
+/** What the subscription page offers an owner about cancelling (#142): one autocommit call that writes nothing. */
+export async function cancellationState(clinicId: string, actorId: string): Promise<CancelView | null> {
+  await ready();
+  const r = (await callCheckoutFn(pool(), "cancellation_state", [clinicId, actorId])) as Record<string, unknown> | undefined;
+  if (r?.result === "forbidden") return null;
+  if (r?.result !== "ok") throw new Error("cancellation_state returned an unexpected result");
+  if (r.state === "none") return null;
+  if (r.state !== "cancellable" && r.state !== "cancelled") throw new Error("cancellation_state returned an unexpected result");
+  return { state: r.state, periodEnd: new Date(String(r.period_end)).toISOString() };
+}
+
+/** Cancels the subscription at the period end (#142), for its owner: one autocommit call. */
+export async function cancelSubscription(
+  clinicId: string,
+  actorId: string,
+): Promise<"cancelled" | "forbidden" | "not_allowed" | "payment_in_progress"> {
+  await ready();
+  const r = (await callCheckoutFn(pool(), "cancellation_request", [clinicId, actorId])) as Record<string, unknown> | undefined;
+  const result = r?.result;
+  if (result === "cancelled" || result === "forbidden" || result === "not_allowed" || result === "payment_in_progress") return result;
+  throw new Error("cancellation_request returned an unexpected result");
+}
+
+/** Takes back a cancellation before the period ends (#142), for its owner: one autocommit call. */
+export async function undoCancellation(
+  clinicId: string,
+  actorId: string,
+): Promise<"resumed" | "forbidden" | "not_allowed"> {
+  await ready();
+  const r = (await callCheckoutFn(pool(), "cancellation_undo", [clinicId, actorId])) as Record<string, unknown> | undefined;
+  const result = r?.result;
+  if (result === "resumed" || result === "forbidden" || result === "not_allowed") return result;
+  throw new Error("cancellation_undo returned an unexpected result");
 }
 
 export type CheckoutPaidResult =
