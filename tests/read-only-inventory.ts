@@ -101,6 +101,11 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   // database refuses anything but an active clinic (D13).
   "POST /api/subscription/change": "open-write",
   "POST /api/subscription/change/undo": "open-write",
+  // #142 (PR 142c-0): red on main until 142c merges, by design. The owner's cancel
+  // and undo write and stay open: the database refuses every status but the right
+  // one (D2, D3).
+  "POST /api/subscription/cancel": "open-write",
+  "POST /api/subscription/cancel/undo": "open-write",
 
   // No clinic data (5).
   "POST /api/auth/code": "no-clinic-data",

@@ -213,9 +213,13 @@ export const OTHER_EXPORTS = [
   // #142 (PR 142b-0): red on main until 142b merges, by design.
   "cancelCardsDue",
   "removeCancelledCard",
+  // #142 (PR 142c-0): red on main until 142c merges, by design.
+  "cancellationState",
+  "cancelSubscription",
+  "undoCancellation",
 ];
 
-/** The inventory: 50 handlers in 42 route files, and the 20 other files under app/. */
+/** The inventory: 52 handlers in 44 route files, and the 20 other files under app/. #142 (PR 142c-0): was 50 in 42. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -288,6 +292,9 @@ export const INVENTORY: Inventory = {
     // #141 (PR 141c-0): red on main until 141c merges, by design. The owner's plan or seat change touches no patient.
     "POST /api/subscription/change": "none",
     "POST /api/subscription/change/undo": "none",
+    // #142 (PR 142c-0): red on main until 142c merges, by design. The owner's cancel and undo touch no patient.
+    "POST /api/subscription/cancel": "none",
+    "POST /api/subscription/cancel/undo": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
