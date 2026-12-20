@@ -70,7 +70,8 @@ const JOB_URL = pathToFileURL(path.join(ROOT, "scripts", "subscription-job.mjs")
 const MIDNIGHT = `((now() AT TIME ZONE 'Asia/Riyadh')::date::timestamp AT TIME ZONE 'Asia/Riyadh')`;
 const DUE_SET = `current_period_end = ${MIDNIGHT}, current_period_start = ${MIDNIGHT} - interval '1 month'`;
 
-const ZERO = { renewed: 0, past_due: 0, declined: 0, no_card: 0, pending: 0, not_applied: 0, skipped: 0, failed: 0 };
+// #142 (PR 142b-0): ZERO gains cards_removed and cards_failed (red on main until 142b merges, by design).
+const ZERO = { renewed: 0, past_due: 0, declined: 0, no_card: 0, pending: 0, not_applied: 0, skipped: 0, failed: 0, cards_removed: 0, cards_failed: 0 };
 const counts = (some: Partial<typeof ZERO>) => ({ ...ZERO, ...some });
 
 type Defer = (cleanup: () => unknown) => void;
