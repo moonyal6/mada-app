@@ -3,6 +3,7 @@ import { createFakeProvider, type FakeProvider } from "./fake";
 import type { PaymentProvider } from "./types";
 
 export type {
+  CardRemovalResult,
   ChargeRequest,
   ChargeResult,
   HostedPaymentRequest,
@@ -16,7 +17,7 @@ export type {
 export type { WebhookDelivery } from "./fake";
 
 /** What a route may drive on the fake: the payer's page, the webhook queue and the queued charge outcomes (#139). */
-export type PaymentSimulator = Pick<FakeProvider, "completeHostedPayment" | "takeWebhooks" | "queueChargeOutcomes">;
+export type PaymentSimulator = Pick<FakeProvider, "completeHostedPayment" | "takeWebhooks" | "queueChargeOutcomes" | "queueCardRemovalOutcomes">;
 
 declare global {
   var __madaPaymentsFake: FakeProvider | undefined;

@@ -1,13 +1,13 @@
 import "server-only";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { beginRenewal, recordRenewalDeclined, recordRenewalPaid, renewalsDue, withRenewalsLock } from "@/lib/server/db";
+import { beginRenewal, cancelCardsDue, recordRenewalDeclined, recordRenewalPaid, removeCancelledCard, renewalsDue, withRenewalsLock } from "@/lib/server/db";
 import { paymentProvider } from "@/lib/server/payments";
 
-// The renewal pass (#139). Log lines carry a clinic id and fixed words only:
+// The renewal pass (#139), then the removal of cancelled clinics' saved cards (#142). Log lines carry a clinic id and fixed words only:
 // never a begin answer, a token, an error message from outside this file, or a
 // provider answer.
 
-const KEYS = ["renewed", "past_due", "declined", "no_card", "pending", "not_applied", "skipped", "failed"] as const;
+const KEYS = ["renewed", "past_due", "declined", "no_card", "pending", "not_applied", "skipped", "failed", "cards_removed", "cards_failed"] as const;
 export type RenewalCounts = Record<(typeof KEYS)[number], number>;
 
 const digest = (value: string) => createHash("sha256").update(value, "utf8").digest();
@@ -84,12 +84,30 @@ async function one(id: string, counts: RenewalCounts): Promise<void> {
   }
 }
 
+async function removeCard(id: string, counts: RenewalCounts): Promise<void> {
+  try {
+    const r = await removeCancelledCard(id, async (t) => {
+      await paymentProvider().deleteSavedCard(t);
+    });
+    if (r === "removed") counts.cards_removed++;
+    else if (r === "not_due") counts.skipped++;
+    else {
+      counts.cards_failed++;
+      console.error(`[payments] card removal failed: ${id}`);
+    }
+  } catch {
+    counts.cards_failed++;
+    console.error(`[payments] card removal failed: ${id}`);
+  }
+}
+
 /** Charges every due renewal, one clinic at a time; "running" when another pass holds the lock. */
 export async function runRenewals(): Promise<RenewalCounts | "running"> {
   const counts = Object.fromEntries(KEYS.map((k) => [k, 0])) as RenewalCounts;
   return withRenewalsLock(async () => {
     const ids = await renewalsDue();
     for (const id of ids) await one(id, counts);
+    for (const id of await cancelCardsDue()) await removeCard(id, counts);
     return counts;
   });
 }

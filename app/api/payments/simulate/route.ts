@@ -15,7 +15,9 @@ const answer = (status: number, body: Record<string, unknown>) => Response.json(
  * paymentId, outcome: "succeed" | "decline" }` (200, or 409 not_pending) or
  * `{ action: "webhooks", duplicate?, order? }` (200 `{ deliveries }`) or
  * `{ action: "charge_outcomes", outcomes }` (1 to 20 of succeed, decline,
- * timeout, queued for the next renewal charges; 200 `{ ok }`); anything else
+ * timeout, queued for the next renewal charges; 200 `{ ok }`) or
+ * `{ action: "card_removal_outcomes", outcomes }` (1 to 20 of succeed, fail,
+ * queued for the next card removals; 200 `{ ok }`); anything else
  * is 400 invalid_request.
  */
 export async function POST(request: Request) {
@@ -60,6 +62,16 @@ export async function POST(request: Request) {
       return answer(400, { error: "invalid_request" });
     }
     simulator.queueChargeOutcomes(...outcomes);
+    return answer(200, { ok: true });
+  }
+  if (fields.action === "card_removal_outcomes") {
+    const { outcomes } = fields;
+    const valid = (o: unknown): o is Parameters<PaymentSimulator["queueCardRemovalOutcomes"]>[number] =>
+      o === "succeed" || o === "fail";
+    if (!Array.isArray(outcomes) || outcomes.length < 1 || outcomes.length > 20 || !outcomes.every(valid)) {
+      return answer(400, { error: "invalid_request" });
+    }
+    simulator.queueCardRemovalOutcomes(...outcomes);
     return answer(200, { ok: true });
   }
   return answer(400, { error: "invalid_request" });

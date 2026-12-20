@@ -1,6 +1,7 @@
 import "server-only";
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import type {
+  CardRemovalResult,
   ChargeRequest,
   ChargeResult,
   HostedPaymentRequest,
@@ -13,10 +14,13 @@ import type {
 } from "./types";
 
 export type FakeChargeOutcome = "succeed" | "decline" | "timeout";
+export type FakeRemovalOutcome = "succeed" | "fail";
 export type WebhookDelivery = { body: string; headers: Record<string, string> };
 export type FakeProvider = PaymentProvider & {
   /** Outcomes for the next charges that use a new idempotency key, in order. Empty queue = succeed. */
   queueChargeOutcomes(...outcomes: FakeChargeOutcome[]): void;
+  /** Outcomes for the next card removals, in order. Empty queue = succeed. Separate from the charge queue. */
+  queueCardRemovalOutcomes(...outcomes: FakeRemovalOutcome[]): void;
   /** The payer on the hosted page. Throws for an unknown or already-completed payment. */
   completeHostedPayment(paymentId: string, outcome: "succeed" | "decline", card?: MaskedCard): void;
   /** Removes and returns the deliveries queued so far. */
@@ -76,6 +80,7 @@ export function createFakeProvider(opts?: { now?: () => Date }): FakeProvider {
   const tokens = new Set<string>();
   const charges = new Map<string, ChargeRecord>();
   const outcomes: FakeChargeOutcome[] = [];
+  const removals: FakeRemovalOutcome[] = [];
   const deliveries: WebhookDelivery[] = [];
   let lastMs = Number.NEGATIVE_INFINITY;
 
@@ -172,6 +177,13 @@ export function createFakeProvider(opts?: { now?: () => Date }): FakeProvider {
       return { status: "refunded", paymentId, amountHalalas };
     },
 
+    async deleteSavedCard(token: string): Promise<CardRemovalResult> {
+      if (typeof token !== "string" || token === "") throw new Error("token is required");
+      const o = removals.shift() ?? "succeed";
+      if (o === "fail") throw new Error("card removal failed");
+      return tokens.delete(token) ? { status: "deleted" } : { status: "not_found" };
+    },
+
     async verifyWebhook(rawBody: string, headers: Headers): Promise<WebhookEvent | null> {
       try {
         const given = headers.get(SIGNATURE_HEADER);
@@ -191,6 +203,10 @@ export function createFakeProvider(opts?: { now?: () => Date }): FakeProvider {
 
     queueChargeOutcomes(...next: FakeChargeOutcome[]): void {
       outcomes.push(...next);
+    },
+
+    queueCardRemovalOutcomes(...next: FakeRemovalOutcome[]): void {
+      removals.push(...next);
     },
 
     completeHostedPayment(paymentId: string, outcome: "succeed" | "decline", card?: MaskedCard): void {
