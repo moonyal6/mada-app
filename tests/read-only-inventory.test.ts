@@ -24,7 +24,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 describe("the read-only inventory (#131)", () => {
   it("RI1: every handler has a written class, each refused handler imports and calls refuseIfReadOnly, and no other handler or route file does", () => {
     const tree = readTree(ROOT);
-    expect(Object.keys(tree).filter((f) => /^app\/api\/(?:.*\/)?route\.ts$/.test(f)).length, "route files read").toBe(42); // #141 (PR 141c-0): was 40, two more route files (subscription/change and subscription/change/undo). Red until 141c merges. #140 (PR 140c-0): was 39, one more route file (subscription/pay). Red until 140c merges. #138 (PR 138b-0): was 34; four new route files. #139 (PR 139b-0): was 38, one more route file (renewals). Red until 139b merges.
+    expect(Object.keys(tree).filter((f) => /^app\/api\/(?:.*\/)?route\.ts$/.test(f)).length, "route files read").toBe(44); // #142 (PR 142c-0): was 42, two more route files (subscription/cancel and subscription/cancel/undo). Red until 142c merges. #141 (PR 141c-0): was 40, two more route files (subscription/change and subscription/change/undo). Red until 141c merges. #140 (PR 140c-0): was 39, one more route file (subscription/pay). Red until 140c merges. #138 (PR 138b-0): was 34; four new route files. #139 (PR 139b-0): was 38, one more route file (renewals). Red until 139b merges.
     expect(readOnlyProblems(tree, READ_ONLY, Object.keys(INVENTORY.handlers))).toEqual([]);
   });
 
