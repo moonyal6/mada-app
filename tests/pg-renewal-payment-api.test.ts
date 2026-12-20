@@ -77,7 +77,8 @@ const INDIVIDUAL_PLAN_NAME = "الفردي";
 const INDIVIDUAL_PRICE = 20000;
 const optionText = (nameAr: string, price: number) => `${nameAr}، ${halalasText(price)} للمقعد شهرياً`;
 
-const ZERO = { renewed: 0, past_due: 0, declined: 0, no_card: 0, pending: 0, not_applied: 0, skipped: 0, failed: 0 };
+// #142 (PR 142b-0): ZERO gains cards_removed and cards_failed (red on main until 142b merges, by design).
+const ZERO = { renewed: 0, past_due: 0, declined: 0, no_card: 0, pending: 0, not_applied: 0, skipped: 0, failed: 0, cards_removed: 0, cards_failed: 0 };
 const counts = (some: Partial<typeof ZERO>) => ({ ...ZERO, ...some });
 
 type Defer = (cleanup: () => unknown) => void;

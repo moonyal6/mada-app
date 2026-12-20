@@ -210,6 +210,9 @@ export const OTHER_EXPORTS = [
   "planChangeState",
   "startPlanChange",
   "undoPlanChange",
+  // #142 (PR 142b-0): red on main until 142b merges, by design.
+  "cancelCardsDue",
+  "removeCancelledCard",
 ];
 
 /** The inventory: 50 handlers in 42 route files, and the 20 other files under app/. */
