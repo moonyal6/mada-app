@@ -1156,6 +1156,9 @@ describe("subscription invoices (#136)", () => {
         ]);
         expect(await tableText(db, ATTEMPTS), "setup: the attempt is recorded").toHaveLength(1);
 
+        // #143 (PR 143a-0b): 0031's subscription_bank_transfers references the attempts table, so a plain
+        // TRUNCATE of it fails 0A000 before the trigger, like the invoices table; CASCADE still reaches the
+        // trigger (55000). Red on main until 143a merges, by design.
         expect(
           await refusals(db, {
             "DELETE an invoice": () => adminS(db, `DELETE FROM subscription_invoices WHERE number = 3`),
@@ -1164,7 +1167,8 @@ describe("subscription invoices (#136)", () => {
             "plain TRUNCATE of invoices": () => adminS(db, `TRUNCATE subscription_invoices`),
             "TRUNCATE invoices CASCADE": () => adminS(db, `TRUNCATE subscription_invoices CASCADE`),
             "TRUNCATE lines": () => adminS(db, `TRUNCATE subscription_invoice_lines`),
-            "TRUNCATE attempts": () => adminS(db, `TRUNCATE subscription_invoice_attempts`),
+            "plain TRUNCATE of attempts": () => adminS(db, `TRUNCATE subscription_invoice_attempts`),
+            "TRUNCATE attempts CASCADE": () => adminS(db, `TRUNCATE subscription_invoice_attempts CASCADE`),
             "UPDATE number to 99": () => adminS(db, `UPDATE subscription_invoices SET number = 99 WHERE number = 1`),
           }),
           "refused writes as admin",
@@ -1176,7 +1180,8 @@ describe("subscription invoices (#136)", () => {
             "plain TRUNCATE of invoices": "0A000",
             "TRUNCATE invoices CASCADE": "55000",
             "TRUNCATE lines": "55000",
-            "TRUNCATE attempts": "55000",
+            "plain TRUNCATE of attempts": "0A000",
+            "TRUNCATE attempts CASCADE": "55000",
             "UPDATE number to 99": "55000",
           }),
         );
