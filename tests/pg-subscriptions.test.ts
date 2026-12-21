@@ -717,7 +717,9 @@ describe("every clinic has a subscription (#129)", () => {
         );
         const want = (tbl: string, contype: string, names: string[]) => names.map((conname) => ({ tbl, conname, contype }));
         const expectedConstraints = [
-          ...want("subscription_events", "c", ["subscription_events_cause_check"]),
+          // #143 (PR 143a-0): 0031 adds subscription_events_actor_check; red on
+          // main until 143a merges, by design.
+          ...want("subscription_events", "c", ["subscription_events_actor_check", "subscription_events_cause_check"]),
           ...want("subscription_events", "f", ["subscription_events_clinic_id_fkey"]),
           ...want("subscription_events", "p", ["subscription_events_pkey"]),
           ...want("subscriptions", "c", [
