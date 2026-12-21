@@ -291,6 +291,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0030_charge_attempt_method.sql #199 (PR 199-0): red on main until
           // 199a merges, by design.
           "0030_charge_attempt_method.sql",
+          // 0031_bank_transfers.sql #143 (PR 143a-0): red on main until 143a
+          // merges, by design.
+          "0031_bank_transfers.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,

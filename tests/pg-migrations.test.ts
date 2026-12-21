@@ -185,6 +185,13 @@ import {
 // 0030_charge_attempt_method.sql replaces four functions (renewal_due,
 // renewal_begin, renewal_pay_begin and checkout_begin) and adds no table,
 // column or key. Red on main until 199a merges, by design.
+//
+// For #143 (PR 143a-0, tests only) its constants gain what
+// 0031_bank_transfers.sql builds: `subscription_bank_invoices` and
+// `subscription_bank_transfers`, and a nullable text `actor` as the last
+// column of `subscription_events`. PRIMARY_KEYS gains two, FOREIGN_KEYS the
+// seven of D2, UNIQUE one, and the ledger gains 0031 ("thirty-one"). INDEXES
+// are unchanged. Red on main until 143a merges, by design.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -461,6 +468,10 @@ const TABLES: Record<string, Record<string, Col>> = {
     new_values: { type: "jsonb", notNull: true },
     db_role: text(),
     at: tz,
+    // #143 (PR 143a-0): red on main until 143a merges, by design. Who ran
+    // the change; NULL for every row written before 0031 and by every writer
+    // that doesn't name one.
+    actor: nullableText,
   },
   // #136 (PR 136-0): red on main until 136a merges, by design.
   // 0022_subscription_invoices.sql: what Mada asks a clinic to pay. No default.
@@ -570,6 +581,29 @@ const TABLES: Record<string, Record<string, Col>> = {
     requested_by: nullableText,
     created_at: tz,
   },
+  // #143 (PR 143a-0): red on main until 143a merges, by design.
+  // 0031_bank_transfers.sql: one row per enterprise invoice, immutable. No
+  // default.
+  subscription_bank_invoices: {
+    invoice_number: int(),
+    clinic_id: text(),
+    kind: text(),
+    plan_code: text(),
+    plan_version: int(),
+    seats: int(),
+    issued_by: text(),
+    created_at: tz,
+  },
+  // #143 (PR 143a-0): one row per paid bank invoice, immutable. attempt_id is
+  // a plain bigint (it names the attempt; it is not an identity). No default.
+  subscription_bank_transfers: {
+    attempt_id: { type: "bigint", notNull: true },
+    invoice_number: int(),
+    clinic_id: text(),
+    received_on: { type: "date", notNull: true },
+    recorded_by: text(),
+    created_at: tz,
+  },
   // #139 (PR 139a-0): one row per verified provider event.
   payment_webhook_events: {
     event_id: text(),
@@ -616,6 +650,9 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   subscription_changes: ["id"],
   // #142 (PR 142a-0): red on main until 142a merges, by design.
   subscription_cancellations: ["id"],
+  // #143 (PR 143a-0): red on main until 143a merges, by design.
+  subscription_bank_invoices: ["invoice_number"],
+  subscription_bank_transfers: ["attempt_id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -731,6 +768,18 @@ const FOREIGN_KEYS = [
   // by design. A cancellation row's clinic and its requester.
   `subscription_cancellations(clinic_id) → clinics(id) ${NO_ACTION}`,
   `subscription_cancellations(requested_by) → staff(id) ${NO_ACTION}`,
+
+  // 0031_bank_transfers.sql #143 (PR 143a-0): red on main until 143a merges,
+  // by design. A bank invoice's clinic, its invoice (composite, so it stays
+  // in the invoice's clinic) and its plan version; a transfer's attempt,
+  // clinic, bank invoice and invoice (composite).
+  `subscription_bank_invoices(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `subscription_bank_invoices(invoice_number, clinic_id) → subscription_invoices(number, clinic_id) ${NO_ACTION}`,
+  `subscription_bank_invoices(plan_code, plan_version) → plans(code, version) ${NO_ACTION}`,
+  `subscription_bank_transfers(attempt_id) → subscription_invoice_attempts(id) ${NO_ACTION}`,
+  `subscription_bank_transfers(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `subscription_bank_transfers(invoice_number) → subscription_bank_invoices(invoice_number) ${NO_ACTION}`,
+  `subscription_bank_transfers(invoice_number, clinic_id) → subscription_invoices(number, clinic_id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -761,9 +810,11 @@ const UNIQUE = [
   "subscription_renewals(key_prefix)",
   // #141 (PR 141a-0): red on main until 141a merges, by design.
   "subscription_changes(invoice_number)",
+  // #143 (PR 143a-0): red on main until 143a merges, by design.
+  "subscription_bank_transfers(invoice_number)",
 ].sort();
 
-/** The thirty migrations, in the order the runner applies them. */
+/** The thirty-one migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -809,6 +860,8 @@ const LEDGER = [
   "0029_cancellations.sql",
   // #199 (PR 199-0): red on main until 199a merges, by design.
   "0030_charge_attempt_method.sql",
+  // #143 (PR 143a-0): red on main until 143a merges, by design.
+  "0031_bank_transfers.sql",
 ];
 
 /**
@@ -1048,7 +1101,7 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly thirty migrations, 0001_init.sql,
+        // choice, but it holds exactly thirty-one migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
@@ -1064,7 +1117,8 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         // PR 140a-0) and 0026_renewal_payment.sql (#140, PR 140b-0) and
         // 0027_plan_changes.sql #141 (PR 141a-0) and 0028_plan_change_payment.sql
         // #141 (PR 141b-0) and 0029_cancellations.sql #142 (PR 142a-0) and
-        // 0030_charge_attempt_method.sql #199 (PR 199-0), one row each.
+        // 0030_charge_attempt_method.sql #199 (PR 199-0) and
+        // 0031_bank_transfers.sql #143 (PR 143a-0), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
