@@ -809,8 +809,13 @@ describe("charge attempts are card attempts (#199, 199-0)", () => {
     "T2: each body is its latest source plus exactly the inserted `AND a.method = 'card'` lines (4, 3, 1, 1, each before a checkout-row NOT EXISTS), and the four functions keep their attributes, grants and clean bodies",
     () =>
       withCleanup(async (defer) => {
-        // A template copy, no server. On main every count is 0.
-        const db = await templateCopy(defer, "t2");
+        // #143 (PR 143b-0): the catalog of a database with 0001–0030 applied
+        // (as T1(a) builds it), not the fully migrated template, because
+        // 0032 replaces three of these four bodies. No server. On 0030 every
+        // count is as listed.
+        const owned = await dbOwnedByNewRole(defer, "LOGIN NOSUPERUSER BYPASSRLS");
+        expect(await applyEach(owned.url, [...BEFORE_0030, MIGRATION]), `control: 0001–0030 as ${owned.role}`).toEqual(applied([...BEFORE_0030, MIGRATION]));
+        const db = owned.db;
         const fns = sorted(
           await db.query(
             `SELECT p.proname, p.prosecdef, l.lanname AS lang, p.provolatile::text AS volatility, p.proconfig, pg_get_function_result(p.oid) AS result,
