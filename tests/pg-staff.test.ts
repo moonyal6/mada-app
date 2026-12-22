@@ -878,6 +878,13 @@ describe("staff accounts and clinic membership (#43)", () => {
             // until 140b merges, by design.
             "renewal_pay_begin(text, text)",
             "renewal_pay_record(text, text, integer, text, text)",
+            // 0033_report_allowance.sql #144 (PR 144a-0): the three report
+            // allowance functions, executable by mada_app only (the helper
+            // and the guard are not): red on main until 144a merges, by
+            // design.
+            "report_allowance_state(text)",
+            "report_reserve(text, text)",
+            "report_settle(text, bigint, text)",
             "sign_in_lookup(text)",
             // 0008_manage_staff.sql (#49, PR 49-0) adds the two staff
             // functions, executable by mada_app only: red on main until 49a
