@@ -2,6 +2,7 @@ import "server-only";
 import { currentSignIn } from "./authSession";
 import { subscriptionStatus } from "./db";
 import { READ_ONLY_CODE, REFUSED } from "@/lib/readOnly";
+import { REPORT_ALLOWANCE_CODE, REPORT_ALLOWANCE_USED } from "@/lib/reportAllowance";
 
 /**
  * The clinic this request acts for (#47): the signed-in account's
@@ -53,6 +54,14 @@ export function changeNotRecorded(): Response {
 export function forbidden(): Response {
   return Response.json(
     { error: "forbidden" },
+    { status: 403, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/** The answer when the clinic has used its report allowance for the period (#144, D8). */
+export function reportAllowanceUsed(): Response {
+  return Response.json(
+    { error: REPORT_ALLOWANCE_CODE, message: REPORT_ALLOWANCE_USED },
     { status: 403, headers: { "Cache-Control": "no-store" } },
   );
 }

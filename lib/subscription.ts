@@ -27,7 +27,18 @@ export type BillingView = {
   periodEnd: string | null;
   invoices: BillingInvoice[];
   card: SavedCard | null;
+  reports: ReportUsage | null;
 };
+
+/** Reports counted this period against the plan's allowance; null when unlimited (#144). */
+export type ReportUsage = { used: number; allowed: number };
+
+export const REPORTS_TITLE = "التقارير";
+export const REPORTS_LABEL = "التقارير المولدة في هذه الفترة";
+
+export function reportsUsedText(used: number, allowed: number): string {
+  return `${toAr(used)} من ${toAr(allowed)}`;
+}
 
 export type SavedCard = {
   brand: string;
