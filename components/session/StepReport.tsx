@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { apiSend } from "@/lib/api";
 import { REFUSED, isReadOnlyRefused } from "@/lib/readOnly";
+import { REPORT_ALLOWANCE_USED, isReportAllowanceUsed } from "@/lib/reportAllowance";
 import { buildPackage } from "@/lib/buildPackage";
 import { copyText } from "@/lib/clipboard";
 import { therapistOf } from "@/lib/therapist";
@@ -50,7 +51,9 @@ export function StepReport({
       setGenError(
         isReadOnlyRefused(err)
           ? REFUSED
-          : "تعذّر توليد التقرير — حاول مجدداً، أو استخدم وضع «نسخ ولصق يدوي».",
+          : isReportAllowanceUsed(err)
+            ? REPORT_ALLOWANCE_USED
+            : "تعذّر توليد التقرير — حاول مجدداً، أو استخدم وضع «نسخ ولصق يدوي».",
       );
     } finally {
       setGenerating(false);

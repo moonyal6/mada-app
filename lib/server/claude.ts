@@ -17,6 +17,8 @@ export async function claudeText(opts: {
   system: string;
   user: string;
   maxTokens?: number;
+  /** Hard deadline for the whole call, retries included (#144, D9). */
+  timeoutMs?: number;
 }): Promise<ClaudeResult> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return { ok: false, error: "not_configured" };
@@ -38,7 +40,7 @@ export async function claudeText(opts: {
         output_config: { effort: "low" },
         fallbacks: "default",
       } as Record<string, unknown>),
-    });
+    }, opts.timeoutMs === undefined ? undefined : { signal: AbortSignal.timeout(opts.timeoutMs) });
 
     if (message.stop_reason === "refusal") return { ok: false, error: "refusal" };
 

@@ -8,11 +8,14 @@ import {
   NO_INVOICES,
   NO_PLAN,
   NO_SEAT_PRICE,
+  REPORTS_LABEL,
+  REPORTS_TITLE,
   STATUS_LABEL,
   cardText,
   halalasText,
   invoicePath,
   nextChargeText,
+  reportsUsedText,
   riyadhDateText,
   scheduledText,
   seatsOverText,
@@ -83,6 +86,14 @@ export function SubscriptionView({
           {toAr(view.seatsUsed)}
         </Row>
       </div>
+      {view.reports ? (
+        <div className="card">
+          <h3>{REPORTS_TITLE}</h3>
+          <Row label={REPORTS_LABEL} k="reports">
+            {reportsUsedText(view.reports.used, view.reports.allowed)}
+          </Row>
+        </div>
+      ) : null}
       <div className="card">
         <h3>الدفعة القادمة</h3>
         <p data-billing="next-charge" style={{ margin: 0 }}>

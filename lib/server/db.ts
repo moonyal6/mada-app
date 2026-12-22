@@ -1690,6 +1690,17 @@ FROM subscription_invoices WHERE clinic_id = $1 ORDER BY number DESC`,
         [clinicId],
       )
     ).rows[0];
+    const rep = (await db.query("SELECT public.report_allowance_state($1) AS r", [clinicId])).rows[0]?.r as
+      | Record<string, unknown>
+      | undefined;
+    if (!rep || typeof rep.limited !== "boolean") throw new Error("report_allowance_state returned an unexpected result");
+    let reports: { used: number; allowed: number } | null = null;
+    if (rep.limited) {
+      if (typeof rep.used !== "number" || typeof rep.allowed !== "number") {
+        throw new Error("report_allowance_state returned an unexpected result");
+      }
+      reports = { used: rep.used, allowed: rep.allowed };
+    }
     return {
       status: sub.status as SubscriptionStatus,
       planName: (sub.plan_name as string | null) ?? null,
@@ -1713,6 +1724,7 @@ FROM subscription_invoices WHERE clinic_id = $1 ORDER BY number DESC`,
             expYear: Number(card.exp_year),
           }
         : null,
+      reports,
     };
   });
 }
@@ -1906,6 +1918,38 @@ async function callCheckoutFn(db: Pick<ClientBase, "query">, fn: string, args: u
     const code = (e as { code?: unknown }).code;
     throw new Error(`${fn} failed: ${typeof code === "string" ? code : "unknown"}`);
   }
+}
+
+export type ReportReserve = { answer: "unlimited" } | { answer: "reserved"; id: number } | { answer: "used_up" };
+
+/**
+ * Takes one report slot for the clinic (#144): READ COMMITTED, the lock lives
+ * inside report_reserve. An unexpected answer throws.
+ */
+export async function reserveReport(clinicId: string, kind: "session_report"): Promise<ReportReserve> {
+  return inClinic(clinicId, async (db) => {
+    const raw = await callCheckoutFn(db, "report_reserve", [clinicId, kind]);
+    const v = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    if (v.answer === "unlimited") return { answer: "unlimited" };
+    if (v.answer === "used_up") return { answer: "used_up" };
+    if (v.answer === "reserved" && typeof v.id === "number" && Number.isSafeInteger(v.id) && v.id > 0) {
+      return { answer: "reserved", id: v.id };
+    }
+    throw new Error("report_reserve returned an unexpected result");
+  });
+}
+
+/** Counts or releases a reserved report slot (#144). An unexpected answer throws. */
+export async function settleReport(
+  clinicId: string,
+  id: number,
+  outcome: "counted" | "released",
+): Promise<"settled" | "already" | "unknown"> {
+  return inClinic(clinicId, async (db) => {
+    const r = await callCheckoutFn(db, "report_settle", [clinicId, id, outcome]);
+    if (r === "settled" || r === "already" || r === "unknown") return r;
+    throw new Error("report_settle returned an unexpected result");
+  });
 }
 
 export type CheckoutStart =
