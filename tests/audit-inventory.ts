@@ -46,6 +46,12 @@ import ts from "typescript";
 // exactly four problems: rule a (stale handler), rule b (stale file) and rule d
 // (stale db export) twice. AI2 stays green.
 //
+// #144 (PR 144b-0, tests only): OTHER_EXPORTS gains `reserveReport` and
+// `settleReport`, the db.ts calls that reserve and settle a report-allowance
+// slot (the ledger holds no patient data). No route is added. AI1 is red on
+// main by design, until 144b merges, with exactly two problems: rule d (stale
+// db export) for each of the two. AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -217,6 +223,9 @@ export const OTHER_EXPORTS = [
   "cancellationState",
   "cancelSubscription",
   "undoCancellation",
+  // #144 (PR 144b-0): red on main until 144b merges, by design.
+  "reserveReport",
+  "settleReport",
 ];
 
 /** The inventory: 52 handlers in 44 route files, and the 20 other files under app/. #142 (PR 142c-0): was 50 in 42. */
