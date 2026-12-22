@@ -1155,13 +1155,14 @@ describe("renewals and webhooks (#139, 139a)", () => {
           { id: "rf", status: "cancelled" },
           { id: "rg", status: "comped", end: null },
           { id: "rh", status: "active", plan: "ent", seats: 2, override: ENTERPRISE_OVERRIDE },
+          { id: "rk", status: "active", plan: "v2", seats: 2, override: ENTERPRISE_OVERRIDE }, // #143 (PR 143b-0): the override × seats check moves here from rh.
           { id: "ri", status: "active", plan: "v1", seats: 4 },
           active("rj"),
           { id: "rq", status: "active", plan: "v2", seats: 2, start: at("2025-12-30T21:00:00Z"), end: at("2026-01-30T21:00:00Z") },
         ];
         const world = await worldDb(defer, "t3w", seeds);
 
-        expect(await dueR(world), "renewal_due: one text[] in COLLATE C order").toEqual(["ra", "rc", "rh", "ri", "rj", "rq"]);
+        expect(await dueR(world), "renewal_due: one text[] in COLLATE C order").toEqual(["ra", "rc", "ri", "rj", "rk", "rq"]); // #143 (PR 143b-0): rh is enterprise, so 0032 no longer lists it; red on main until 143b merges, by design.
 
         // ra: the charge answer and what the database then holds.
         const subBefore = await subRow(world, "ra");
@@ -1220,12 +1221,13 @@ describe("renewals and webhooks (#139, 139a)", () => {
         expect(await subRow(world, "ra"), "ra: the subscription row is unchanged").toEqual(subBefore);
         expect((await eventsOf(world, "ra")).length, "ra: no new subscription event").toBe(eventsBefore);
 
-        // rh uses its override, ri the retired v1 price.
-        const h = await charged(world, "rh");
-        expect({ amount: h.amount_halalas, description: h.description, token: h.token }, "rh: override × seats").toEqual({
+        // rk (a clinic v2 clinic with an override, not enterprise; #143 (PR 143b-0): moved here
+        // from rh) uses its override, ri the retired v1 price.
+        const h = await charged(world, "rk");
+        expect({ amount: h.amount_halalas, description: h.description, token: h.token }, "rk: override × seats").toEqual({
           amount: ENTERPRISE_OVERRIDE * 2,
-          description: DESC_PREFIX + ENTERPRISE_NAME_AR,
-          token: "tok_test_rh",
+          description: DESC_PREFIX + CLINIC_NAME_AR,
+          token: "tok_test_rk",
         });
         const i = await charged(world, "ri");
         expect({ amount: i.amount_halalas, description: i.description }, "ri: the retired v1 price × seats").toEqual({
@@ -1233,8 +1235,8 @@ describe("renewals and webhooks (#139, 139a)", () => {
           description: DESC_PREFIX + CLINIC_NAME_AR,
         });
 
-        // Not due: nothing is written.
-        for (const id of ["rb", "rd", "re", "rf", "rg"]) {
+        // Not due: nothing is written. #143 (PR 143b-0): rh, an enterprise clinic, is one of them.
+        for (const id of ["rb", "rd", "re", "rf", "rg", "rh"]) {
           const before = await snapshot(world);
           expect(await beginR(world, id), `${id}: not due`).toEqual({ result: "not_due" });
           expect(changedTables(before, await snapshot(world)), `${id}: nothing changes`).toEqual({});

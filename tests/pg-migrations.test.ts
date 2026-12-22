@@ -192,6 +192,11 @@ import {
 // column of `subscription_events`. PRIMARY_KEYS gains two, FOREIGN_KEYS the
 // seven of D2, UNIQUE one, and the ledger gains 0031 ("thirty-one"). INDEXES
 // are unchanged. Red on main until 143a merges, by design.
+//
+// For #143 (PR 143b-0, tests only) the ledger gains 0032
+// ("thirty-two"): 0032_enterprise_no_card.sql replaces three functions
+// (renewal_due, renewal_begin and checkout_begin) and adds no table, column
+// or key. Red on main until 143b merges, by design.
 
 /** A column: its type as `format_type` prints it, NOT NULL, and the value its default produces. */
 type Col = { type: string; notNull: boolean; default?: string | number; identity?: true };
@@ -814,7 +819,7 @@ const UNIQUE = [
   "subscription_bank_transfers(invoice_number)",
 ].sort();
 
-/** The thirty-one migrations, in the order the runner applies them. */
+/** The thirty-two migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -862,6 +867,8 @@ const LEDGER = [
   "0030_charge_attempt_method.sql",
   // #143 (PR 143a-0): red on main until 143a merges, by design.
   "0031_bank_transfers.sql",
+  // #143 (PR 143b-0): red on main until 143b merges, by design.
+  "0032_enterprise_no_card.sql",
 ];
 
 /**
@@ -1101,7 +1108,7 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly thirty-one migrations, 0001_init.sql,
+        // choice, but it holds exactly thirty-two migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
@@ -1118,7 +1125,8 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         // 0027_plan_changes.sql #141 (PR 141a-0) and 0028_plan_change_payment.sql
         // #141 (PR 141b-0) and 0029_cancellations.sql #142 (PR 142a-0) and
         // 0030_charge_attempt_method.sql #199 (PR 199-0) and
-        // 0031_bank_transfers.sql #143 (PR 143a-0), one row each.
+        // 0031_bank_transfers.sql #143 (PR 143a-0) and
+        // 0032_enterprise_no_card.sql #143 (PR 143b-0), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),
