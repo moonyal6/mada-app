@@ -11,6 +11,8 @@
 //   node scripts/founder.mjs --clinic-id <id> --reason <text> --by <name> [--seats <n>] [--comped [--comp-end <YYYY-MM-DD>]] [--price-override-halalas <n|none>]
 //   node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <n> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>
 //   node scripts/founder.mjs --retire-plan <code> --plan-version <n>
+//   node scripts/founder.mjs --issue-enterprise-invoice --clinic-id <id> --seats <n> --price-per-seat-halalas <n> --by <name>
+//   node scripts/founder.mjs --record-bank-transfer --clinic-id <id> --invoice <n> --amount-halalas <n> --received-on <YYYY-MM-DD> --bank-reference <text> --by <name>
 //
 // The connection is the DATABASE_OWNER_URL variable of the process
 // environment and nothing else. No env file is loaded, there is no fallback
@@ -20,7 +22,9 @@
 //
 // Exit 0: committed. stdout is one line of JSON; stderr has the target line
 //         (and, in the plan-version mode, the price in SAR before it; in the
-//         subscription mode, a numeric price override in SAR before it).
+//         subscription mode, a numeric price override in SAR before it; in the
+//         two bank-transfer modes, the price per seat or the amount in SAR
+//         before it). The two bank-transfer modes print one JSON line too.
 // Exit 1: the database could not be reached, refused, or failed. The last
 //         stderr line says why and ends "Nothing was written." The exception
 //         is a failed COMMIT: then the outcome is not known, and it says so.
@@ -40,10 +44,11 @@
 //    wording written here.
 //  - No message repeats an argument, apart from the clinic id that wasn't
 //    found, the plan code and version that weren't found, the plan code in
-//    the tier and dashboard messages, and the SAR line, which repeats the
-//    price and the code by design so the person sees what they typed in SAR
-//    before anything is written. That is why the argument parser's own
-//    messages aren't printed.
+//    the tier and dashboard messages, the invoice number (digits only) in the
+//    bank-transfer messages, and the SAR line, which repeats the price, the
+//    code, the amount and, in the issue mode, the seats count by design so
+//    the person sees what they typed in SAR before anything is written. That
+//    is why the argument parser's own messages aren't printed.
 //  - The command creates no table, runs no migration, grants nothing and
 //    sets no clinic context: the owner role is not subject to the policies.
 //  - The subscription mode changes one row of subscriptions, in one
@@ -71,6 +76,13 @@
 //    the bound parameter: never a number, never a float, never in SQL text.
 //  - The retire mode sets one version's active flag to false and nothing
 //    else. A version already retired exits 0 and is not written.
+//  - The two bank-transfer modes call bank_invoice_issue / bank_transfer_record
+//    (0031) in one transaction and write nothing else. Every option is
+//    required, given once, and no other option is allowed. The function's
+//    answer is turned into one refusal line, or into the success JSON built
+//    from rows read back in the same transaction. If COMMIT throws, the outcome
+//    is not known and the line says so; if COMMIT resolves as anything but
+//    COMMIT (an aborted transaction), nothing was written.
 
 import { randomUUID } from "node:crypto";
 import process from "node:process";
@@ -85,7 +97,9 @@ const USAGE = [
   "       node scripts/founder.mjs --clinic-id <id> --reason <text> --by <name> [--seats <n>] [--comped [--comp-end <YYYY-MM-DD>]] [--price-override-halalas <n|none>]",
   "       node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <n> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>",
   "       node scripts/founder.mjs --retire-plan <code> --plan-version <n>",
-  "       Each option once, and at least one of --phone and --email. The subscription form needs at least one of --seats, --comped and --price-override-halalas.",
+  "       node scripts/founder.mjs --issue-enterprise-invoice --clinic-id <id> --seats <n> --price-per-seat-halalas <n> --by <name>",
+  "       node scripts/founder.mjs --record-bank-transfer --clinic-id <id> --invoice <n> --amount-halalas <n> --received-on <YYYY-MM-DD> --bank-reference <text> --by <name>",
+  "       Each option once, and at least one of --phone and --email. The subscription form needs at least one of --seats, --comped and --price-override-halalas. The bank-transfer modes take every option, once.",
 ].join("\n");
 
 /** `multiple`, so an option given twice is seen and refused, instead of the last one winning. */
@@ -113,6 +127,13 @@ const OPTIONS = /** @type {const} */ ({
   public: { type: "string", multiple: true },
   "retire-plan": { type: "string", multiple: true },
   "plan-version": { type: "string", multiple: true },
+  "issue-enterprise-invoice": { type: "boolean", multiple: true },
+  "record-bank-transfer": { type: "boolean", multiple: true },
+  "price-per-seat-halalas": { type: "string", multiple: true },
+  invoice: { type: "string", multiple: true },
+  "amount-halalas": { type: "string", multiple: true },
+  "received-on": { type: "string", multiple: true },
+  "bank-reference": { type: "string", multiple: true },
 });
 
 /** E.164, exactly as typed: no trimming, no digit conversion, no country-code guessing. */
@@ -142,6 +163,29 @@ const NOTHING = "Nothing was written.";
  *   phone: string | null,
  *   email: string | null,
  * }} Input
+ */
+
+/**
+ * What to issue in the issue mode, validated. Numbers stay digit strings.
+ * @typedef {{ clinicId: string, seats: string, price: string, by: string }} IssueInput
+ */
+
+/**
+ * What to record in the record mode, validated. Numbers stay digit strings;
+ * `reference` and `by` are the cleaned values.
+ * @typedef {{
+ *   clinicId: string,
+ *   invoice: string,
+ *   amount: string,
+ *   receivedOn: string,
+ *   reference: string,
+ *   by: string,
+ * }} RecordInput
+ */
+
+/**
+ * What a committed bank-transfer run wrote: the success JSON.
+ * @typedef {Record<string, unknown>} BankWritten
  */
 
 /**
@@ -240,7 +284,7 @@ const NOTHING = "Nothing was written.";
 /**
  * How a run that got past its checks ended. `last` is the last stderr line,
  * without its `founder: ` prefix.
- * @typedef {{ exit: 0, written: Written | SubscriptionWritten | PlanWritten | RetireWritten } | { exit: 1, last: string }} Outcome
+ * @typedef {{ exit: 0, written: Written | SubscriptionWritten | PlanWritten | RetireWritten | BankWritten } | { exit: 1, last: string }} Outcome
  */
 
 /** An id in the shape of `uid()` in lib/server/db.ts: the prefix and 12 hex digits. @param {string} prefix */
@@ -584,14 +628,105 @@ function readPlan(values) {
   };
 }
 
+const ISSUE_FLAG = "issue-enterprise-invoice";
+const RECORD_FLAG = "record-bank-transfer";
+/** The options of the issue mode, in the order a missing one is reported. */
+const ISSUE_ALLOWED = /** @type {const} */ ([ISSUE_FLAG, "clinic-id", "seats", "price-per-seat-halalas", "by"]);
+/** The options of the record mode, in the order a missing one is reported. */
+const RECORD_ALLOWED = /** @type {const} */ ([
+  RECORD_FLAG,
+  "clinic-id",
+  "invoice",
+  "amount-halalas",
+  "received-on",
+  "bank-reference",
+  "by",
+]);
+/** The options only the bank-transfer modes have. */
+const BANK_ONLY_OPTIONS = /** @type {const} */ ([
+  "price-per-seat-halalas",
+  "invoice",
+  "amount-halalas",
+  "received-on",
+  "bank-reference",
+]);
+
+/**
+ * The bank-transfer modes' checks, after the given-twice check. Every option
+ * is required and no other is allowed. Every problem starts with the option it
+ * is about. Nothing here touches the database.
+ * @param {ReturnType<typeof parse>} values
+ * @param {"issue" | "record"} mode
+ * @returns {{ issue: IssueInput } | { record: RecordInput } | { problem: string }}
+ */
+function readBank(values, mode) {
+  const flag = mode === "issue" ? ISSUE_FLAG : RECORD_FLAG;
+  /** @type {readonly string[]} */
+  const allowed = mode === "issue" ? ISSUE_ALLOWED : RECORD_ALLOWED;
+  for (const name of Object.keys(values)) {
+    if (values[/** @type {keyof typeof values} */ (name)] !== undefined && !allowed.includes(name)) {
+      return { problem: `--${name} is not an option of --${flag}.` };
+    }
+  }
+  for (const name of allowed) {
+    if (values[/** @type {keyof typeof values} */ (name)] === undefined) {
+      return { problem: `--${name} is required with --${flag}.` };
+    }
+  }
+  /** @param {string} name */
+  const typed = (name) => /** @type {string} */ (values[/** @type {"by"} */ (name)]?.[0]);
+  const clinicId = typed("clinic-id");
+  if (clinicId === "") return { problem: CLINIC_ID_EMPTY };
+  /**
+   * @param {string} name
+   * @param {RegExp} rule
+   * @param {string} what
+   */
+  const digitsProblem = (name, rule, what) => (rule.test(typed(name)) ? null : { problem: `--${name} ${what}` });
+  const ASCII = "in ASCII digits with no sign, point, spaces or leading zeros.";
+  if (mode === "issue") {
+    const bad =
+      digitsProblem("seats", PLAN_SEATS, `must be a whole number from 1 to 9999, ${ASCII}`) ??
+      digitsProblem(
+        "price-per-seat-halalas",
+        PLAN_AMOUNT,
+        `must be a whole number of halalas (1 SAR = 100 halalas), 1 to 9 digits, ${ASCII}`,
+      );
+    if (bad !== null) return bad;
+    const by = storedName(typed("by"));
+    if (by === null) return { problem: `--by ${NAME_RULE}` };
+    return { issue: { clinicId, seats: typed("seats"), price: typed("price-per-seat-halalas"), by } };
+  }
+  const bad =
+    digitsProblem("invoice", PLAN_AMOUNT, `must be an invoice number of 1 to 9 digits, ${ASCII}`) ??
+    digitsProblem(
+      "amount-halalas",
+      PLAN_AMOUNT,
+      `must be a whole number of halalas (1 SAR = 100 halalas), 1 to 9 digits, ${ASCII}`,
+    );
+  if (bad !== null) return bad;
+  const receivedOn = compEndOf(typed("received-on"));
+  if (receivedOn === null) {
+    return { problem: "--received-on must be a real date written YYYY-MM-DD, from the year 2000 on, in ASCII digits." };
+  }
+  const reference = storedName(typed("bank-reference"));
+  if (reference === null) return { problem: `--bank-reference ${NAME_RULE}` };
+  const by = storedName(typed("by"));
+  if (by === null) return { problem: `--by ${NAME_RULE}` };
+  return {
+    record: { clinicId, invoice: typed("invoice"), amount: typed("amount-halalas"), receivedOn, reference, by },
+  };
+}
+
 /**
  * Reads and validates the arguments. Nothing here touches the database.
- * `--retire-plan` or `--plan-version` selects the retire mode, then any
+ * `--issue-enterprise-invoice` or `--record-bank-transfer` selects a
+ * bank-transfer mode; `--retire-plan` or `--plan-version` selects the retire mode, then any
  * plan-version option selects that mode; `--seat-limit` is refused with a
  * pointer (#130); any subscription option selects the subscription mode;
  * otherwise the clinic-and-owner checks run.
  * @param {string[]} args
- * @returns {{ input: Input } | { subscription: SubscriptionInput } | { plan: PlanInput } | { retire: RetireInput } | { problem: string }}
+ * @returns {{ input: Input } | { subscription: SubscriptionInput } | { plan: PlanInput } | { retire: RetireInput } | { issue: IssueInput } | { record: RecordInput } | { problem: string }}
  */
 function readArguments(args) {
   /** @type {ReturnType<typeof parse>} */
@@ -604,6 +739,21 @@ function readArguments(args) {
   }
   for (const [name, given] of Object.entries(values)) {
     if (given.length > 1) return { problem: `--${name} was given more than once.` };
+  }
+  const issuing = values[ISSUE_FLAG] !== undefined;
+  const recording = values[RECORD_FLAG] !== undefined;
+  if (issuing && recording) {
+    return {
+      problem: `--${ISSUE_FLAG} and --${RECORD_FLAG} can't be combined: give one.`,
+    };
+  }
+  if (issuing || recording) return readBank(values, issuing ? "issue" : "record");
+  // Without a flag these options would be accepted and ignored by the older
+  // modes, where they used to be "unknown option".
+  for (const name of BANK_ONLY_OPTIONS) {
+    if (values[name] !== undefined) {
+      return { problem: `--${name} belongs to --${ISSUE_FLAG} or --${RECORD_FLAG}: give one of them.` };
+    }
   }
   if (PLAN_RETIRE_OPTIONS.some((name) => values[name] !== undefined)) return readRetire(values);
   if (PLAN_CREATE_OPTIONS.some((name) => values[name] !== undefined)) return readPlan(values);
@@ -725,6 +875,15 @@ function explain(err) {
   }
   if (code === "42501") {
     return "permission denied (42501): DATABASE_OWNER_URL must connect as the role that owns the tables, not as the app role.";
+  }
+  if (code === "42883") {
+    return "a function is missing (42883): this database is not migrated to 0031_bank_transfers.sql. The server migrates it on its first request.";
+  }
+  if (code === "23505" && constraint === "subscription_invoice_attempts_method_reference_key") {
+    return "that bank reference is already recorded on a payment.";
+  }
+  if (code === "23505" && constraint === "subscription_bank_transfers_invoice_number_key") {
+    return "that invoice is already paid.";
   }
   if (code !== null) return `database error ${code}, before COMMIT was sent.`;
   return "the connection was lost, or the run failed, before COMMIT was sent (no error code).";
@@ -1077,6 +1236,262 @@ async function writeRetire(client, input) {
   }
 }
 
+/**
+ * A number or a status the database answered, for a message: only digits, or
+ * lower-case letters and underscores, are ever printed.
+ * @param {unknown} value
+ * @param {RegExp} shape
+ */
+const shown = (value, shape) => (shape.test(String(value)) ? String(value) : "unknown");
+const DIGITS = /^[0-9]+$/;
+const STATUS = /^[a-z_]+$/;
+
+/**
+ * The refusal line for a function's answer other than the one that writes.
+ * Every line ends with "Nothing was written."
+ * @param {Record<string, any>} r the function's jsonb answer
+ * @param {string} clinicId
+ * @param {string | null} invoice the invoice number, digits, in the record mode
+ * @returns {Outcome}
+ */
+function refusalOf(r, clinicId, invoice) {
+  const status = shown(r.status, STATUS);
+  /** @param {string} text @returns {Outcome} */
+  const say = (text) => ({ exit: 1, last: `${text} ${NOTHING}` });
+  switch (r.result) {
+    case "unknown_clinic":
+      return noClinic(clinicId);
+    case "not_allowed":
+      return say(
+        `a subscription in status ${status} can't be given an enterprise invoice: ` +
+          "only a trialing, comped or read-only clinic, or an active or past-due enterprise one.",
+      );
+    case "no_plan":
+      return say("there is no active enterprise plan version: create one first (--plan-code enterprise).");
+    case "seats_out_of_range":
+      return say(
+        `--seats must be from ${shown(r.min, DIGITS)} to ${shown(r.max, DIGITS)} for the active enterprise plan.`,
+      );
+    case "payment_in_progress":
+      return say(
+        "a card payment is in progress for this clinic (started within the last 15 minutes): wait for it to finish.",
+      );
+    case "unknown_invoice":
+      return say(`no enterprise invoice ${invoice} for this clinic.`);
+    case "already_paid":
+      return say(`invoice ${invoice} is already paid.`);
+    case "void":
+      return say(`invoice ${invoice} is void: issue a new one.`);
+    case "amount_mismatch":
+      return say(
+        `--amount-halalas must equal the invoice total, ${shown(r.total_halalas, DIGITS)} halalas: partial payments are not recorded.`,
+      );
+    case "reference_used":
+      return say("that bank reference is already recorded on a payment.");
+    case "received_in_future":
+      return say("--received-on is later than today in Asia/Riyadh.");
+    case "expired":
+      return say("the invoice's period has ended: issue a new invoice.");
+    case "not_applicable":
+      return say(
+        `the subscription (status ${status}) has moved on since the invoice was issued: issue a new invoice.`,
+      );
+    case "plan_retired":
+      return say("the plan version on the invoice is retired: issue a new invoice on the active version.");
+    default:
+      return say("the database answered an unexpected result. (no change was committed)");
+  }
+}
+
+/**
+ * Sends COMMIT. The caller has set `commitSent` first. A COMMIT on an aborted
+ * transaction resolves as ROLLBACK instead of throwing; that is a refusal.
+ * @param {pg.Client} client
+ * @returns {Promise<Outcome | null>} null when committed
+ */
+async function commitBank(client) {
+  const done = await client.query("COMMIT");
+  if (done.command !== "COMMIT") return { exit: 1, last: `the transaction was rolled back. ${NOTHING}` };
+  return null;
+}
+
+/**
+ * The end of a bank-transfer run that threw.
+ * @param {pg.Client} client
+ * @param {unknown} e
+ * @param {boolean} commitSent
+ * @param {"invoice" | "transfer"} what
+ * @returns {Promise<Outcome>}
+ */
+async function bankFailure(client, e, commitSent, what) {
+  if (commitSent) {
+    // As in write(): the server may have committed before the failure reached us.
+    const look =
+      what === "invoice"
+        ? "subscription_invoices and subscription_bank_invoices"
+        : "subscription_invoices, subscription_bank_invoices, subscription_invoice_attempts, subscription_bank_transfers " +
+          "and the clinic's last subscription_events row";
+    return {
+      exit: 1,
+      last:
+        `COMMIT failed (${codeOf(e) ?? "no error code"}). It is not known whether the ${what} was written. ` +
+        `Look at ${look}, as the owner, before running this again (README, Creating a clinic and its owner).`,
+    };
+  }
+  await client.query("ROLLBACK").catch(() => {});
+  return { exit: 1, last: `${explain(e)} ${NOTHING}` };
+}
+
+/**
+ * The issue mode: connects, prints the target line, and calls
+ * bank_invoice_issue in one transaction. It is the first statement after
+ * BEGIN, so the app role is refused there (42501). Never throws: every way it
+ * can end is an Outcome.
+ * @param {pg.Client} client
+ * @param {IssueInput} input
+ * @returns {Promise<Outcome>}
+ */
+async function writeIssue(client, input) {
+  const failed = await connect(client);
+  if (failed !== null) return failed;
+
+  let commitSent = false;
+  try {
+    await client.query("BEGIN");
+    const called = await client.query("SELECT public.bank_invoice_issue($1, $2, $3, $4) AS r", [
+      input.clinicId,
+      input.seats,
+      input.price,
+      input.by,
+    ]);
+    const r = called.rows[0].r;
+    if (r.result !== "issued") {
+      await client.query("ROLLBACK").catch(() => {});
+      return refusalOf(r, input.clinicId, null);
+    }
+    const invoice = (
+      await client.query(
+        "SELECT number, status, period_start, period_end, total_halalas FROM subscription_invoices WHERE number = $1 AND clinic_id = $2",
+        [r.invoice_number, input.clinicId],
+      )
+    ).rows[0];
+    const bank = (
+      await client.query("SELECT plan_code, plan_version, kind, seats FROM subscription_bank_invoices WHERE invoice_number = $1", [
+        r.invoice_number,
+      ])
+    ).rows[0];
+    const clinic = (await client.query("SELECT id, name FROM clinics WHERE id = $1", [input.clinicId])).rows[0];
+
+    commitSent = true;
+    const refused = await commitBank(client);
+    if (refused !== null) return refused;
+    return {
+      exit: 0,
+      written: {
+        clinic: { id: clinic.id, name: clinic.name },
+        invoice: {
+          number: invoice.number,
+          kind: bank.kind,
+          status: "open",
+          periodStart: invoice.period_start.toISOString(),
+          periodEnd: invoice.period_end.toISOString(),
+          seats: bank.seats,
+          unitPriceHalalas: r.unit_halalas,
+          unitPriceSar: sarOf(String(r.unit_halalas)),
+          totalHalalas: invoice.total_halalas,
+          totalSar: sarOf(String(invoice.total_halalas)),
+        },
+        plan: { code: bank.plan_code, version: bank.plan_version },
+        voided: r.voided,
+        issuedBy: input.by,
+      },
+    };
+  } catch (e) {
+    return bankFailure(client, e, commitSent, "invoice");
+  }
+}
+
+/**
+ * The record mode: connects, prints the target line, and calls
+ * bank_transfer_record in one transaction. The subscription is read first,
+ * FOR NO KEY UPDATE (the lock order of the function, and the app role is
+ * refused there), but a missing row does not end the run: on a database not
+ * migrated to 0031 the call itself must say so. Never throws: every way it can
+ * end is an Outcome.
+ * @param {pg.Client} client
+ * @param {RecordInput} input
+ * @returns {Promise<Outcome>}
+ */
+async function writeRecord(client, input) {
+  const failed = await connect(client);
+  if (failed !== null) return failed;
+
+  let commitSent = false;
+  try {
+    await client.query("BEGIN");
+    const old = (
+      await client.query(
+        "SELECT s.*, c.name FROM subscriptions s JOIN clinics c ON c.id = s.clinic_id WHERE s.clinic_id = $1 FOR NO KEY UPDATE OF s",
+        [input.clinicId],
+      )
+    ).rows[0];
+    const called = await client.query("SELECT public.bank_transfer_record($1, $2, $3, $4, $5::date, $6) AS r", [
+      input.clinicId,
+      input.invoice,
+      input.amount,
+      input.reference,
+      input.receivedOn,
+      input.by,
+    ]);
+    const r = called.rows[0].r;
+    if (r.result !== "recorded" || old === undefined) {
+      await client.query("ROLLBACK").catch(() => {});
+      if (r.result === "recorded") {
+        return { exit: 1, last: `the database answered an unexpected result. (no change was committed) ${NOTHING}` };
+      }
+      return refusalOf(r, input.clinicId, input.invoice);
+    }
+    const paid = (
+      await client.query(
+        "SELECT a.id, a.reference, a.amount_halalas, t.received_on::text AS received_on, t.recorded_by, i.status, i.paid_at, i.total_halalas " +
+          "FROM subscription_invoice_attempts a JOIN subscription_bank_transfers t ON t.attempt_id = a.id " +
+          "JOIN subscription_invoices i ON i.number = a.invoice_number WHERE a.id = $1",
+        [r.attempt_id],
+      )
+    ).rows[0];
+    const next = (await client.query("SELECT * FROM subscriptions WHERE clinic_id = $1", [input.clinicId])).rows[0];
+
+    commitSent = true;
+    const refused = await commitBank(client);
+    if (refused !== null) return refused;
+    return {
+      exit: 0,
+      written: {
+        clinic: { id: old.clinic_id, name: old.name },
+        invoice: {
+          number: r.invoice_number,
+          status: "paid",
+          paidAt: paid.paid_at.toISOString(),
+          totalHalalas: paid.total_halalas,
+          totalSar: sarOf(String(paid.total_halalas)),
+        },
+        payment: {
+          attemptId: Number(paid.id),
+          method: "bank_transfer",
+          reference: paid.reference,
+          amountHalalas: paid.amount_halalas,
+          amountSar: sarOf(String(paid.amount_halalas)),
+          receivedOn: paid.received_on,
+          recordedBy: paid.recorded_by,
+        },
+        subscription: { old: subscriptionJson(old), new: subscriptionJson(next) },
+      },
+    };
+  } catch (e) {
+    return bankFailure(client, e, commitSent, "transfer");
+  }
+}
+
 /** @returns {Promise<number>} the exit code */
 async function main() {
   // Everything is checked before any connection is opened.
@@ -1103,6 +1518,17 @@ async function main() {
     stderr.write(`founder: price per seat override: ${sarOf(halalas)} SAR per month (${halalas} halalas).\n`);
   }
 
+  // The bank-transfer modes show the amount in SAR, after their checks and
+  // before the target line that connect() prints.
+  if ("issue" in read) {
+    stderr.write(
+      `founder: price per seat: ${sarOf(read.issue.price)} SAR per month (${read.issue.price} halalas), for ${read.issue.seats} seats.\n`,
+    );
+  }
+  if ("record" in read) {
+    stderr.write(`founder: amount: ${sarOf(read.record.amount)} SAR (${read.record.amount} halalas).\n`);
+  }
+
   // pg emits "error" on the client when its connection drops. With no
   // listener Node would throw that error and print it whole. Every failure
   // is reported by the call that was waiting on it instead.
@@ -1115,7 +1541,11 @@ async function main() {
         ? await writePlan(client, read.plan)
         : "retire" in read
           ? await writeRetire(client, read.retire)
-          : await write(client, read.input);
+          : "issue" in read
+            ? await writeIssue(client, read.issue)
+            : "record" in read
+              ? await writeRecord(client, read.record)
+              : await write(client, read.input);
   // The outcome is printed before the connection is closed, so a slow close
   // can't hold it back.
   if (outcome.exit === 0) stdout.write(`${JSON.stringify(outcome.written)}\n`);

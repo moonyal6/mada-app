@@ -68,7 +68,7 @@ proxy (Caddy, nginx) in front when demoing over the LAN.
 | `WHISPER_SERVER`, `WHISPER_MODEL`, `WHISPER_PORT`, `FFMPEG_PATH` | no | Paths for the local whisper.cpp provider (defaults under `vendor/whisper-cpp/`, `ffmpeg` on PATH). |
 | `MADA_CLAUDE_MODEL` | no | Override the Claude model id. |
 | `DATABASE_URL` | yes | Postgres connection string as the app role `mada_app`. All data except audio lives here. Unset or empty → every request that needs the database fails. A superuser, a `BYPASSRLS` role or a table owner here → the server refuses to serve. Put `sslmode` in the URL if the server needs it. |
-| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, to change a clinic's subscription, and to create or retire plan versions (see "Creating a clinic and its owner" below). `scripts/subscription-job.mjs` reads only this (see "Scheduled subscription job"), with no fallback to `DATABASE_URL`. |
+| `DATABASE_OWNER_URL` | yes | The same database as the role that owns the tables. The server uses it only at startup, to migrate and seed. `scripts/founder.mjs` also reads it, to create a clinic and its owner, to change a clinic's subscription, to create or retire plan versions, and to issue Enterprise invoices and record bank transfers (see "Creating a clinic and its owner" below). `scripts/subscription-job.mjs` reads only this (see "Scheduled subscription job"), with no fallback to `DATABASE_URL`. |
 | `MADA_DATA_DIR` | no | Recordings only, under `recordings/` (default `./data`). |
 | `MADA_PAYMENTS` | no | Payment provider. Empty (default) means no provider. `fake` is the fake provider for tests and staging; the server refuses to start with it unless `RAILWAY_ENVIRONMENT_NAME` is empty or `staging`. Any other value also refuses to start. With `fake`, `POST /api/payments/simulate` (owner session) stands in for the provider's page and webhook delivery: staging only, one replica. The webhook path is `/api/payments/webhook`. `charge_outcomes` (`outcomes`: 1 to 20 of `succeed`, `decline`, `timeout`) queues the answers of the next renewal charges. |
 | `MADA_RENEWALS_SECRET` | no | At least 32 characters after trimming. Empty or shorter: `POST /api/payments/renewals` answers 404. The caller sends `Authorization: Bearer <secret>`. A cron calls it before `scripts/subscription-job.mjs` once a real provider runs (#183). The pass also deletes the saved card of each clinic whose cancellation has taken effect, so it must run before that job. |
@@ -240,7 +240,9 @@ creates a clinic with its owner account, gives an existing clinic (such as
 `c1`) an owner, or changes an existing clinic's subscription by hand: its
 seats, comped with or without an end, a price override per seat (#130, see
 "Subscription" below). Two more forms create a plan version with its price per
-seat, or retire one (see "Plans" below).
+seat, or retire one (see "Plans" below). Two further forms issue an Enterprise
+clinic's invoice and record the bank transfer that paid it (#143, see
+"Bank-transfer invoices (Enterprise)" below).
 
 ```bash
 node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]
@@ -248,6 +250,8 @@ node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phon
 node scripts/founder.mjs --clinic-id <id> --reason <text> --by <name> [--seats <n>] [--comped [--comp-end <YYYY-MM-DD>]] [--price-override-halalas <n|none>]
 node scripts/founder.mjs --plan-code <individual|clinic|enterprise> --name-ar <name> --name-en <name> --price-halalas <halalas> --min-seats <n> --max-seats <n> --report-allowance <n|unlimited> --features <list|none> --public <yes|no>
 node scripts/founder.mjs --retire-plan <code> --plan-version <n>
+node scripts/founder.mjs --issue-enterprise-invoice --clinic-id <id> --seats <n> --price-per-seat-halalas <halalas> --by <name>
+node scripts/founder.mjs --record-bank-transfer --clinic-id <id> --invoice <n> --amount-halalas <halalas> --received-on <YYYY-MM-DD> --bank-reference <text> --by <name>
 ```
 
 A new clinic starts on a 30-day trial with 3 seats and no plan. The trial ends
@@ -266,12 +270,13 @@ example `د. …`).
 
 | Exit | Meaning |
 |---|---|
-| 0 | Committed. stdout is one line of JSON with the clinic, the owner and their ids (in the subscription mode, the clinic, the subscription before and after, and the old and new seat limit). |
+| 0 | Committed. stdout is one line of JSON with the clinic, the owner and their ids (in the subscription mode, the clinic, the subscription before and after, and the old and new seat limit; in the two bank-transfer modes, the invoice, and for a recorded transfer the payment and the subscription before and after). |
 | 1 | The database could not be reached, refused, or failed. The last stderr line says why and ends `Nothing was written.` |
 | 2 | Invalid arguments, or a `DATABASE_OWNER_URL` that can't be used. No connection was opened. |
 
 One exit 1 is different: if the connection drops during `COMMIT`, the last
-line says the outcome is not known. Look before running again, as the owner:
+line says the outcome is not known. (A `COMMIT` that comes back as a rollback
+also exits 1, and then the line ends `Nothing was written.`) Look before running again, as the owner:
 `SELECT s.id, m.clinic_id, m.role FROM staff s JOIN memberships m ON m.staff_id = s.id WHERE s.phone = '<phone>' OR s.email = '<email>';`
 One row means it was written. No row means nothing was, and the command can
 be run again.
@@ -314,6 +319,54 @@ since `0019_seat_limit_follows_subscription.sql` (#130) `clinics.seat_limit`
 follows the subscription's `seats`, and the database refuses any other writer
 (55000), the owner role included. Against a database that has 0018 but not
 0019, a run that changes seats rolls back and exits 1.
+
+**Bank-transfer invoices (Enterprise).** The last two forms (`0031_bank_transfers.sql`,
+#143) are how an Enterprise clinic pays: it never pays by card. Each runs one
+database function in one transaction and writes nothing else.
+`--issue-enterprise-invoice` calls `bank_invoice_issue`; `--record-bank-transfer`
+calls `bank_transfer_record`. Every option of a form is required, each is given
+once, and no option of another form is allowed (exit 2, before anything
+connects). A bank-transfer option without one of the two flags is refused too.
+
+- `--clinic-id <id>`: not empty.
+- `--seats <n>` (issue): 1 to 9999, in ASCII digits with no sign, spaces or
+  leading zeros.
+- `--price-per-seat-halalas <halalas>` (issue), `--invoice <n>` and
+  `--amount-halalas <halalas>` (record): 1 to 9 ASCII digits, no leading zeros.
+- `--received-on <YYYY-MM-DD>` (record): a real date from the year 2000 on, not
+  later than today in Asia/Riyadh.
+- `--bank-reference <text>` and `--by <name>`: follow the rules of
+  `--owner-name`; the stored value is the cleaned one. A bank reference is
+  unique across all clinics. `--by` is recorded as the actor of the clinic's
+  `subscription_events` row.
+
+Before the target line, the issue form prints
+`founder: price per seat: <sar> SAR per month (<halalas> halalas), for <n> seats.`
+and the record form prints `founder: amount: <sar> SAR (<halalas> halalas).`
+Check it against what you meant. On exit 0 stdout is one line of JSON. Issue:
+`clinic`, `invoice` (number, kind, status, period, seats, unit price and total
+in halalas and SAR), `plan`, `voided` (the invoices it voided) and `issuedBy`.
+Record: `clinic`, `invoice` (number, status, `paidAt`, total), `payment`
+(attempt id, method, reference, amount, `receivedOn`, `recordedBy`) and
+`subscription` with `old` and `new`.
+
+Issuing voids every other open invoice of the clinic. Recording is refused
+unless the amount equals the invoice's total: a partial payment is not
+recorded. Exit 1 says why, in one line ending `Nothing was written.`: no such
+clinic, a status that can't be given an Enterprise invoice, no active
+Enterprise plan version, seats outside the plan's range, a card payment in
+progress, no such invoice for the clinic, an invoice already paid or void, a
+partial amount, a bank reference already recorded, a date in the future, an
+invoice whose period has ended, a subscription that has moved on, a retired
+plan version, the app role's URL (permission denied), or a database not
+migrated to 0031. None of them writes anything. The founder voids and
+reissues; nothing here repairs an invoice.
+
+If the connection drops during `COMMIT`, the outcome is not known. As the
+owner, look at `subscription_invoices` and `subscription_bank_invoices`; for a
+recorded transfer also `subscription_invoice_attempts`,
+`subscription_bank_transfers` and the clinic's last `subscription_events` row.
+Do not run it again before you have looked.
 
 **Seat limit.** Every clinic has a seat limit, `clinics.seat_limit`, equal to
 its subscription's `seats`. A seat is an active membership of the clinic,
