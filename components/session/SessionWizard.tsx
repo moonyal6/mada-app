@@ -249,7 +249,7 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
       // Make sure the latest edits are on the row before finalising.
       await apiSend(`/api/sessions/${session.id}`, "PATCH", draftPayload(session));
       await apiSend(`/api/sessions/${session.id}/finish`, "POST");
-      toast("حُفظت الجلسة وأُنشئت فاتورتها");
+      toast("حُفظت الجلسة");
       refreshNav();
       router.push(`/patients/${patient.id}`);
     } catch (e) {
