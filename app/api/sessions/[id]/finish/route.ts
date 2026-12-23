@@ -6,11 +6,10 @@ export const runtime = "nodejs";
 
 /**
  * Finishes a draft session. The first finish is recorded for the signed-in
- * account (#112): `finishSession` marks the session final, creates its
- * invoice and writes the audit row in one transaction. Nothing in the request
- * chooses the account, and the body is never read. If the row can't be
- * written the answer is 503: the session stays a draft and no invoice is
- * kept. A repeat finish changes nothing, needs no row and answers 200.
+ * account (#112): `finishSession` marks the session final and writes the
+ * audit row in one transaction. Nothing in the request chooses the account,
+ * and the body is never read. If the row can't be written the answer is 503:
+ * the session stays a draft. A repeat finish changes nothing, needs no row and answers 200.
  */
 export async function POST(
   _request: Request,

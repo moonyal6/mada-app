@@ -934,12 +934,11 @@ export async function setSessionConsent(
 }
 
 /**
- * Finish: marks final, creates the session invoice and records the finish for
- * `actor` (#112), atomically, in one transaction acting for the clinic. A
- * session that is already final changes nothing: no invoice and no audit row.
- * `unrecorded` when the audit row can't be written: the session stays a draft
- * and no invoice is kept. The session in the answer is read after the
- * transaction, and is null for an unknown id.
+ * Finish: marks final and records the finish for `actor` (#112), atomically,
+ * in one transaction acting for the clinic. A session that is already final
+ * changes nothing: no audit row. `unrecorded` when the audit row can't be
+ * written: the session stays a draft. The session in the answer is read after
+ * the transaction, and is null for an unknown id.
  */
 export async function finishSession(
   actor: Actor,
@@ -955,14 +954,6 @@ export async function finishSession(
       )
     ).rows;
     if (!finished) return true;
-    // Same behaviour as the prototype: an unpaid invoice per finished
-    // session. Patient and clinic come from the session row.
-    await client.query(
-      `INSERT INTO invoices(id,"patientId",date,items,total,paid,clinic_id)
-       SELECT $1::text, "patientId", $2::text, $3::text, $4::numeric, 0, clinic_id
-       FROM sessions WHERE id=$5 AND clinic_id=$6`,
-      [uid("i"), clinicToday(), JSON.stringify([{ desc: "جلسة علاج طبيعي", amount: 300 }]), 300, id, clinicId],
-    );
     // The transaction's last statement: see `recordEvent`.
     return recordEvent(client, actor, finished.patientId, "session_finished", id);
   });
