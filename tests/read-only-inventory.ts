@@ -39,7 +39,7 @@ export type ReadOnlyClass =
 /** A source tree: path from the repo root (with `/` separators) to the file's text. */
 export type Tree = Record<string, string>;
 
-/** D4's 41 handlers: `METHOD /url`, each `[param]` as `x`. */
+/** D4's handlers (43 after #262): `METHOD /url`, each `[param]` as `x`. */
 export const READ_ONLY: Record<string, ReadOnlyClass> = {
   // Refused (11).
   "POST /api/patients": "refused",
@@ -54,22 +54,13 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "POST /api/staff": "refused",
   "POST /api/staff/x/reactivate": "refused",
 
-  // Open writes (10).
+  // Open writes (4). #262 (PR 262-0): the appointments, invoices and inventory writes are gone.
   "PATCH /api/sessions/x": "open-write",
   "POST /api/sessions/x/finish": "open-write",
   "POST /api/staff/x/deactivate": "open-write",
   "POST /api/handout/x/log": "open-write",
-  "POST /api/appointments": "open-write",
-  "PATCH /api/appointments/x": "open-write",
-  "POST /api/invoices": "open-write",
-  "PATCH /api/invoices/x": "open-write",
-  "POST /api/inventory": "open-write",
-  "PATCH /api/inventory/x": "open-write",
 
-  // Reads (15).
-  "GET /api/appointments": "read",
-  "GET /api/invoices": "read",
-  "GET /api/inventory": "read",
+  // Reads (12). #262 (PR 262-0): the appointments, invoices and inventory reads are gone.
   "GET /api/patients": "read",
   "GET /api/patients/x": "read",
   "GET /api/patients/x/audit": "read",

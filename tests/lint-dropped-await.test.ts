@@ -32,7 +32,8 @@ const FLOATING = "@typescript-eslint/no-floating-promises";
 const MISUSED = "@typescript-eslint/no-misused-promises";
 
 const HANDOUT_LOG = "app/api/handout/[token]/log/route.ts";
-const APPOINTMENT = "app/api/appointments/[id]/route.ts";
+// #262 (PR 262-0): was app/api/appointments/[id]/route.ts, deleted by 262a.
+const CONSENT = "app/api/sessions/[id]/consent/route.ts";
 const QUEUE = "lib/server/transcribe/queue.ts";
 const CLINIC_LAYOUT = "app/(clinic)/layout.tsx";
 const OUT_OF_SCOPE = "components/session/SessionWizard.tsx";
@@ -88,12 +89,12 @@ describe("#34 dropped awaits fail lint", () => {
   );
 
   it(
-    "T2: a dropped await behind ! on setAppointmentStatus is a no-misused-promises error on that line",
+    "T2: a dropped await behind ! on getSession is a no-misused-promises error on that line",
     async () => {
       const { messages, line } = await mutate(
-        APPOINTMENT,
-        "if (!(await setAppointmentStatus(clinicId, id, status)))",
-        "if (!setAppointmentStatus(clinicId, id, status))",
+        CONSENT,
+        "if (!(await getSession(clinicId, id)))",
+        "if (!getSession(clinicId, id))",
       );
       expect(hitsOf(messages, MISUSED)).toContainEqual([line, 2]);
     },
@@ -151,7 +152,7 @@ describe("#34 dropped awaits fail lint", () => {
   it(
     "T6: the unmodified route, queue and clinic layout get no message from either rule",
     async () => {
-      for (const rel of [HANDOUT_LOG, APPOINTMENT, QUEUE, CLINIC_LAYOUT]) {
+      for (const rel of [HANDOUT_LOG, CONSENT, QUEUE, CLINIC_LAYOUT]) {
         const abs = path.join(ROOT, rel);
         const [result] = await eslint.lintText(readFileSync(abs, "utf8"), { filePath: abs });
         // A fatal parse error would yield no rule messages at all.

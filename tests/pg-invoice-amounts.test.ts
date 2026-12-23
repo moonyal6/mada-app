@@ -5,13 +5,9 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import {
-  SERVER_START_MS,
   createTestDb,
-  request,
-  signIn,
   testDatabaseUrl,
   withCleanup,
-  withServerOnFreshDb,
   type TestDb,
 } from "./pg/harness.mjs";
 
@@ -20,6 +16,9 @@ import {
 // approved spec (v2, issuecomment-7414107352, with the amendments of the
 // approval, issuecomment-7414278049). PR 26-0 ships them with no app code
 // and no migration, so every one is red on main by design, until 26a merges.
+// #262 (PR 262-0): the invoices routes are gone, so T1 and T2 (the route's
+// amounts) are deleted and T6 is rewritten: lib/amount.ts keeps amountFromDb
+// and parseAmount is defined nowhere. T6 is red on main until 262a merges.
 // T7 and T8 are edits to pg-migrations.test.ts and pg-clinic-schema.test.ts;
 // T9 is the baseline replay, unchanged.
 //
@@ -56,18 +55,10 @@ import {
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** One server, a few dozen requests. */
-const SERVER_TEST_MS = SERVER_START_MS + 60_000;
 /** A test with no server. */
 const NO_SERVER_MS = 120_000;
 
 const CREATED_AT = "2026-12-01T09:00:00.000Z";
-
-/** The clinic's calendar date, as the API writes it. */
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-const INVALID_AMOUNT = { status: 400, body: { error: "invalid_amount" } };
-const INVALID_BODY = { status: 400, body: { error: "invalid_body" } };
 
 /**
  * The six ASCII characters backslash, u, 0, 0, 0, 0: the JSON escape for
@@ -78,14 +69,6 @@ const JSON_NUL_ESCAPE = String.fromCharCode(92) + "u0000";
 
 type Row = Record<string, unknown>;
 type Defer = (cleanup: () => unknown) => void;
-
-/** Status and body only, so a mismatch prints both. */
-const answer = (res: { status: number; body: unknown }) => ({ status: res.status, body: res.body });
-
-async function countInvoices(db: TestDb): Promise<number> {
-  const [{ n }] = await db.query(`SELECT count(*)::int AS n FROM invoices`);
-  return n as number;
-}
 
 /* ─── SQL helpers (O10's, from pg-staff-admin.test.ts) ─────────────────── */
 
@@ -228,185 +211,6 @@ const allInvoices = (db: TestDb) => db.query(`SELECT * FROM invoices ORDER BY id
 /* ─── Tests ────────────────────────────────────────────────────────────── */
 
 describe("invoice amounts are exact decimals (#26)", () => {
-  it(
-    "T1: POST accepts valid amounts and stores them exactly at scale 2; the API still returns numbers, for the seed and a finished session too",
-    () =>
-      withServerOnFreshDb(async ({ db, server }) => {
-        // On main every POST gets 201 and every number is right, so the HTTP
-        // part passes. The SQL part is red: total::text is "150.5", "0.1" …
-        // (double precision), and the SUM is "0.30000000000000004".
-        const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
-
-        type Valid = { label: string; send: { json: number } | { raw: string }; value: number; text: string };
-        const VALID: Valid[] = [
-          { label: "150.5", send: { json: 150.5 }, value: 150.5, text: "150.50" },
-          { label: "0.1", send: { json: 0.1 }, value: 0.1, text: "0.10" },
-          { label: "0.2", send: { json: 0.2 }, value: 0.2, text: "0.20" },
-          { label: "0.07", send: { json: 0.07 }, value: 0.07, text: "0.07" },
-          { label: "1.15", send: { json: 1.15 }, value: 1.15, text: "1.15" },
-          { label: "4.35", send: { json: 4.35 }, value: 4.35, text: "4.35" },
-          { label: "9999999999.99", send: { json: 9999999999.99 }, value: 9999999999.99, text: "9999999999.99" },
-          { label: "0", send: { json: 0 }, value: 0, text: "0.00" },
-          // Raw JSON text: JSON.stringify(-0) is "0", so -0 can only be sent raw.
-          { label: "raw -0", send: { raw: "-0" }, value: 0, text: "0.00" },
-          { label: "raw 150.50", send: { raw: "150.50" }, value: 150.5, text: "150.50" },
-          { label: "raw 1e2", send: { raw: "1e2" }, value: 100, text: "100.00" },
-        ];
-
-        const ids: string[] = [];
-        for (const v of VALID) {
-          const opts =
-            "json" in v.send
-              ? { cookie, body: { patientId: "p1", amount: v.send.json } }
-              : { cookie, raw: new TextEncoder().encode(`{"patientId":"p1","amount":${v.send.raw}}`) };
-          const res = await request(server.base, "POST", "/api/invoices", opts);
-          expect(answer(res), `POST /api/invoices with amount ${v.label}`).toEqual({
-            status: 201,
-            body: {
-              invoice: {
-                id: expect.any(String),
-                patientId: "p1",
-                date: expect.stringMatching(DATE),
-                items: [{ desc: "جلسة", amount: v.value }],
-                total: v.value,
-                paid: false,
-              },
-            },
-          });
-          expect(
-            { total: typeof res.body.invoice.total, item: typeof res.body.invoice.items[0].amount },
-            `amount ${v.label}: typeof in the answer`,
-          ).toEqual({ total: "number", item: "number" });
-          ids.push(res.body.invoice.id as string);
-        }
-
-        // GET /api/invoices and GET /api/patients/p1: the same ids, totals as numbers.
-        const totalsIn = (list: { id: string; total: unknown }[]) =>
-          Object.fromEntries(list.map((i) => [i.id, { typeof: typeof i.total, total: i.total }]));
-        const wanted = Object.fromEntries(VALID.map((v, k) => [ids[k], { typeof: "number", total: v.value }]));
-
-        const all = await request(server.base, "GET", "/api/invoices", { cookie });
-        expect(all.status, `GET /api/invoices: ${JSON.stringify(all.body).slice(0, 300)}`).toBe(200);
-        const allTotals = totalsIn(all.body.invoices);
-        expect(
-          Object.fromEntries(ids.map((id) => [id, allTotals[id]])),
-          "GET /api/invoices: the posted invoices' totals",
-        ).toEqual(wanted);
-        expect(allTotals.i1, "GET /api/invoices: seed invoice i1").toEqual({ typeof: "number", total: 300 });
-
-        const p1 = await request(server.base, "GET", "/api/patients/p1", { cookie });
-        expect(p1.status, `GET /api/patients/p1: ${JSON.stringify(p1.body).slice(0, 300)}`).toBe(200);
-        const p1Totals = totalsIn(p1.body.invoices);
-        expect(
-          Object.fromEntries(ids.map((id) => [id, p1Totals[id]])),
-          "GET /api/patients/p1: the posted invoices' totals",
-        ).toEqual(wanted);
-
-        // Finishing a session writes no invoice (#260).
-        const created = await request(server.base, "POST", "/api/sessions", { cookie, body: { patientId: "p1" } });
-        expect(created.status, `POST /api/sessions: ${JSON.stringify(created.body).slice(0, 300)}`).toBe(201);
-        const sessionId = created.body.session.id as string;
-        const finished = await request(server.base, "POST", `/api/sessions/${sessionId}/finish`, { cookie });
-        expect(finished.status, `POST /finish: ${JSON.stringify(finished.body).slice(0, 300)}`).toBe(200);
-        const afterFinish = await request(server.base, "GET", "/api/invoices", { cookie });
-        expect(afterFinish.status, "GET /api/invoices after /finish").toBe(200);
-        const known = new Set(Object.keys(allTotals));
-        const fromFinish = (afterFinish.body.invoices as { id: string; total: unknown }[]).filter((i) => !known.has(i.id));
-        expect(
-          fromFinish.map((i) => ({ typeof: typeof i.total, total: i.total })),
-          "GET /api/invoices: invoices /finish created",
-        ).toEqual([]);
-
-        // SQL, as admin.
-        const rows = await db.query(`SELECT id, total::text AS total, items FROM invoices WHERE id = ANY($1)`, [ids]);
-        const byId = new Map(rows.map((r) => [r.id as string, r]));
-        expect(
-          ids.map((id) => byId.get(id)?.total),
-          "total::text of each posted invoice, in order",
-        ).toEqual(["150.50", "0.10", "0.20", "0.07", "1.15", "4.35", "9999999999.99", "0.00", "0.00", "150.50", "100.00"]);
-        expect(
-          ids.map((id) => (JSON.parse(String(byId.get(id)?.items)) as { amount: unknown }[]).map((it) => it.amount)),
-          "each posted invoice's item amounts, parsed",
-        ).toEqual(VALID.map((v) => [v.value]));
-
-        const [{ sum }] = await db.query(`SELECT SUM(total)::text AS sum FROM invoices WHERE id = ANY($1)`, [
-          [ids[1], ids[2]],
-        ]);
-        expect(sum, "SUM(total) over the 0.1 and 0.2 invoices").toBe("0.30");
-
-        const extra = await db.query(`SELECT id, total::text AS total FROM invoices WHERE id = ANY($1) ORDER BY id COLLATE "C"`, [
-          ["i1"],
-        ]);
-        expect(
-          Object.fromEntries(extra.map((r) => ["seed i1", r.total])),
-          "total::text of the seed invoice",
-        ).toEqual({ "seed i1": "300.00" });
-      }),
-    SERVER_TEST_MS,
-  );
-
-  it(
-    "T2: POST refuses invalid amounts with 400 invalid_amount and writes nothing; the amount is checked after patientId and before the patient lookup",
-    () =>
-      withServerOnFreshDb(async ({ db, server }) => {
-        // On main every amount below gets 201 and a row is written: 150.505
-        // as given, 1e400 as Infinity, and non-numbers, negatives and the
-        // absent key as 0. The unknown-patient row gets 404.
-        const { cookie } = await signIn(server.base, db, { clinicId: "c1" });
-        const before = await countInvoices(db);
-        const post = (opts: Parameters<typeof request>[3]) => request(server.base, "POST", "/api/invoices", opts);
-        const json = (amount: unknown) => post({ cookie, body: { patientId: "p1", amount } });
-        const raw = (amountText: string) =>
-          post({ cookie, raw: new TextEncoder().encode(`{"patientId":"p1","amount":${amountText}}`) });
-
-        const actual = {
-          "150.505": answer(await json(150.505)),
-          "0.001": answer(await json(0.001)),
-          "0.1 + 0.2": answer(await json(0.1 + 0.2)),
-          "1.005": answer(await json(1.005)),
-          "9999999999.995": answer(await json(9999999999.995)),
-          "10000000000": answer(await json(10000000000)),
-          "raw 1e400": answer(await raw("1e400")),
-          "-0.01": answer(await json(-0.01)),
-          "-1": answer(await json(-1)),
-          'the string "300"': answer(await json("300")),
-          'the string "150.50"': answer(await json("150.50")),
-          null: answer(await json(null)),
-          true: answer(await json(true)),
-          "{}": answer(await json({})),
-          "[300]": answer(await json([300])),
-          "the amount key absent": answer(await post({ cookie, body: { patientId: "p1" } })),
-          "order: unknown patient, amount 150.505": answer(
-            await post({ cookie, body: { patientId: "p-unknown", amount: 150.505 } }),
-          ),
-          "order: no patientId, amount 150.505": answer(await post({ cookie, body: { amount: 150.505 } })),
-        };
-        expect(actual).toEqual({
-          "150.505": INVALID_AMOUNT,
-          "0.001": INVALID_AMOUNT,
-          "0.1 + 0.2": INVALID_AMOUNT,
-          "1.005": INVALID_AMOUNT,
-          "9999999999.995": INVALID_AMOUNT,
-          "10000000000": INVALID_AMOUNT,
-          "raw 1e400": INVALID_AMOUNT,
-          "-0.01": INVALID_AMOUNT,
-          "-1": INVALID_AMOUNT,
-          'the string "300"': INVALID_AMOUNT,
-          'the string "150.50"': INVALID_AMOUNT,
-          null: INVALID_AMOUNT,
-          true: INVALID_AMOUNT,
-          "{}": INVALID_AMOUNT,
-          "[300]": INVALID_AMOUNT,
-          "the amount key absent": INVALID_AMOUNT,
-          "order: unknown patient, amount 150.505": INVALID_AMOUNT,
-          "order: no patientId, amount 150.505": INVALID_BODY,
-        });
-
-        expect(await countInvoices(db), "invoices rows, before and after").toBe(before);
-      }),
-    SERVER_TEST_MS,
-  );
-
   it(
     "T3: 0009 converts existing totals to numeric(12,2) and item amounts by the same path, leaves untouched and corrupt items byte for byte, and keeps grants, RLS and the policy",
     () =>
@@ -665,26 +469,21 @@ describe("invoice amounts are exact decimals (#26)", () => {
     NO_SERVER_MS,
   );
 
-  it("T6: amounts are parsed in one place: lib/amount.ts exports parseAmount, the route reads body.amount only through it, and toInvoice reads r.total only through amountFromDb", () => {
-    // On main lib/amount.ts is missing.
+  it("T6: invoice amounts are read in one place: lib/amount.ts still exports amountFromDb, toInvoice reads r.total only through it, and parseAmount is defined nowhere", () => {
+    // #262 (PR 262-0): the invoices routes and parseAmount are gone; the
+    // storage contract (amountFromDb) stays, because the owner's export reads
+    // the table through toInvoice. On main parseAmount is still defined.
     const read = (f: string) => readFileSync(path.join(ROOT, f), "utf8");
     const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
 
     expect(existsSync(path.join(ROOT, "lib", "amount.ts")), "lib/amount.ts exists").toBe(true);
     const amountTs = read("lib/amount.ts");
     expect(
-      /export\s+(?:async\s+)?function\s+parseAmount\b|export\s+(?:const|let|var)\s+parseAmount\b|export\s*\{[^}]*\bparseAmount\b[^}]*\}/.test(
+      /export\s+(?:async\s+)?function\s+amountFromDb\b|export\s+(?:const|let|var)\s+amountFromDb\b|export\s*\{[^}]*\bamountFromDb\b[^}]*\}/.test(
         amountTs,
       ),
-      "lib/amount.ts exports parseAmount",
+      "lib/amount.ts exports amountFromDb",
     ).toBe(true);
-
-    const route = read("app/api/invoices/route.ts");
-    const inRoute = { "body.amount": count(route, /\bbody\.amount\b/g), "parseAmount(body.amount)": count(route, /\bparseAmount\(\s*body\.amount\s*\)/g) };
-    expect(inRoute["parseAmount(body.amount)"], "app/api/invoices/route.ts: parseAmount(body.amount) calls").toBeGreaterThanOrEqual(1);
-    expect(inRoute["body.amount"], "app/api/invoices/route.ts: every body.amount is inside parseAmount(body.amount)").toBe(
-      inRoute["parseAmount(body.amount)"],
-    );
 
     const sources = (dir: string): string[] => {
       const out: string[] = [];
@@ -699,8 +498,8 @@ describe("invoice amounts are exact decimals (#26)", () => {
     expect(files.length, "source files read").toBeGreaterThan(20);
     const defines = /\bfunction\s+parseAmount\b|\b(?:const|let|var)\s+parseAmount\b/;
     expect(
-      files.filter((f) => f !== "lib/amount.ts" && defines.test(read(f))),
-      "files other than lib/amount.ts that define parseAmount",
+      files.filter((f) => defines.test(read(f))),
+      "files that define parseAmount",
     ).toEqual([]);
 
     const dbTs = read("lib/server/db.ts");

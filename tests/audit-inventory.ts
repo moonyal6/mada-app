@@ -131,12 +131,6 @@ export const PATIENT_FUNCTIONS = [
   "getPatient",
   "createPatient",
   "nextFileNo",
-  "listAppointments",
-  "createAppointment",
-  "setAppointmentStatus",
-  "listInvoices",
-  "createInvoice",
-  "markInvoicePaid",
   "listSessions",
   "getSession",
   "withHandout",
@@ -175,9 +169,6 @@ export const OTHER_EXPORTS = [
   "staffName",
   "listClinicIds",
   "segmentPath",
-  "listInventory",
-  "createInventoryItem",
-  "adjustInventory",
   "loginCodeIssue",
   "loginCodeCheck",
   "authSessionCreate",
@@ -228,7 +219,7 @@ export const OTHER_EXPORTS = [
   "settleReport",
 ];
 
-/** The inventory: 52 handlers in 44 route files, and the 20 other files under app/. #142 (PR 142c-0): was 50 in 42. */
+/** The inventory: 43 handlers in 38 route files, and the 17 other files under app/. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -246,13 +237,6 @@ export const INVENTORY: Inventory = {
     "GET /api/export": "clinic_exported",
 
     // Exempt.
-    "GET /api/appointments": "protected-screen",
-    "POST /api/appointments": "protected-screen",
-    "PATCH /api/appointments/x": "protected-screen",
-    "GET /api/invoices": "protected-screen",
-    "POST /api/invoices": "protected-screen",
-    "PATCH /api/invoices/x": "protected-screen",
-
     "POST /api/handout/x/log": "handout",
 
     "GET /api/patients": "list",
@@ -278,9 +262,6 @@ export const INVENTORY: Inventory = {
     "GET /api/debug/sentry": "none",
     "POST /api/debug/sentry": "none",
     "POST /api/exercises": "none",
-    "GET /api/inventory": "none",
-    "POST /api/inventory": "none",
-    "PATCH /api/inventory/x": "none",
     "GET /api/staff": "none",
     "POST /api/staff": "none",
     "POST /api/staff/x/deactivate": "none",
@@ -321,11 +302,8 @@ export const INVENTORY: Inventory = {
 
     "app/global-error.tsx": "client",
     "app/debug/sentry/ThrowButton.tsx": "client",
-    "app/(clinic)/appointments/page.tsx": "client",
-    "app/(clinic)/billing/page.tsx": "client",
     "app/(clinic)/dashboard/page.tsx": "client",
     "app/(clinic)/followup/page.tsx": "client",
-    "app/(clinic)/inventory/page.tsx": "client",
     "app/(clinic)/patients/page.tsx": "client",
     "app/(clinic)/patients/[id]/page.tsx": "client",
   },

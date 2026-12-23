@@ -39,7 +39,7 @@ async function expectLoudFailure(env: Record<string, string | undefined>) {
 
     // Twice each: a failed startup must not leave a server that answers
     // the next request from somewhere else.
-    for (const urlPath of ["/api/patients", "/api/inventory", "/api/patients", "/api/inventory"]) {
+    for (const urlPath of ["/api/patients", "/api/followup", "/api/patients", "/api/followup"]) {
       const res = await request(server.base, "GET", urlPath, { cookie: UNKNOWN_SESSION_COOKIE });
       expect(res.status, `GET ${urlPath} answered ${res.status}: ${JSON.stringify(res.body).slice(0, 200)}`).toBe(500);
     }
