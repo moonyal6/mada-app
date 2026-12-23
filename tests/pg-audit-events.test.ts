@@ -819,7 +819,7 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         s.note(
           "2. th1 GET /api/patients/p1",
           { status: first.status, keys: keysOf(first), "patient.id": idIn(first, "patient") },
-          { status: 200, keys: ["adherence", "appointments", "invoices", "patient", "sessions"], "patient.id": "p1" },
+          { status: 200, keys: ["adherence", "patient", "sessions"], "patient.id": "p1" },
         );
         s.note("2. events", await events(db), want.plus(patientOpened("c1", "th1", "p1")));
         s.note("2. the row's at", await atWindow(db, before, after), { rows: 1, "with at between the two clock readings": 1 });
@@ -1363,19 +1363,6 @@ describe("the audit record of who opens a patient's data (#111)", () => {
         await ask("POST /api/sessions/x/finish", "POST /api/sessions/sN/finish", post(`/api/sessions/${sN}/finish`), 200, [
           ["c1", "th1", "p1", "session_finished", sN],
         ]);
-
-        // The protected screens' routes.
-        await ask("GET /api/appointments", "GET /api/appointments", get("/api/appointments"), 200);
-        await ask(
-          "POST /api/appointments",
-          "POST /api/appointments",
-          post("/api/appointments", { patientId: "p1", date: "2026-01-15", time: "09:00", type: "كشف" }),
-          201,
-        );
-        await ask("PATCH /api/appointments/x", "PATCH /api/appointments/a1", patch("/api/appointments/a1", { status: "حضر" }), 200);
-        await ask("GET /api/invoices", "GET /api/invoices", get("/api/invoices"), 200);
-        await ask("POST /api/invoices", "POST /api/invoices", post("/api/invoices", { patientId: "p1", amount: 10 }), 201);
-        await ask("PATCH /api/invoices/x", "PATCH /api/invoices/i1", patch("/api/invoices/i1", { paid: true }), 200);
 
         // The handout, with no cookie.
         await ask("POST /api/handout/x/log", "no cookie: POST /api/handout/tok_ae_a/log", post("/api/handout/tok_ae_a/log", { pain: 3 }, null), 200);

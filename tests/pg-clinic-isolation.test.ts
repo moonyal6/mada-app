@@ -36,6 +36,10 @@ import {
 // unknown patientId gets, and that nothing is written. Until 25a merges,
 // main answers 500 there (9a's composite FK rejects the insert), so I4 is
 // red on main by design.
+//
+// #262 (PR 262-0): the appointments, invoices and inventory routes are gone.
+// buildFixtures creates those tables' rows with admin SQL, so the SCOPED
+// snapshots still cover them; I1-I4 no longer request the removed routes.
 
 /** The nine clinic-scoped tables. */
 const SCOPED = [
@@ -161,11 +165,12 @@ async function segmentsSettled(db: TestDb, recordingId: string) {
  *
  * A (c1): the seed (p1–p3, a1–a3, i1, n1–n4), plus on p1 a consented draft
  * session sA1 with an exercise, a recording rA with segment 0 (settled), a
- * second draft session sA2 without consent, and an unpaid invoice iA.
+ * second draft session sA2 without consent, and (admin SQL, #262) an unpaid
+ * invoice iA.
  *
- * B (c2): patient pB with an appointment today and one on another date, a
- * paid invoice, a low-stock inventory item, and a finished session sB with
- * an exercise (finishing it adds no invoice).
+ * B (c2): patient pB with (admin SQL, #262) an appointment today and one on
+ * another date, a paid invoice and a low-stock inventory item, and a finished
+ * session sB with an exercise (finishing it adds no invoice).
  */
 async function buildFixtures({ db, a, b }: Ctx) {
   const today = clinicToday();
@@ -176,14 +181,26 @@ async function buildFixtures({ db, a, b }: Ctx) {
   const rA: string = (await call(a, "POST", "/api/recordings", { body: { sessionId: sA1.id, mime: "audio/webm" } }, 201)).id;
   await call(a, "PUT", `/api/recordings/${rA}/segments/0`, { raw: new Uint8Array(2048).fill(7) }, 200);
   const sA2 = (await call(a, "POST", "/api/sessions", { body: { patientId: SEEDED_PATIENT.id } }, 201)).session;
-  const iA = (await call(a, "POST", "/api/invoices", { body: { patientId: SEEDED_PATIENT.id, desc: "جلسة", amount: 120 } }, 201)).invoice;
+  const iA = { id: "i_iso_a" };
+  await db.query(
+    `INSERT INTO invoices(id, "patientId", date, items, total, paid, clinic_id) VALUES ($1, $2, $3, $4, 120, 0, 'c1')`,
+    [iA.id, SEEDED_PATIENT.id, today, JSON.stringify([{ desc: "جلسة", amount: 120 }])],
+  );
 
   const pBName = "مريض العيادة الثانية";
   const pB = (await call(b, "POST", "/api/patients", { body: { name: pBName, caseKey: "back" } }, 201)).patient;
-  const apB = (await call(b, "POST", "/api/appointments", { body: { patientId: pB.id, date: today, time: "13:00", type: "تقييم" } }, 201)).appointment;
-  await call(b, "POST", "/api/appointments", { body: { patientId: pB.id, date: "2030-01-15", time: "09:00", type: "متابعة" } }, 201);
-  const iBPaid = (await call(b, "POST", "/api/invoices", { body: { patientId: pB.id, desc: "جلسة", amount: 450, paid: true } }, 201)).invoice;
-  const nB = (await call(b, "POST", "/api/inventory", { body: { name: "رباط مطاطي", qty: 1, min: 4 } }, 201)).item;
+  const apB = { id: "a_iso_b1" };
+  await db.query(
+    `INSERT INTO appointments(id, "patientId", date, time, type, clinic_id) VALUES ($1, $2, $3, '13:00', 'تقييم', 'c2'), ('a_iso_b2', $2, '2030-01-15', '09:00', 'متابعة', 'c2')`,
+    [apB.id, pB.id, today],
+  );
+  const iBPaid = { id: "i_iso_b" };
+  await db.query(
+    `INSERT INTO invoices(id, "patientId", date, items, total, paid, clinic_id) VALUES ($1, $2, $3, $4, 450, 1, 'c2')`,
+    [iBPaid.id, pB.id, today, JSON.stringify([{ desc: "جلسة", amount: 450 }])],
+  );
+  const nB = { id: "n_iso_b" };
+  await db.query(`INSERT INTO inventory(id, name, qty, min, clinic_id) VALUES ($1, 'رباط مطاطي', 1, 4, 'c2')`, [nB.id]);
   const sB = (await call(b, "POST", "/api/sessions", { body: { patientId: pB.id } }, 201)).session;
   await call(b, "PATCH", `/api/sessions/${sB.id}`, { body: { selected: EXERCISE } }, 200);
   await call(b, "POST", `/api/sessions/${sB.id}/finish`, {}, 200);
@@ -244,35 +261,16 @@ describe("every query asks for its clinic (#9, 9b)", () => {
         const want = async (clinic: "c1" | "c2") => {
           const own = ownPatient[clinic];
           const patients = await sqlIds(`SELECT id FROM patients WHERE clinic_id=$1`, [clinic]);
-          const todaysAppts = await db.query(
-            `SELECT id, status FROM appointments WHERE clinic_id=$1 AND date=$2`,
-            [clinic, f.today],
-          );
-          const inventory = await db.query(`SELECT id, qty, min FROM inventory WHERE clinic_id=$1`, [clinic]);
           return {
             "GET /api/patients": patients,
-            "GET /api/appointments": await sqlIds(`SELECT id FROM appointments WHERE clinic_id=$1`, [clinic]),
-            "GET /api/appointments?date=today": sorted(todaysAppts.map((r) => r.id)),
-            "GET /api/invoices": await sqlIds(`SELECT id FROM invoices WHERE clinic_id=$1`, [clinic]),
-            "GET /api/inventory": sorted(inventory.map((r) => r.id)),
             "GET /api/sessions": await sqlIds(`SELECT id FROM sessions WHERE clinic_id=$1`, [clinic]),
             "GET /api/sessions?patientId=own patient": await sqlIds(
               `SELECT id FROM sessions WHERE clinic_id=$1 AND "patientId"=$2`,
               [clinic, own],
             ),
             "GET /api/sessions?patientId=other clinic's patient": [],
-            // /api/invoices takes no patientId; listInvoices(patientId) is
-            // reached through the patient detail.
-            "GET /api/patients/own patient → invoices": await sqlIds(
-              `SELECT id FROM invoices WHERE clinic_id=$1 AND "patientId"=$2`,
-              [clinic, own],
-            ),
             "GET /api/patients/own patient → sessions": await sqlIds(
               `SELECT id FROM sessions WHERE clinic_id=$1 AND "patientId"=$2`,
-              [clinic, own],
-            ),
-            "GET /api/patients/own patient → appointments": await sqlIds(
-              `SELECT id FROM appointments WHERE clinic_id=$1 AND "patientId"=$2`,
               [clinic, own],
             ),
             "GET /api/dashboard": {
@@ -294,18 +292,12 @@ describe("every query asks for its clinic (#9, 9b)", () => {
           const dash = await get("/api/dashboard");
           return {
             "GET /api/patients": ids((await get("/api/patients")).patients),
-            "GET /api/appointments": ids((await get("/api/appointments")).appointments),
-            "GET /api/appointments?date=today": ids((await get(`/api/appointments?date=${f.today}`)).appointments),
-            "GET /api/invoices": ids((await get("/api/invoices")).invoices),
-            "GET /api/inventory": ids((await get("/api/inventory")).inventory),
             "GET /api/sessions": ids((await get("/api/sessions")).sessions),
             "GET /api/sessions?patientId=own patient": ids((await get(`/api/sessions?patientId=${own}`)).sessions),
             "GET /api/sessions?patientId=other clinic's patient": ids(
               (await get(`/api/sessions?patientId=${otherPatient[clinic]}`)).sessions,
             ),
-            "GET /api/patients/own patient → invoices": ids(detail.invoices),
             "GET /api/patients/own patient → sessions": ids(detail.sessions),
-            "GET /api/patients/own patient → appointments": ids(detail.appointments),
             "GET /api/dashboard": {
               counts: dash.counts,
               unfinished: ids(dash.unfinished),
@@ -390,9 +382,6 @@ describe("every query asks for its clinic (#9, 9b)", () => {
         const [{ n: invoicesBefore }] = await db.query(`SELECT count(*)::int AS n FROM invoices`);
 
         const calls: [string, string, Parameters<typeof request>[3]][] = [
-          ["PATCH", `/api/appointments/${f.aA}`, { body: { status: "ملغى" } }],
-          ["PATCH", `/api/invoices/${f.iA}`, { body: { paid: true } }],
-          ["PATCH", `/api/inventory/${f.nA}`, { body: { delta: 5 } }],
           ["PATCH", `/api/sessions/${f.sA2.id}`, { body: { dialogue: "نص من عيادة أخرى" } }],
           ["POST", `/api/sessions/${f.sA2.id}/consent`, {}],
           ["POST", `/api/sessions/${f.sA2.id}/finish`, {}],
@@ -404,15 +393,6 @@ describe("every query asks for its clinic (#9, 9b)", () => {
           expected[`B ${method} ${url}`] = 404;
           actual[`B ${method} ${url}`] = (await request(b.base, method, url, { ...opts, cookie: b.cookie })).status;
         }
-
-        // Controls: the same bodies are accepted on B's own ids, so each
-        // 404 above is about the clinic, not the request.
-        expected["control: B PATCH own appointment"] = 200;
-        actual["control: B PATCH own appointment"] = (await request(b.base, "PATCH", `/api/appointments/${f.apB}`, { cookie: b.cookie, body: { status: "ملغى" } })).status;
-        expected["control: B PATCH own inventory item"] = 200;
-        actual["control: B PATCH own inventory item"] = (await request(b.base, "PATCH", `/api/inventory/${f.nB}`, { cookie: b.cookie, body: { delta: 5 } })).status;
-        expected["control: B PATCH own invoice"] = 200;
-        actual["control: B PATCH own invoice"] = (await request(b.base, "PATCH", `/api/invoices/${f.iBPaid}`, { cookie: b.cookie, body: { paid: true } })).status;
 
         const [{ n: invoicesAfter }] = await db.query(`SELECT count(*)::int AS n FROM invoices`);
         const after = await clinicRows(db, "c1");
@@ -441,13 +421,6 @@ describe("every query asks for its clinic (#9, 9b)", () => {
           cookie: b.cookie,
           raw: new Uint8Array(2048).fill(7),
         });
-        const appointment = await post("/api/appointments", {
-          patientId: f.pA.id,
-          date: f.today,
-          time: "15:00",
-          type: "تقييم",
-        });
-        const invoice = await post("/api/invoices", { patientId: f.pA.id, desc: "جلسة", amount: 90 });
 
         const segmentRows = await db.query(`SELECT seq FROM segments WHERE "recordingId"=$1 AND seq=7`, [f.rA]);
         const segFiles = (dir: string) => {
@@ -463,12 +436,6 @@ describe("every query asks for its clinic (#9, 9b)", () => {
             "segment 7 row": segmentRows.length,
             "segment 7 file in A's data dir": segFiles(dataA),
             "A's recording dir in B's data dir": existsSync(path.join(dataB, "recordings", f.rA)),
-            // #25: the same 404 an unknown patientId gets, so nothing tells B
-            // that A's patient exists. Main answers 500 until 25a merges.
-            "POST /api/appointments with A's patient": appointment.status,
-            "POST /api/appointments with A's patient, body": appointment.body,
-            "POST /api/invoices with A's patient": invoice.status,
-            "POST /api/invoices with A's patient, body": invoice.body,
             "row counts, all clinics": await rowCounts(db),
           },
           JSON.stringify({ session: session.body, recording: recording.body, segment: segment.body }).slice(0, 600),
@@ -479,17 +446,11 @@ describe("every query asks for its clinic (#9, 9b)", () => {
           "segment 7 row": 0,
           "segment 7 file in A's data dir": [],
           "A's recording dir in B's data dir": false,
-          "POST /api/appointments with A's patient": 404,
-          "POST /api/appointments with A's patient, body": { error: "not_found" },
-          "POST /api/invoices with A's patient": 404,
-          "POST /api/invoices with A's patient, body": { error: "not_found" },
           "row counts, all clinics": countsBefore,
         });
 
         // Controls: the same bodies with B's own patient are accepted.
         await call(b, "POST", "/api/sessions", { body: { patientId: f.pB.id } }, 201);
-        await call(b, "POST", "/api/appointments", { body: { patientId: f.pB.id, date: f.today, time: "15:00", type: "تقييم" } }, 201);
-        await call(b, "POST", "/api/invoices", { body: { patientId: f.pB.id, desc: "جلسة", amount: 90 } }, 201);
       }),
     2 * SERVER_START_MS + 60_000,
   );

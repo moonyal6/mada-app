@@ -3,13 +3,10 @@ import { chromium } from "playwright";
 const BASE = process.env.BASE || "http://localhost:3210";
 const routes = [
   "/dashboard",
-  "/appointments",
   "/patients",
   "/patients/p1",
   "/session",
   "/followup",
-  "/billing",
-  "/inventory",
 ];
 
 const browser = await chromium.launch();

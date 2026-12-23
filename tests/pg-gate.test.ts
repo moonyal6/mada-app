@@ -26,8 +26,11 @@ import {
 //
 // What each does on main:
 //  - G1: no gated handler answers 401; the first in sort order,
-//    GET /api/appointments, answers 200 (it serves c1).
-//  - G2: /appointments with no cookie answers 200, not 307.
+//    GET /api/appointments, answers 200 (it serves c1). #262 (PR 262-0): the
+//    appointments, invoices and inventory routes are gone, so on main the
+//    first in sort order is now a different handler.
+//  - G2: /appointments with no cookie answers 200, not 307. #262: the page
+//    is gone; /patients stands in for it in the required list.
 //  - G3: (a) B's patient is stored in c1.
 //  - G5: B's /dashboard lacks the c2 name.
 //  - G6: lib/server/clinic.ts names MADA_CLINIC_ID, and lib/config.ts holds
@@ -363,14 +366,8 @@ type Item = { id: string };
 /** The fields G3 reads from the clinic API's answers. */
 type ApiJson = {
   patient: Item;
-  appointment: Item;
-  invoice: Item;
-  item: Item;
   session: Item;
   patients: Item[];
-  appointments: Item[];
-  invoices: Item[];
-  inventory: Item[];
   sessions: Item[];
   counts?: { patients?: number };
   unfinished?: Item[];
@@ -561,13 +558,10 @@ const OPEN_PAGES = ["/", "/debug/sentry", "/h/x", "/signin", "/signout"];
 
 const REQUIRED_GATED_PAGES = [
   "/dashboard",
-  "/appointments",
   "/patients",
   "/patients/x",
   "/session",
   "/followup",
-  "/billing",
-  "/inventory",
   "/subscription",
 ];
 
@@ -587,8 +581,8 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
         // Done-when "a test requests every clinic route signed out" (D1,
         // D2, D4). The handlers are listed from the filesystem, so a new
         // route is gated unless someone edits the open list here.
-        // On main no gated handler answers 401; the first in sort order,
-        // GET /api/appointments, answers 200.
+        // On main no gated handler answers 401; the first in sort order
+        // answers 200 (#262: it was GET /api/appointments, now removed).
         const db = await fixtureDb(defer, "g1");
         const server = await startOn(db, defer);
         const handlers = apiHandlers();
@@ -758,16 +752,9 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
 
         // B's rows, through the API (bodies as in verify/baseline/scenario.mjs).
         const bPatient: string = (await must(B, "POST", "/api/patients", 201, { name: "عمر يوسف", caseKey: "ankle" })).patient.id;
-        const bAppointment: string = (
-          await must(B, "POST", "/api/appointments", 201, { patientId: bPatient, date: "2026-01-15", time: "08:30", type: "متابعة" })
-        ).appointment.id;
-        const bInvoice: string = (
-          await must(B, "POST", "/api/invoices", 201, { patientId: bPatient, desc: " جلسة تقييم ", amount: 150.5 })
-        ).invoice.id;
-        const bItem: string = (await must(B, "POST", "/api/inventory", 201, { name: " شاش " })).item.id;
         const bSession: string = (await must(B, "POST", "/api/sessions", 201, { patientId: bPatient })).session.id;
         const aPatient: string = (await must(A, "POST", "/api/patients", 201, { name: "ليان سامي", caseKey: "neck", age: 0 })).patient.id;
-        const bIds = [bPatient, bAppointment, bInvoice, bItem, bSession];
+        const bIds = [bPatient, bSession];
 
         // (a) Writes land in the signed-in clinic.
         const clinicOf = async (table: string, id: string) =>
@@ -775,18 +762,12 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
         expect(
           {
             "B's patient": await clinicOf("patients", bPatient),
-            "B's appointment": await clinicOf("appointments", bAppointment),
-            "B's invoice": await clinicOf("invoices", bInvoice),
-            "B's inventory item": await clinicOf("inventory", bItem),
             "B's session": await clinicOf("sessions", bSession),
             "A's patient": await clinicOf("patients", aPatient),
           },
           "(a) clinic_id of each new row",
         ).toEqual({
           "B's patient": "c2",
-          "B's appointment": "c2",
-          "B's invoice": "c2",
-          "B's inventory item": "c2",
           "B's session": "c2",
           "A's patient": "c1",
         });
@@ -795,9 +776,6 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
         const ids = (list: { id: string }[]) => list.map((x) => x.id).sort();
         const lists = async (cookie: string) => ({
           patients: ids((await must(cookie, "GET", "/api/patients", 200)).patients),
-          appointments: ids((await must(cookie, "GET", "/api/appointments", 200)).appointments),
-          invoices: ids((await must(cookie, "GET", "/api/invoices", 200)).invoices),
-          inventory: ids((await must(cookie, "GET", "/api/inventory", 200)).inventory),
           sessions: ids((await must(cookie, "GET", "/api/sessions", 200)).sessions),
         });
         const aLists = await lists(A);
@@ -834,13 +812,10 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
         b2.note(
           "B's ids in A's lists",
           Object.fromEntries(Object.entries(aLists).map(([k, v]) => [k, v.filter((id) => bIds.includes(id))])),
-          { patients: [], appointments: [], invoices: [], inventory: [], sessions: [] },
+          { patients: [], sessions: [] },
         );
         b2.note("B's lists", bLists, {
           patients: [bPatient],
-          appointments: [bAppointment],
-          invoices: [bInvoice],
-          inventory: [bItem],
           sessions: [bSession],
         });
         b2.note("A's dashboard and followup", await dashboardAndFollowup(A), await wantDashboardAndFollowup("c1"));
@@ -850,9 +825,6 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
         // (c) A on B's ids, and B on A's p1: 404, and nothing changes.
         const rowsOf = async () => ({
           patients: await db.query(`SELECT * FROM patients WHERE id = ANY($1) ORDER BY id`, [[bPatient, "p1"]]),
-          appointments: await db.query(`SELECT * FROM appointments WHERE id = $1`, [bAppointment]),
-          invoices: await db.query(`SELECT * FROM invoices WHERE id = $1`, [bInvoice]),
-          inventory: await db.query(`SELECT * FROM inventory WHERE id = $1`, [bItem]),
           sessions: await db.query(`SELECT * FROM sessions ORDER BY id`),
         });
         const before = await rowsOf();
@@ -860,9 +832,6 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
         const cases: [string, string, string, string, unknown][] = [
           ["A", A, "GET", `/api/patients/${bPatient}`, undefined],
           ["A", A, "GET", `/api/sessions/${bSession}`, undefined],
-          ["A", A, "PATCH", `/api/appointments/${bAppointment}`, { status: "حضر" }],
-          ["A", A, "PATCH", `/api/invoices/${bInvoice}`, { paid: true }],
-          ["A", A, "PATCH", `/api/inventory/${bItem}`, { delta: 1 }],
           ["A", A, "POST", "/api/sessions", { patientId: bPatient }],
           ["B", B, "GET", "/api/patients/p1", undefined],
         ];
@@ -870,11 +839,6 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           c.note(`${who}: ${method} ${url}`, (await call(server, method, url, cookie, body)).status, 404);
         }
         c.note("the rows, in SQL", await rowsOf(), before);
-        c.note(
-          "B's appointment status",
-          (await db.query(`SELECT status FROM appointments WHERE id = $1`, [bAppointment]))[0]?.status,
-          "محجوز",
-        );
         c.verify("(c) cross-clinic reads and writes");
 
         // (d) The session route names each cookie's clinic.

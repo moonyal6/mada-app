@@ -29,38 +29,8 @@ import { handoutView } from "./handout.mjs";
 const ref = (step, key, field = "id") => (/** @type {Bodies} */ p) =>
   /** @type {any} */ (p[step])[key][field];
 
-const pFull = ref("patients: full create", "patient");
-const pMin = ref("patients: minimal create (auto fileNo)", "patient");
-const apptToday = ref("appointments: create today", "appointment");
-const invoice = ref("invoices: create 150.5", "invoice");
 const session = ref("sessions: create, no therapist", "session");
 const token = ref("sessions: create, no therapist", "session", "handoutToken");
-/**
- * The clinic date: the Asia/Riyadh day, worked out here the way the server's
- * clinicToday() does it. The dashboard no longer carries it (#261).
- */
-const today = () =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Riyadh",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-const OTHER_DAY = "2026-01-15";
-
-/** Descending, comparing strings code unit by code unit like SQLite's BINARY collation. */
-const desc = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? 1 : a > b ? -1 : 0);
-
-/**
- * `listInvoices`: every invoice is dated the day it's created, so within a
- * run the order comes from the random IDs.
- * @type {import("../baseline.mjs").OrderRule}
- */
-const INVOICE_ORDER = {
-  list: "invoices",
-  rule: "date DESC, id DESC",
-  compare: (a, b) => desc(a.date, b.date) || desc(a.id, b.id),
-};
 
 /** @type {Step[]} */
 export const steps = [
@@ -69,9 +39,10 @@ export const steps = [
   { name: "patients: p1 before", method: "GET", path: "/api/patients/p1" },
   { name: "dashboard: before", method: "GET", path: "/api/dashboard" },
   { name: "followup: before", method: "GET", path: "/api/followup" },
-  { name: "inventory: seed list", method: "GET", path: "/api/inventory" },
-  { name: "invoices: seed list", method: "GET", path: "/api/invoices", order: INVOICE_ORDER },
-  { name: "appointments: seed list", method: "GET", path: "/api/appointments" },
+  // #262: these screens' routes are gone. Only the status is recorded: the 404 body is the framework's.
+  { name: "inventory: route removed → 404", method: "GET", path: "/api/inventory", statusOnly: true },
+  { name: "invoices: route removed → 404", method: "GET", path: "/api/invoices", statusOnly: true },
+  { name: "appointments: route removed → 404", method: "GET", path: "/api/appointments", statusOnly: true },
   { name: "sessions: none yet", method: "GET", path: "/api/sessions" },
 
   // ─── Patients ───
@@ -115,145 +86,6 @@ export const steps = [
   },
   { name: "patients: list after creates", method: "GET", path: "/api/patients" },
   { name: "patients: unknown → 404", method: "GET", path: "/api/patients/p-unknown" },
-
-  // ─── Appointments ───
-  {
-    name: "appointments: create today",
-    method: "POST",
-    path: "/api/appointments",
-    body: (p) => ({ patientId: pFull(p), date: today(), time: "11:15", type: "كشف" }),
-  },
-  {
-    name: "appointments: create another day",
-    method: "POST",
-    path: "/api/appointments",
-    body: { patientId: "p3", date: OTHER_DAY, time: "08:30", type: "متابعة" },
-  },
-  {
-    name: "appointments: bad date format → 400",
-    method: "POST",
-    path: "/api/appointments",
-    body: { patientId: "p3", date: "15/01/2026", time: "08:30", type: "متابعة" },
-  },
-  {
-    name: "appointments: unknown patient → 404",
-    method: "POST",
-    path: "/api/appointments",
-    body: { patientId: "p-unknown", date: OTHER_DAY, time: "09:00", type: "كشف" },
-  },
-  { name: "appointments: all", method: "GET", path: "/api/appointments" },
-  {
-    name: "appointments: today",
-    method: "GET",
-    path: () => `/api/appointments?date=${today()}`,
-  },
-  {
-    name: "appointments: another day",
-    method: "GET",
-    path: `/api/appointments?date=${OTHER_DAY}`,
-  },
-  {
-    name: "appointments: set status",
-    method: "PATCH",
-    path: (p) => `/api/appointments/${apptToday(p)}`,
-    body: { status: "ملغى" },
-  },
-  {
-    name: "appointments: status not allowed → 400",
-    method: "PATCH",
-    path: (p) => `/api/appointments/${apptToday(p)}`,
-    body: { status: "منتهٍ" },
-  },
-  {
-    name: "appointments: unknown → 404",
-    method: "PATCH",
-    path: "/api/appointments/a-unknown",
-    body: { status: "حضر" },
-  },
-
-  // ─── Invoices ───
-  {
-    name: "invoices: create 150.5",
-    method: "POST",
-    path: "/api/invoices",
-    body: (p) => ({ patientId: pFull(p), desc: " جلسة تقييم ", amount: 150.5 }),
-  },
-  {
-    name: "invoices: default description",
-    method: "POST",
-    path: "/api/invoices",
-    body: (p) => ({ patientId: pMin(p), amount: 200 }),
-  },
-  {
-    name: "invoices: missing patient → 400",
-    method: "POST",
-    path: "/api/invoices",
-    body: { amount: 10 },
-  },
-  {
-    name: "invoices: unknown patient → 404",
-    method: "POST",
-    path: "/api/invoices",
-    body: { patientId: "p-unknown", amount: 10 },
-  },
-  {
-    name: "invoices: mark paid",
-    method: "PATCH",
-    path: (p) => `/api/invoices/${invoice(p)}`,
-    body: { paid: true },
-  },
-  {
-    name: "invoices: paid false → 400",
-    method: "PATCH",
-    path: (p) => `/api/invoices/${invoice(p)}`,
-    body: { paid: false },
-  },
-  {
-    name: "invoices: unknown → 404",
-    method: "PATCH",
-    path: "/api/invoices/i-unknown",
-    body: { paid: true },
-  },
-  { name: "invoices: list", method: "GET", path: "/api/invoices", order: INVOICE_ORDER },
-
-  // ─── Inventory ───
-  {
-    name: "inventory: create with defaults",
-    method: "POST",
-    path: "/api/inventory",
-    body: { name: " شاش " },
-  },
-  {
-    name: "inventory: negative qty becomes 0",
-    method: "POST",
-    path: "/api/inventory",
-    body: { name: "لاصق", qty: -5, min: 2.9, unit: " علبة " },
-  },
-  {
-    name: "inventory: delta −100 clamps to 0",
-    method: "PATCH",
-    path: "/api/inventory/n2",
-    body: { delta: -100 },
-  },
-  {
-    name: "inventory: delta 2.7 becomes 2",
-    method: "PATCH",
-    path: "/api/inventory/n2",
-    body: { delta: 2.7 },
-  },
-  {
-    name: "inventory: non-number → 400",
-    method: "PATCH",
-    path: "/api/inventory/n1",
-    body: { delta: "5" },
-  },
-  {
-    name: "inventory: unknown → 404",
-    method: "PATCH",
-    path: "/api/inventory/n-unknown",
-    body: { delta: 1 },
-  },
-  { name: "inventory: list after writes", method: "GET", path: "/api/inventory" },
 
   // ─── Sessions ───
   {
@@ -440,7 +272,6 @@ export const steps = [
 
   // ─── After every write ───
   { name: "patients: p1 after", method: "GET", path: "/api/patients/p1" },
-  { name: "invoices: list after finish", method: "GET", path: "/api/invoices", order: INVOICE_ORDER },
   { name: "sessions: list after finish", method: "GET", path: "/api/sessions" },
   { name: "dashboard: after", method: "GET", path: "/api/dashboard" },
   { name: "followup: after", method: "GET", path: "/api/followup" },

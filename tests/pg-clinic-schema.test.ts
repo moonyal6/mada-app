@@ -523,9 +523,6 @@ describe("clinic_id across the schema (#9, 9a)", () => {
         };
 
         const patient = (await call("POST", "/api/patients", { body: { name: "مريض العيادة الثانية", caseKey: "back" } }, 201)).patient;
-        await call("POST", "/api/appointments", { body: { patientId: patient.id, date: "2026-11-20", time: "10:00", type: "تقييم" } }, 201);
-        await call("POST", "/api/invoices", { body: { patientId: patient.id, desc: "جلسة", amount: 200 } }, 201);
-        await call("POST", "/api/inventory", { body: { name: "رباط مطاطي", qty: 5, min: 1 } }, 201);
         const session = (await call("POST", "/api/sessions", { body: { patientId: patient.id } }, 201)).session;
         await call("POST", `/api/sessions/${session.id}/consent`, {}, 200);
         const recordingId = (await call("POST", "/api/recordings", { body: { sessionId: session.id, mime: "audio/webm" } }, 201)).id;
@@ -553,13 +550,15 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           c1Before[table] = before[table];
         }
 
-        // Finish creates no invoice, so the one c2 invoice comes from the
-        // explicit create; the handout check-off and pain log write one row each.
+        // #262 (PR 262-0): no route creates an appointment, invoice or
+        // inventory row any more, and finish creates no invoice, so those
+        // three tables gain nothing; the handout check-off and pain log
+        // write one row each.
         expect(added, "clinic of each new row, per table").toEqual({
           patients: ["c2"],
-          appointments: ["c2"],
-          invoices: ["c2"],
-          inventory: ["c2"],
+          appointments: [],
+          invoices: [],
+          inventory: [],
           sessions: ["c2"],
           recordings: ["c2"],
           segments: ["c2"],

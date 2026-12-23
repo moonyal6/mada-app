@@ -36,9 +36,6 @@ describe("concurrent first requests (#30, 8b-2)", () => {
         const listed = await request(server.base, "GET", "/api/patients", { cookie });
         expect(listed.status, JSON.stringify(listed.body).slice(0, 200)).toBe(200);
         expect(listed.body.patients.map((p: { id: string }) => p.id).sort()).toEqual(["p1", "p2", "p3"]);
-        const items = await request(server.base, "GET", "/api/inventory", { cookie });
-        expect(items.status, JSON.stringify(items.body).slice(0, 200)).toBe(200);
-        expect(items.body.inventory.map((n: { id: string }) => n.id)).toEqual(["n1", "n2", "n3", "n4"]);
       }),
     SERVER_START_MS + 60_000,
   );

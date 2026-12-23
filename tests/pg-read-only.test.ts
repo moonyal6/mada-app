@@ -833,7 +833,7 @@ describe("read-only mode, through next start (#131)", () => {
   );
 
   it(
-    "RO3: with c1 read_only the open writes still work: editing and finishing a draft, deactivating staff, the handout log, and appointments, invoices and inventory",
+    "RO3: with c1 read_only the open writes still work: editing and finishing a draft, deactivating staff, the handout log (#262: the appointments, invoices and inventory writes are gone)",
     () =>
       withCleanup(async (defer) => {
         // Guards against over-gating (D4, D5). Green on main by design, and
@@ -888,27 +888,6 @@ describe("read-only mode, through next start (#131)", () => {
           true,
         );
 
-        // Appointments.
-        const appt = await call(server, "POST", "/api/appointments", o1, { patientId: patient, date: "2026-12-20", time: "08:30", type: "متابعة" });
-        s.note("POST an appointment", appt.status, 201);
-        const apptId = (appt.json as { appointment?: { id?: string } } | undefined)?.appointment?.id ?? "none";
-        s.note("PATCH the appointment", (await call(server, "PATCH", `/api/appointments/${apptId}`, o1, { status: "حضر" })).status, 200);
-        s.note("the appointment's status", (await db.query(`SELECT status FROM appointments WHERE id = $1`, [apptId]))[0]?.status, "حضر");
-
-        // Invoices.
-        const inv = await call(server, "POST", "/api/invoices", o1, { patientId: patient, desc: "جلسة", amount: 150.5 });
-        s.note("POST an invoice", inv.status, 201);
-        const invId = (inv.json as { invoice?: { id?: string } } | undefined)?.invoice?.id ?? "none";
-        s.note("PATCH the invoice paid", (await call(server, "PATCH", `/api/invoices/${invId}`, o1, { paid: true })).status, 200);
-        s.note("the invoice's paid flag", (await db.query(`SELECT paid FROM invoices WHERE id = $1`, [invId]))[0]?.paid, 1);
-
-        // Inventory.
-        const item = await call(server, "POST", "/api/inventory", o1, { name: "شاش" });
-        s.note("POST an inventory item", item.status, 201);
-        const itemId = (item.json as { item?: { id?: string } } | undefined)?.item?.id ?? "none";
-        s.note("PATCH the item by 1", (await call(server, "PATCH", `/api/inventory/${itemId}`, o1, { delta: 1 })).status, 200);
-        s.note("the item's qty", (await db.query(`SELECT qty FROM inventory WHERE id = $1`, [itemId]))[0]?.qty, 1);
-
         s.note("c1's status, still", await statusOf(db, "c1"), "read_only");
         s.verify();
       }),
@@ -916,19 +895,16 @@ describe("read-only mode, through next start (#131)", () => {
   );
 
   it(
-    "RO4: read-only hides and deletes nothing: the 14 reads answer as before, the handout opens, only audit rows and the one subscription change are added, and a therapist can still sign in",
+    "RO4: read-only hides and deletes nothing: the 11 reads answer as before, the handout opens, only audit rows and the one subscription change are added, and a therapist can still sign in",
     () =>
       withCleanup(async (defer) => {
-        // D4's 14 reads, D6. Green on main by design (a guard).
+        // D4's 11 reads (#262: was 14), D6. Green on main by design (a guard).
         const clinic = await startClinic(defer, "ro4");
         const { db, server, o1 } = clinic;
         await addTherapist(db, "t5", { phone: "+966500000131" });
         const { patient, session, token, recording } = await seedVoice(clinic);
 
         const READS = [
-          "/api/appointments",
-          "/api/invoices",
-          "/api/inventory",
           "/api/patients",
           `/api/patients/${patient}`,
           `/api/patients/${patient}/audit`,
