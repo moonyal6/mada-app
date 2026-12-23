@@ -18,15 +18,12 @@ type NavItem = { key: string; href: string; label: string; icon: IconName };
 
 const NAV: NavItem[] = [
   { key: "dashboard", href: "/dashboard", label: "لوحة موجزة", icon: "dashboard" },
-  { key: "appointments", href: "/appointments", label: "المواعيد والاستقبال", icon: "appointments" },
   { key: "patients", href: "/patients", label: "سجل المرضى", icon: "patients" },
   { key: "session", href: "/session", label: "الجلسة السريرية", icon: "session" },
   { key: "followup", href: "/followup", label: "المتابعة والالتزام", icon: "followup" },
-  { key: "billing", href: "/billing", label: "الفوترة والمدفوعات", icon: "billing" },
-  { key: "inventory", href: "/inventory", label: "المخزون", icon: "inventory" },
 ];
 
-/** Shown to owners only, after inventory (#49). */
+/** Shown to owners only, after the nav items (#49). */
 const STAFF_ITEM: NavItem = { key: "staff", href: "/staff", label: "فريق العيادة", icon: "shield" };
 
 /** Shown to owners only, after the team item (#137). */
@@ -34,17 +31,14 @@ const SUBSCRIPTION_ITEM: NavItem = { key: "subscription", href: SUBSCRIPTION_PAT
 
 const SUBTITLE: Record<string, string> = {
   dashboard: "نظرة سريعة على العيادة اليوم",
-  appointments: "جدولة المواعيد والاستقبال",
   patients: "ملفات المرضى وتاريخهم",
   session: "التقييم والخطة والتقرير والنشرة",
   followup: "حالة المرضى والتزامهم بالتمارين",
-  billing: "فواتير المرضى والمدفوعات",
-  inventory: "أصناف العيادة وتنبيهات النقص",
   staff: "إضافة المعالجين وإيقاف حساباتهم",
   subscription: "الخطة والمقاعد وفواتير الاشتراك",
 };
 
-type Counts = { patients: number; apptsToday: number; lowStock: number };
+type Counts = { patients: number };
 
 export function ClinicShell({
   children,
@@ -92,9 +86,7 @@ export function ClinicShell({
 
   const countFor = (key: string): string => {
     if (!counts) return "";
-    if (key === "appointments" && counts.apptsToday > 0) return toAr(counts.apptsToday);
     if (key === "patients") return toAr(counts.patients);
-    if (key === "inventory" && counts.lowStock > 0) return toAr(counts.lowStock);
     return "";
   };
 

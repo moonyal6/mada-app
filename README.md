@@ -737,11 +737,10 @@ opened or changed, by whom and when, never what the text was or became.
 - `GET /api/patients/<id>/audit` (the owner's view of the record, #113): one
   `audit_opened` row.
 
-There is one row per 200 and no de-duplication: a reload, the patient
-screen's re-fetch after a new appointment or invoice, and a `HEAD` each write
-another. A 401 or a 404 writes none. The read and the insert share one
+There is one row per 200 and no de-duplication: a reload and a
+`HEAD` each write another. A 401 or a 404 writes none. The read and the insert share one
 transaction, so data never leaves without a committed row. On the patient
-route that transaction commits before the appointments, sessions, invoices
+route that transaction commits before the sessions
 and adherence are read; if one of those then fails, the answer is 500 and the
 row stays.
 
@@ -775,7 +774,7 @@ report's text can still be changed by a direct `PATCH`; that is recorded as
 
 **Changes that are not recorded.** Starting a session, consent, every other
 draft field (the dialogue, the assessment, the plan, the exercises, the
-step), recordings, appointments, invoices and the handout's logs. The model's
+step), recordings and the handout's logs. The model's
 suggestion (`suggestedDx`) stays on the session row and has no kind: a save
 that only stores it writes no row, and neither do `suggest` and
 `POST /api/report`. Nothing in the app edits a patient, so there is no kind
@@ -792,8 +791,8 @@ patient data is exempt, by the owner's decision on #111:
   recording routes): autosave and the recorder's poll would write a row every
   second.
 - `POST /api/report`: it reads nothing stored.
-- The appointments and invoices routes, and the patient's own handout
-  (`/h/<token>`, `POST /api/handout/<token>/log`): out of scope for #111.
+- The patient's own handout (`/h/<token>`, `POST /api/handout/<token>/log`):
+  out of scope for #111.
 - The `/session` page: it reads the session list only to find the latest
   draft's id.
 
@@ -822,8 +821,8 @@ the lists still load.
 answers 503 `{"error":"change_not_recorded"}` with `Cache-Control: no-store`,
 and nothing of it is kept: no patient; no field of the save (one that changes
 the dialogue and the diagnosis together is refused whole, and so is one whose
-second or third row is refused); for a finish, the session stays a draft and
-no invoice is created. The log line is the same one. Each screen shows what
+second or third row is refused); for a finish, the session stays a draft.
+The log line is the same one. Each screen shows what
 it already shows for a failed save:
 
 - The patient form: `تعذّر حفظ المريض`.
@@ -935,8 +934,7 @@ it is pinned with it.
   own unlisted links.
 - **Reference library**: only the low-back entry is approved (as in the
   prototype); other cases show "awaiting preparation".
-- **Billing, inventory, appointments** are migrated as-is onto the database —
-  same behaviour and appearance, nothing more.
+- Appointments, patient invoices and inventory have no screens or routes (#262). Their tables and rows stay and the owner's export includes them.
 - **Not built** (per scope): authentication, roles, multi-clinic, VAT/e-invoice,
   payments, reminders, settings, dashboards beyond the prototype's, own video
   hosting, audio deletion workflow (audio stays under `data/recordings/`).

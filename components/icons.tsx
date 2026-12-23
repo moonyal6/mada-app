@@ -3,12 +3,6 @@ import type { ReactNode } from "react";
 /** Inline icon bodies, verbatim from the prototype's SVG paths. */
 export const ICON_BODIES = {
   dashboard: <path d="M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z" />,
-  appointments: (
-    <>
-      <rect x="3" y="4" width="18" height="18" rx="2" />
-      <path d="M16 2v4M8 2v4M3 10h18" />
-    </>
-  ),
   patients: (
     <>
       <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
@@ -22,12 +16,6 @@ export const ICON_BODIES = {
   followup: <path d="M22 12h-4l-3 9L9 3l-3 9H2" />,
   billing: (
     <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1zM8 8h8M8 12h8M8 16h5" />
-  ),
-  inventory: (
-    <>
-      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-      <path d="M3.27 6.96 12 12l8.73-5.04M12 22V12" />
-    </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
   search: (
