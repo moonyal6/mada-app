@@ -18,7 +18,7 @@ const plexArabic = IBM_Plex_Sans_Arabic({
 });
 
 export const metadata: Metadata = {
-  title: "مدى — نظام إدارة العيادة",
+  title: "مدى — طبقة ذكية بجانب نظام العيادة",
   description:
     "منصّة مدى — طبقة ذكاء رقيقة بجانب المعالج: توثيق الجلسة صوتياً، تقرير سريري بختم المعالج، ونشرة منزلية للمريض.",
 };

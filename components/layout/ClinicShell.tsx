@@ -100,7 +100,7 @@ export function ClinicShell({
               <BrandMark />
             </span>
             <div className="name">
-              مدى <small>نظام إدارة العيادة</small>
+              مدى <small>طبقة ذكية بجانب نظام العيادة</small>
             </div>
           </div>
           <nav className="nav">
@@ -163,7 +163,6 @@ export function ClinicShell({
               <div className="sub">{SUBTITLE[active.key] ?? ""}</div>
             </div>
             <div className="spacer" />
-            <span className="chip">نسخة تجريبية</span>
           </header>
           {readOnly ? (
             <div
