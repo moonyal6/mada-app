@@ -1,4 +1,3 @@
-import { toAr } from "./arabic";
 import { CASES, isCaseKey } from "./data/cases";
 
 /** Gregorian date rendered in Arabic — the prototype's fmtDate. */
@@ -24,10 +23,6 @@ export function fmtDateTime(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
-}
-
-export function money(n: number): string {
-  return toAr(n) + " ر.س";
 }
 
 export function caseLabel(key: string): string {
