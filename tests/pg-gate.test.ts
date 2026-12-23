@@ -373,6 +373,8 @@ type ApiJson = {
   inventory: Item[];
   sessions: Item[];
   counts?: { patients?: number };
+  unfinished?: Item[];
+  followup?: { patientId: string }[];
   rows?: { patient: Item }[];
 };
 
@@ -807,7 +809,8 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           const follow = await must(cookie, "GET", "/api/followup", 200);
           return {
             "dashboard counts.patients": dash.counts?.patients,
-            "dashboard patients[].id": ids(dash.patients ?? []),
+            "dashboard unfinished[].id": ids(dash.unfinished ?? []),
+            "dashboard followup[].patientId": (dash.followup ?? []).map((r) => r.patientId).sort(),
             "followup rows[].patient.id": (follow.rows ?? []).map((r) => r.patient.id).sort(),
           };
         };
@@ -815,7 +818,10 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           const patients = await sqlIds(`SELECT id FROM patients WHERE clinic_id = $1`, clinic);
           return {
             "dashboard counts.patients": patients.length,
-            "dashboard patients[].id": patients,
+            "dashboard unfinished[].id": await sqlIds(`SELECT id FROM sessions WHERE clinic_id = $1 AND status = 'draft'`, clinic),
+            // No finished plan or adherence log in either clinic, so every
+            // patient still being treated is listed for follow-up.
+            "dashboard followup[].patientId": await sqlIds(`SELECT id FROM patients WHERE clinic_id = $1 AND status <> 'منتهٍ'`, clinic),
             "followup rows[].patient.id": await sqlIds(`SELECT id FROM patients WHERE clinic_id = $1 AND status <> 'منتهٍ'`, clinic),
           };
         };

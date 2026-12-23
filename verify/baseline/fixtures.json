@@ -91,94 +91,27 @@
       "path": "/api/dashboard",
       "status": 200,
       "body": {
-        "today": "<today>",
-        "patients": [
-          {
-            "id": "p1",
-            "name": "محمد عبدالله العتيبي",
-            "phone": "0551234567",
-            "fileNo": "1042",
-            "age": 38,
-            "sex": "ذكر",
-            "caseKey": "back",
-            "complaint": "ألم أسفل الظهر منذ شهر، يزداد مع الجلوس المطوّل.",
-            "status": "نشط",
-            "createdAt": "<ts>"
-          },
-          {
-            "id": "p2",
-            "name": "سارة أحمد الزهراني",
-            "phone": "0559876543",
-            "fileNo": "1043",
-            "age": 29,
-            "sex": "أنثى",
-            "caseKey": "neckstrain",
-            "complaint": "شدّ وتوتّر في الرقبة وأعلى الظهر.",
-            "status": "متابعة",
-            "createdAt": "<ts>"
-          },
-          {
-            "id": "p3",
-            "name": "فهد سعد القحطاني",
-            "phone": "0567778889",
-            "fileNo": "1044",
-            "age": 45,
-            "sex": "ذكر",
-            "caseKey": "knee",
-            "complaint": "ألم في الركبة بعد النشاط.",
-            "status": "نشط",
-            "createdAt": "<ts>"
-          }
-        ],
-        "todaysAppts": [
-          {
-            "id": "a1",
-            "patientId": "p1",
-            "date": "<today>",
-            "time": "09:00",
-            "type": "متابعة",
-            "status": "محجوز"
-          },
-          {
-            "id": "a2",
-            "patientId": "p3",
-            "date": "<today>",
-            "time": "10:30",
-            "type": "كشف",
-            "status": "محجوز"
-          },
-          {
-            "id": "a3",
-            "patientId": "p2",
-            "date": "<today>",
-            "time": "12:00",
-            "type": "متابعة",
-            "status": "حضر"
-          }
-        ],
-        "sessionsCount": 0,
-        "income": 300,
-        "lowStock": [
-          {
-            "id": "n1",
-            "name": "أقطاب كهربائية (Electrodes)",
-            "qty": 6,
-            "min": 10,
-            "unit": "عبوة"
-          },
-          {
-            "id": "n3",
-            "name": "أشرطة مقاومة",
-            "qty": 3,
-            "min": 8,
-            "unit": "قطعة"
-          }
-        ],
         "counts": {
-          "patients": 3,
-          "apptsToday": 2,
-          "lowStock": 2
-        }
+          "patients": 3
+        },
+        "unfinished": [],
+        "followup": [
+          {
+            "patientId": "p2",
+            "patientName": "سارة أحمد الزهراني",
+            "pct": null
+          },
+          {
+            "patientId": "p3",
+            "patientName": "فهد سعد القحطاني",
+            "pct": null
+          },
+          {
+            "patientId": "p1",
+            "patientName": "محمد عبدالله العتيبي",
+            "pct": null
+          }
+        ]
       }
     },
     {
@@ -2208,159 +2141,50 @@
       "path": "/api/dashboard",
       "status": 200,
       "body": {
-        "today": "<today>",
-        "patients": [
-          {
-            "id": "<p#3>",
-            "name": "ليان سامي",
-            "phone": "",
-            "fileNo": "1047",
-            "age": null,
-            "sex": "",
-            "caseKey": "neck",
-            "complaint": "",
-            "status": "نشط",
-            "createdAt": "<ts>"
-          },
-          {
-            "id": "<p#2>",
-            "name": "عمر يوسف",
-            "phone": "",
-            "fileNo": "1046",
-            "age": null,
-            "sex": "",
-            "caseKey": "ankle",
-            "complaint": "",
-            "status": "نشط",
-            "createdAt": "<ts>"
-          },
-          {
-            "id": "<p#1>",
-            "name": "نورة خالد الشمري",
-            "phone": "0501112223",
-            "fileNo": "2001",
-            "age": 52,
-            "sex": "أنثى",
-            "caseKey": "shoulder",
-            "complaint": "شكوى تجريبية",
-            "status": "نشط",
-            "createdAt": "<ts>"
-          },
-          {
-            "id": "p1",
-            "name": "محمد عبدالله العتيبي",
-            "phone": "0551234567",
-            "fileNo": "1042",
-            "age": 38,
-            "sex": "ذكر",
-            "caseKey": "back",
-            "complaint": "ألم أسفل الظهر منذ شهر، يزداد مع الجلوس المطوّل.",
-            "status": "نشط",
-            "createdAt": "<ts>"
-          },
-          {
-            "id": "p2",
-            "name": "سارة أحمد الزهراني",
-            "phone": "0559876543",
-            "fileNo": "1043",
-            "age": 29,
-            "sex": "أنثى",
-            "caseKey": "neckstrain",
-            "complaint": "شدّ وتوتّر في الرقبة وأعلى الظهر.",
-            "status": "متابعة",
-            "createdAt": "<ts>"
-          },
-          {
-            "id": "p3",
-            "name": "فهد سعد القحطاني",
-            "phone": "0567778889",
-            "fileNo": "1044",
-            "age": 45,
-            "sex": "ذكر",
-            "caseKey": "knee",
-            "complaint": "ألم في الركبة بعد النشاط.",
-            "status": "نشط",
-            "createdAt": "<ts>"
-          }
-        ],
-        "todaysAppts": [
-          {
-            "id": "a1",
-            "patientId": "p1",
-            "date": "<today>",
-            "time": "09:00",
-            "type": "متابعة",
-            "status": "محجوز"
-          },
-          {
-            "id": "a2",
-            "patientId": "p3",
-            "date": "<today>",
-            "time": "10:30",
-            "type": "كشف",
-            "status": "محجوز"
-          },
-          {
-            "id": "<a#1>",
-            "patientId": "<p#1>",
-            "date": "<today>",
-            "time": "11:15",
-            "type": "كشف",
-            "status": "ملغى"
-          },
-          {
-            "id": "a3",
-            "patientId": "p2",
-            "date": "<today>",
-            "time": "12:00",
-            "type": "متابعة",
-            "status": "حضر"
-          }
-        ],
-        "sessionsCount": 1,
-        "income": 450.5,
-        "lowStock": [
-          {
-            "id": "n1",
-            "name": "أقطاب كهربائية (Electrodes)",
-            "qty": 6,
-            "min": 10,
-            "unit": "عبوة"
-          },
-          {
-            "id": "n2",
-            "name": "جل الموجات فوق الصوتية",
-            "qty": 2,
-            "min": 5,
-            "unit": "عبوة"
-          },
-          {
-            "id": "n3",
-            "name": "أشرطة مقاومة",
-            "qty": 3,
-            "min": 8,
-            "unit": "قطعة"
-          },
-          {
-            "id": "<n#1>",
-            "name": "شاش",
-            "qty": 0,
-            "min": 0,
-            "unit": "قطعة"
-          },
-          {
-            "id": "<n#2>",
-            "name": "لاصق",
-            "qty": 0,
-            "min": 2,
-            "unit": "علبة"
-          }
-        ],
         "counts": {
-          "patients": 6,
-          "apptsToday": 2,
-          "lowStock": 5
-        }
+          "patients": 6
+        },
+        "unfinished": [
+          {
+            "id": "<s#3>",
+            "patientId": "p3",
+            "patientName": "فهد سعد القحطاني",
+            "updatedAt": "<ts>"
+          },
+          {
+            "id": "<s#2>",
+            "patientId": "p3",
+            "patientName": "فهد سعد القحطاني",
+            "updatedAt": "<ts>"
+          }
+        ],
+        "followup": [
+          {
+            "patientId": "p2",
+            "patientName": "سارة أحمد الزهراني",
+            "pct": null
+          },
+          {
+            "patientId": "<p#2>",
+            "patientName": "عمر يوسف",
+            "pct": null
+          },
+          {
+            "patientId": "p3",
+            "patientName": "فهد سعد القحطاني",
+            "pct": null
+          },
+          {
+            "patientId": "<p#3>",
+            "patientName": "ليان سامي",
+            "pct": null
+          },
+          {
+            "patientId": "<p#1>",
+            "patientName": "نورة خالد الشمري",
+            "pct": null
+          }
+        ]
       }
     },
     {
