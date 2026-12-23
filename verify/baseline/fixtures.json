@@ -1619,7 +1619,7 @@
       }
     },
     {
-      "name": "sessions: finish (creates an unpaid 300 invoice)",
+      "name": "sessions: finish (creates no invoice)",
       "method": "POST",
       "path": "/api/sessions/<s#1>/finish",
       "status": 200,
@@ -2022,21 +2022,7 @@
             "finishedAt": "<ts>"
           }
         ],
-        "invoices": [
-          {
-            "id": "<i#3>",
-            "patientId": "p1",
-            "date": "<today>",
-            "items": [
-              {
-                "desc": "جلسة علاج طبيعي",
-                "amount": 300
-              }
-            ],
-            "total": 300,
-            "paid": false
-          }
-        ],
+        "invoices": [],
         "adherence": {
           "pct": 67,
           "checked": 2,
@@ -2077,19 +2063,6 @@
               }
             ],
             "total": 200,
-            "paid": false
-          },
-          {
-            "id": "<i#3>",
-            "patientId": "p1",
-            "date": "<today>",
-            "items": [
-              {
-                "desc": "جلسة علاج طبيعي",
-                "amount": 300
-              }
-            ],
-            "total": 300,
             "paid": false
           },
           {

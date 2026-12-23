@@ -356,7 +356,7 @@ export const steps = [
 
   // ─── Finish ───
   {
-    name: "sessions: finish (creates an unpaid 300 invoice)",
+    name: "sessions: finish (creates no invoice)",
     method: "POST",
     path: (p) => `/api/sessions/${session(p)}/finish`,
   },

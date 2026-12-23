@@ -165,7 +165,7 @@ async function segmentsSettled(db: TestDb, recordingId: string) {
  *
  * B (c2): patient pB with an appointment today and one on another date, a
  * paid invoice, a low-stock inventory item, and a finished session sB with
- * an exercise (its finish adds an unpaid invoice).
+ * an exercise (finishing it adds no invoice).
  */
 async function buildFixtures({ db, a, b }: Ctx) {
   const today = clinicToday();

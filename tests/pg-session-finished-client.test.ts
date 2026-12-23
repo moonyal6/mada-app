@@ -43,7 +43,7 @@ const TIMEOUT = SERVER_START_MS + 120_000;
 const LATE = "جلسة منتهية — لم تُحفظ التعديلات الأخيرة";
 const SAVE_ERROR = "تعذّر الحفظ — يُعاد تلقائياً";
 const SAVED = "حُفظ تلقائياً";
-const FINISHED_OK = "حُفظت الجلسة وأُنشئت فاتورتها";
+const FINISHED_OK = "حُفظت الجلسة";
 const FINISH_FAILED = "تعذّر حفظ الجلسة";
 
 /** Launches Chromium: the bundled one, else Google Chrome. */
@@ -280,7 +280,7 @@ describe("#27 row 63: the wizard when a save gets 409 not_draft (browser)", () =
         expect(s.toast, "toast texts ever shown").not.toContain(FINISHED_OK);
         expect(s.toast, "toast texts ever shown").not.toContain(FINISH_FAILED);
         expect(await finishButton.count(), "the finish button is gone").toBe(0);
-        expect(await invoiceCount(ctx.db), "invoices: exactly the one the HTTP finish added").toBe(invoicesBefore + 1);
+        expect(await invoiceCount(ctx.db), "invoices: the HTTP finish added none").toBe(invoicesBefore);
         expect(w.pageErrors, "page errors").toEqual([]);
       }),
     TIMEOUT,
@@ -369,7 +369,7 @@ describe("#27 row 63: the wizard when a save gets 409 not_draft (browser)", () =
           `responses with status 409; ${describeEvents(w)}`,
         ).toEqual([]);
         expect(await sessionRow(ctx.db, id), "the row in SQL").toMatchObject({ step: 3, status: "final" });
-        expect(await invoiceCount(ctx.db), "invoices: exactly one added").toBe(invoicesBefore + 1);
+        expect(await invoiceCount(ctx.db), "invoices: the finish added none").toBe(invoicesBefore);
         expect(w.pageErrors, "page errors").toEqual([]);
       }),
     TIMEOUT,

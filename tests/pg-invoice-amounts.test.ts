@@ -302,7 +302,7 @@ describe("invoice amounts are exact decimals (#26)", () => {
           "GET /api/patients/p1: the posted invoices' totals",
         ).toEqual(wanted);
 
-        // Finishing a session writes its own invoice (finishSession), of 300.
+        // Finishing a session writes no invoice (#260).
         const created = await request(server.base, "POST", "/api/sessions", { cookie, body: { patientId: "p1" } });
         expect(created.status, `POST /api/sessions: ${JSON.stringify(created.body).slice(0, 300)}`).toBe(201);
         const sessionId = created.body.session.id as string;
@@ -314,9 +314,8 @@ describe("invoice amounts are exact decimals (#26)", () => {
         const fromFinish = (afterFinish.body.invoices as { id: string; total: unknown }[]).filter((i) => !known.has(i.id));
         expect(
           fromFinish.map((i) => ({ typeof: typeof i.total, total: i.total })),
-          "GET /api/invoices: the one invoice /finish created",
-        ).toEqual([{ typeof: "number", total: 300 }]);
-        const finishId = fromFinish[0].id;
+          "GET /api/invoices: invoices /finish created",
+        ).toEqual([]);
 
         // SQL, as admin.
         const rows = await db.query(`SELECT id, total::text AS total, items FROM invoices WHERE id = ANY($1)`, [ids]);
@@ -336,12 +335,12 @@ describe("invoice amounts are exact decimals (#26)", () => {
         expect(sum, "SUM(total) over the 0.1 and 0.2 invoices").toBe("0.30");
 
         const extra = await db.query(`SELECT id, total::text AS total FROM invoices WHERE id = ANY($1) ORDER BY id COLLATE "C"`, [
-          ["i1", finishId],
+          ["i1"],
         ]);
         expect(
-          Object.fromEntries(extra.map((r) => [r.id === "i1" ? "seed i1" : "from /finish", r.total])),
-          "total::text of the seed invoice and the finished session's invoice",
-        ).toEqual({ "seed i1": "300.00", "from /finish": "300.00" });
+          Object.fromEntries(extra.map((r) => ["seed i1", r.total])),
+          "total::text of the seed invoice",
+        ).toEqual({ "seed i1": "300.00" });
       }),
     SERVER_TEST_MS,
   );
