@@ -249,15 +249,6 @@ describe("every query asks for its clinic (#9, 9b)", () => {
             [clinic, f.today],
           );
           const inventory = await db.query(`SELECT id, qty, min FROM inventory WHERE clinic_id=$1`, [clinic]);
-          const lowStock = sorted(inventory.filter((i) => i.qty <= i.min).map((i) => i.id));
-          const [{ income }] = await db.query(
-            `SELECT COALESCE(SUM(total), 0)::float AS income FROM invoices WHERE clinic_id=$1 AND paid=1`,
-            [clinic],
-          );
-          const [{ n: finals }] = await db.query(
-            `SELECT count(*)::int AS n FROM sessions WHERE clinic_id=$1 AND status='final'`,
-            [clinic],
-          );
           return {
             "GET /api/patients": patients,
             "GET /api/appointments": await sqlIds(`SELECT id FROM appointments WHERE clinic_id=$1`, [clinic]),
@@ -285,16 +276,11 @@ describe("every query asks for its clinic (#9, 9b)", () => {
               [clinic, own],
             ),
             "GET /api/dashboard": {
-              patients: patients,
-              todaysAppts: sorted(todaysAppts.map((r) => r.id)),
-              sessionsCount: finals,
-              income,
-              lowStock,
-              counts: {
-                patients: patients.length,
-                apptsToday: todaysAppts.filter((r) => r.status === "محجوز").length,
-                lowStock: lowStock.length,
-              },
+              counts: { patients: patients.length },
+              unfinished: await sqlIds(`SELECT id FROM sessions WHERE clinic_id=$1 AND status='draft'`, [clinic]),
+              // No finished plan or adherence log in either clinic, so every
+              // patient still being treated is listed for follow-up.
+              followup: await sqlIds(`SELECT id FROM patients WHERE clinic_id=$1 AND status <> 'منتهٍ'`, [clinic]),
             },
             "GET /api/followup": await sqlIds(`SELECT id FROM patients WHERE clinic_id=$1 AND status <> 'منتهٍ'`, [clinic]),
           };
@@ -321,12 +307,9 @@ describe("every query asks for its clinic (#9, 9b)", () => {
             "GET /api/patients/own patient → sessions": ids(detail.sessions),
             "GET /api/patients/own patient → appointments": ids(detail.appointments),
             "GET /api/dashboard": {
-              patients: ids(dash.patients),
-              todaysAppts: ids(dash.todaysAppts),
-              sessionsCount: dash.sessionsCount,
-              income: dash.income,
-              lowStock: ids(dash.lowStock),
               counts: dash.counts,
+              unfinished: ids(dash.unfinished),
+              followup: sorted((dash.followup as { patientId: string }[]).map((r) => r.patientId)),
             },
             "GET /api/followup": sorted(
               ((await get("/api/followup")).rows as { patient: { id: string } }[]).map((r) => r.patient.id),

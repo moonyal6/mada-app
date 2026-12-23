@@ -35,8 +35,17 @@ const apptToday = ref("appointments: create today", "appointment");
 const invoice = ref("invoices: create 150.5", "invoice");
 const session = ref("sessions: create, no therapist", "session");
 const token = ref("sessions: create, no therapist", "session", "handoutToken");
-/** The clinic date, as the server reported it before any write. @param {Bodies} p */
-const today = (p) => /** @type {any} */ (p["dashboard: before"]).today;
+/**
+ * The clinic date: the Asia/Riyadh day, worked out here the way the server's
+ * clinicToday() does it. The dashboard no longer carries it (#261).
+ */
+const today = () =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Riyadh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 const OTHER_DAY = "2026-01-15";
 
 /** Descending, comparing strings code unit by code unit like SQLite's BINARY collation. */
@@ -112,7 +121,7 @@ export const steps = [
     name: "appointments: create today",
     method: "POST",
     path: "/api/appointments",
-    body: (p) => ({ patientId: pFull(p), date: today(p), time: "11:15", type: "كشف" }),
+    body: (p) => ({ patientId: pFull(p), date: today(), time: "11:15", type: "كشف" }),
   },
   {
     name: "appointments: create another day",
@@ -136,7 +145,7 @@ export const steps = [
   {
     name: "appointments: today",
     method: "GET",
-    path: (p) => `/api/appointments?date=${today(p)}`,
+    path: () => `/api/appointments?date=${today()}`,
   },
   {
     name: "appointments: another day",
