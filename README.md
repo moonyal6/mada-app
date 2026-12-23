@@ -1,4 +1,4 @@
-# مدى — نظام إدارة العيادة (demo)
+# مدى — طبقة ذكية بجانب نظام العيادة
 
 Full-stack conversion of `reference/mada-clinic-system.html` into a working
 Next.js 16 app: one shared workspace (every therapist sees every patient; each
