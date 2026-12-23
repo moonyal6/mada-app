@@ -4,18 +4,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { apiGet } from "@/lib/api";
 import { toAr } from "@/lib/arabic";
-import { fmtDate, money } from "@/lib/format";
 import { Icon, type IconName } from "@/components/icons";
-import { Empty, StatusBadge } from "@/components/ui/bits";
-import type { Appointment, InventoryItem, Patient } from "@/lib/types";
+import { Empty } from "@/components/ui/bits";
 
 type Dash = {
-  today: string;
-  patients: Patient[];
-  todaysAppts: Appointment[];
-  sessionsCount: number;
-  income: number;
-  lowStock: InventoryItem[];
+  counts: { patients: number };
+  unfinished: { id: string; patientId: string; patientName: string; updatedAt: string }[];
+  followup: { patientId: string; patientName: string; pct: number | null }[];
 };
 
 function Stat({
@@ -51,66 +46,58 @@ export default function DashboardPage() {
 
   if (!data) return null;
 
-  const byId = new Map(data.patients.map((p) => [p.id, p]));
-  const appts = [...data.todaysAppts].sort((a, b) => a.time.localeCompare(b.time));
-
   return (
     <>
       <div className="statgrid">
-        <Stat icon="patients" color="#1B5E56" fill="#DCEAE6" value={toAr(data.patients.length)} label="إجمالي المرضى" />
-        <Stat icon="appointments" color="#2A6F97" fill="#DCEAF2" value={toAr(data.todaysAppts.length)} label="مواعيد اليوم" />
-        <Stat icon="followup" color="#B4893D" fill="#F4EAD3" value={toAr(data.sessionsCount)} label="الجلسات المسجّلة" />
-        <Stat icon="billing" color="#1B6E52" fill="#DDEEE6" value={money(data.income)} label="الدخل المُحصّل" />
+        <Stat icon="patients" color="#1B5E56" fill="#DCEAE6" value={toAr(data.counts.patients)} label="إجمالي المرضى" />
+        <Stat icon="followup" color="#B4893D" fill="#F4EAD3" value={toAr(data.unfinished.length)} label="جلسات غير مكتملة" />
+        <Stat icon="followup" color="#2A6F97" fill="#DCEAF2" value={toAr(data.followup.length)} label="مرضى بحاجة إلى متابعة" />
       </div>
-      <div className="grid2">
+      {data.counts.patients === 0 ? (
         <div className="card">
-          <h3>مواعيد اليوم</h3>
-          <p className="sub">{fmtDate(data.today)}</p>
-          {appts.length ? (
-            appts.map((a) => {
-              const p = byId.get(a.patientId);
-              return (
-                <div className="info-row" key={a.id}>
-                  <span className="v" style={{ minWidth: 56 }}>
-                    {toAr(a.time)}
-                  </span>
-                  <span style={{ flex: 1 }}>
-                    {p?.name ?? "—"}{" "}
-                    <span className="badge grey" style={{ marginInlineStart: 6 }}>
-                      {a.type}
-                    </span>
-                  </span>
-                  <StatusBadge status={a.status} />
+          <Empty padding={22}>لا مرضى بعد. أضف أول مريض لتبدأ.</Empty>
+          <Link href="/patients" className="btn btn-soft btn-sm" style={{ marginTop: 12 }}>
+            إضافة مريض
+          </Link>
+        </div>
+      ) : (
+        <div className="grid2">
+          <div className="card">
+            <h3>جلسات غير مكتملة</h3>
+            <p className="sub">أكمل التوثيق من حيث توقفت</p>
+            {data.unfinished.length ? (
+              data.unfinished.map((s) => (
+                <div className="info-row" key={s.id}>
+                  <span style={{ flex: 1 }}>{s.patientName}</span>
+                  <Link href={`/session?id=${s.id}`}>متابعة الجلسة</Link>
                 </div>
-              );
-            })
-          ) : (
-            <Empty padding={22}>لا مواعيد اليوم.</Empty>
-          )}
-          <Link href="/appointments" className="btn btn-soft btn-sm" style={{ marginTop: 12 }}>
-            إدارة المواعيد
-          </Link>
+              ))
+            ) : (
+              <Empty padding={22}>لا جلسات غير مكتملة.</Empty>
+            )}
+          </div>
+          <div className="card">
+            <h3>مرضى بحاجة إلى متابعة</h3>
+            <p className="sub">التزام منخفض أو غير مسجّل</p>
+            {data.followup.length ? (
+              data.followup.map((f) => (
+                <div className="info-row" key={f.patientId}>
+                  <Link href={`/patients/${f.patientId}`} style={{ flex: 1 }}>
+                    {f.patientName}
+                  </Link>
+                  {f.pct === null ? (
+                    <span>—</span>
+                  ) : (
+                    <span className="badge red">{toAr(f.pct)}٪</span>
+                  )}
+                </div>
+              ))
+            ) : (
+              <Empty padding={22}>لا مرضى بحاجة إلى متابعة.</Empty>
+            )}
+          </div>
         </div>
-        <div className="card">
-          <h3>تنبيهات المخزون</h3>
-          <p className="sub">أصناف بلغت حدّ النقص</p>
-          {data.lowStock.length ? (
-            data.lowStock.map((i) => (
-              <div className="info-row" key={i.id}>
-                <span style={{ flex: 1 }}>{i.name}</span>
-                <span className="badge red">
-                  {toAr(i.qty)} / {toAr(i.min)} {i.unit}
-                </span>
-              </div>
-            ))
-          ) : (
-            <Empty padding={22}>المخزون ضمن الحدّ الآمن.</Empty>
-          )}
-          <Link href="/inventory" className="btn btn-soft btn-sm" style={{ marginTop: 12 }}>
-            إدارة المخزون
-          </Link>
-        </div>
-      </div>
+      )}
     </>
   );
 }
