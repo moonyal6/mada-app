@@ -1090,7 +1090,7 @@ describe("the audit record of clinical changes (#112)", () => {
   );
 
   it(
-    "AC4: finishing a session writes one session_finished row naming the account that finished it, with its invoice; a repeat writes neither, and a PATCH of the finished session is 409 with no row",
+    "AC4: finishing a session writes one session_finished row naming the account that finished it and no invoice; a repeat writes neither, and a PATCH of the finished session is 409 with no row",
     () =>
       withCleanup(async (defer) => {
         // Done-when 1. One server. On main step 1's finish is 200, then its
@@ -1103,7 +1103,7 @@ describe("the audit record of clinical changes (#112)", () => {
         const FINISH = "/api/sessions/sD/finish";
         const fresh = newChanges(db);
 
-        // 1. One finish, one row, one invoice.
+        // 1. One finish, one row, no invoice.
         const invoicesAtStart = (await invoiceIds(db)).length;
         const first = await call(server, "POST", FINISH, cookie.th1);
         expect(
@@ -1113,7 +1113,7 @@ describe("the audit record of clinical changes (#112)", () => {
         expect(await fresh(), "1. new rows after th1 finishes sD").toEqual([["c1", "th1", "p1", "session_finished", "sD"]]);
 
         const s = steps();
-        s.note("1. invoices more", (await invoiceIds(db)).length - invoicesAtStart, 1);
+        s.note("1. invoices more", (await invoiceIds(db)).length - invoicesAtStart, 0);
         s.note("1. sD's stored status", await sessionFields(db, "sD", ["status"]), { status: "final" });
 
         // 2. A repeat changes nothing and records nothing.
@@ -1124,7 +1124,7 @@ describe("the audit record of clinical changes (#112)", () => {
           { status: 200, "session.status": "final" },
         );
         s.note("2. new rows: none", await fresh(), []);
-        s.note("2. invoices more since the start", (await invoiceIds(db)).length - invoicesAtStart, 1);
+        s.note("2. invoices more since the start", (await invoiceIds(db)).length - invoicesAtStart, 0);
 
         // 3. The row names who finished, not who started.
         const byOwner = await call(server, "POST", "/api/sessions/sD2/finish", cookie.own1);
@@ -1135,7 +1135,7 @@ describe("the audit record of clinical changes (#112)", () => {
         );
         s.note("3. new rows", await fresh(), [["c1", "own1", "p1", "session_finished", "sD2"]]);
         s.note("3. sD2's staff_id is still th1", await sessionFields(db, "sD2", ["staff_id", "status"]), { staff_id: "th1", status: "final" });
-        s.note("3. invoices more since the start", (await invoiceIds(db)).length - invoicesAtStart, 2);
+        s.note("3. invoices more since the start", (await invoiceIds(db)).length - invoicesAtStart, 0);
 
         // 4. A finished session takes no PATCH, and none is recorded.
         const sdBefore = await sessionRow(db, "sD");
@@ -1335,7 +1335,7 @@ describe("the audit record of clinical changes (#112)", () => {
             ["c1", "th1", "p1", "diagnosis_changed", id],
             ["c1", "th1", "p1", "session_finished", id],
           ]);
-          s.note(at(10, "invoices more"), (await invoiceIds(db)).length - invoicesAtBreak.length, 1);
+          s.note(at(10, "invoices more"), (await invoiceIds(db)).length - invoicesAtBreak.length, 0);
           s.note(at(10, `${id}'s stored dx and status`), await sessionFields(db, id, ["dx", "status"]), { dx: "تشخيص مرفوض", status: "final" });
         }
 
@@ -1345,7 +1345,7 @@ describe("the audit record of clinical changes (#112)", () => {
   );
 
   it(
-    "AC6: one refused row refuses the whole request and keeps none of its rows, and a change that fails for another reason answers 500 and keeps no row: a failed invoice insert for a finish, a failed UPDATE for a PATCH",
+    "AC6: one refused row refuses the whole request and keeps none of its rows, and a change that fails for another reason answers 500 and keeps no row: a failed UPDATE for a finish, a failed UPDATE for a PATCH",
     () =>
       withCleanup(async (defer) => {
         // Done-when 1. One server. On main (a)'s first PATCH is 200 with the
@@ -1389,31 +1389,31 @@ describe("the audit record of clinical changes (#112)", () => {
         await db.query(`ALTER TABLE audit_events DROP CONSTRAINT ac_refuse_finish`);
         s.note("(b) after the constraint is dropped: th1 POST /api/sessions/sD/finish", (await call(server, "POST", `${SD}/finish`, cookie.th1)).status, 200);
         s.note("(b) new rows", await fresh(), [["c1", "th1", "p1", "session_finished", "sD"]]);
-        s.note("(b) invoices more", (await invoiceIds(db)).length - invoicesAtB.length, 1);
+        s.note("(b) invoices more", (await invoiceIds(db)).length - invoicesAtB.length, 0);
 
-        // (c) The change fails, not the row: T7's trigger makes every invoice
-        // insert fail. No admin UPDATE of sessions or invoice insert runs
-        // while it is installed.
+        // (c) The change fails, not the row: a BEFORE UPDATE trigger on
+        // sessions raises, so the finish's UPDATE fails. No admin UPDATE of
+        // sessions runs while it is installed.
         const sd2Before = await sessionRow(db, "sD2");
         const invoicesAtC = await invoiceIds(db);
         await db.query(`
-          CREATE FUNCTION mada_test_fail_invoice() RETURNS trigger LANGUAGE plpgsql AS $$
+          CREATE FUNCTION mada_test_fail_finish_update() RETURNS trigger LANGUAGE plpgsql AS $$
           BEGIN
-            RAISE EXCEPTION 'invoice insert forced to fail by the AC6 test';
+            RAISE EXCEPTION 'finish UPDATE forced to fail by the AC6 test';
           END
           $$`);
         await db.query(
-          "CREATE TRIGGER mada_test_fail_invoice BEFORE INSERT ON invoices FOR EACH ROW EXECUTE FUNCTION mada_test_fail_invoice()",
+          "CREATE TRIGGER mada_test_fail_finish_update BEFORE UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION mada_test_fail_finish_update()",
         );
-        s.note("(c) th1 POST /api/sessions/sD2/finish while the invoice insert fails", (await call(server, "POST", "/api/sessions/sD2/finish", cookie.th1)).status, 500);
+        s.note("(c) th1 POST /api/sessions/sD2/finish while the UPDATE fails", (await call(server, "POST", "/api/sessions/sD2/finish", cookie.th1)).status, 500);
         s.note("(c) sD2's row, every column: unchanged (a draft, finishedAt null)", await sessionRow(db, "sD2"), sd2Before);
         s.note("(c) the invoices: unchanged", await invoiceIds(db), invoicesAtC);
         s.note("(c) new rows: none (no session_finished for sD2)", await fresh(), []);
-        await db.query(`DROP TRIGGER mada_test_fail_invoice ON invoices`);
-        await db.query(`DROP FUNCTION mada_test_fail_invoice()`);
+        await db.query(`DROP TRIGGER mada_test_fail_finish_update ON sessions`);
+        await db.query(`DROP FUNCTION mada_test_fail_finish_update()`);
         s.note("(c) after the trigger is dropped: th1 POST /api/sessions/sD2/finish", (await call(server, "POST", "/api/sessions/sD2/finish", cookie.th1)).status, 200);
         s.note("(c) new rows", await fresh(), [["c1", "th1", "p1", "session_finished", "sD2"]]);
-        s.note("(c) invoices more", (await invoiceIds(db)).length - invoicesAtC.length, 1);
+        s.note("(c) invoices more", (await invoiceIds(db)).length - invoicesAtC.length, 0);
 
         // (d) The same for a PATCH: a trigger that only raises makes the
         // UPDATE fail, after the locking read succeeds.

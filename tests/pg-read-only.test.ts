@@ -874,7 +874,7 @@ describe("read-only mode, through next start (#131)", () => {
         s.note("finish the draft", finished.status, 200);
         s.note("the session's status", (await db.query(`SELECT status FROM sessions WHERE id = $1`, [session]))[0].status, "final");
         const after = await counts();
-        s.note("invoices added by the finish", after.invoices, before.invoices + 1);
+        s.note("invoices added by the finish", after.invoices, before.invoices);
         s.note("session_finished audit rows", after.audit.session_finished ?? 0, (before.audit.session_finished ?? 0) + 1);
         const again = await call(server, "PATCH", `/api/sessions/${session}`, o1, { dx: "تعديل آخر" });
         s.note("a second PATCH, after the finish", { status: again.status, body: again.json }, { status: 409, body: { error: "not_draft" } });

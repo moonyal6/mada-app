@@ -76,7 +76,7 @@ const SAVED = "حُفظ تلقائياً";
 const SAVE_FAILED = "تعذّر الحفظ — يُعاد تلقائياً";
 const FINISH = "إنهاء وحفظ الجلسة";
 const FINISH_FAILED = "تعذّر حفظ الجلسة";
-const FINISHED = "حُفظت الجلسة وأُنشئت فاتورتها";
+const FINISHED = "حُفظت الجلسة";
 
 /* What the test types. */
 
@@ -481,7 +481,7 @@ describe("#112 one action on the screens is one change row, and a refused save s
         await settled();
         await rowsAre("5. once the session is finished", row("session_finished"));
         expect(await stored(db, id, ["status"]), "5. the stored session once finished").toEqual({ status: "final" });
-        expect(await invoiceCount(db), "5. invoices once finished").toBe(invoicesBefore + 1);
+        expect(await invoiceCount(db), "5. invoices once finished: none added").toBe(invoicesBefore);
 
         // 6. The patient form while no row can be written: its failed-save
         // toast, and no patient.

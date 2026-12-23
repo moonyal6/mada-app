@@ -553,12 +553,12 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           c1Before[table] = before[table];
         }
 
-        // Finish creates the second invoice; the handout check-off and pain
-        // log write one row each.
+        // Finish creates no invoice, so the one c2 invoice comes from the
+        // explicit create; the handout check-off and pain log write one row each.
         expect(added, "clinic of each new row, per table").toEqual({
           patients: ["c2"],
           appointments: ["c2"],
-          invoices: ["c2", "c2"],
+          invoices: ["c2"],
           inventory: ["c2"],
           sessions: ["c2"],
           recordings: ["c2"],
