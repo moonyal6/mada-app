@@ -52,6 +52,11 @@ import ts from "typescript";
 // main by design, until 144b merges, with exactly two problems: rule d (stale
 // db export) for each of the two. AI2 stays green.
 //
+// #265 (PR 265a-0, tests only): OTHER_EXPORTS gains `segmentAudioExists`, the
+// db.ts check that a piece's audio file is still on disk (it reads no patient
+// data). AI1 is red on main by design, until 265a merges, with exactly one
+// problem: rule d (stale db export: segmentAudioExists). AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -218,6 +223,8 @@ export const OTHER_EXPORTS = [
   // #144 (PR 144b-0): red on main until 144b merges, by design.
   "reserveReport",
   "settleReport",
+  // #265 (PR 265a-0): red on main until 265a merges, by design.
+  "segmentAudioExists",
 ];
 
 /** The inventory: 43 handlers in 38 route files, and the 17 other files under app/. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
