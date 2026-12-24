@@ -57,6 +57,17 @@ import ts from "typescript";
 // data). AI1 is red on main by design, until 265a merges, with exactly one
 // problem: rule d (stale db export: segmentAudioExists). AI2 stays green.
 //
+// #265 (PR 265b-0, tests only): the scheduled audio cleanup. The handler
+// `POST /api/audio/cleanup` is class `none` (a bearer secret, no session, no
+// patient data read or written); db.ts gains `segmentFileStates` (a per-clinic
+// read of recordings and segments, so a PATIENT_FUNCTIONS entry) and
+// `removeRecordingFile` (OTHER_EXPORTS); `lib/server/audioCleanup.ts` reads
+// segment states through `segmentFileStates`, so it is an `internalReaders`
+// entry like the worker. AI1 is red on main by design, until 265b merges, with
+// exactly four problems: rule a (stale handler: POST /api/audio/cleanup), rule
+// d twice (stale db exports: segmentFileStates, removeRecordingFile) and rule e
+// (stale server module: lib/server/audioCleanup.ts). AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -160,6 +171,8 @@ export const PATIENT_FUNCTIONS = [
   "openSessionList",
   "openPatientAudit",
   "exportClinic",
+  // #265 (PR 265b-0): red on main until 265b merges, by design.
+  "segmentFileStates",
 ];
 
 /** The db.ts exports that touch no patient's data. */
@@ -225,9 +238,11 @@ export const OTHER_EXPORTS = [
   "settleReport",
   // #265 (PR 265a-0): red on main until 265a merges, by design.
   "segmentAudioExists",
+  // #265 (PR 265b-0): red on main until 265b merges, by design.
+  "removeRecordingFile",
 ];
 
-/** The inventory: 43 handlers in 38 route files, and the 17 other files under app/. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
+/** The inventory: 44 handlers in 39 route files, and the 17 other files under app/. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -293,6 +308,8 @@ export const INVENTORY: Inventory = {
     // #142 (PR 142c-0): red on main until 142c merges, by design. The owner's cancel and undo touch no patient.
     "POST /api/subscription/cancel": "none",
     "POST /api/subscription/cancel/undo": "none",
+    // #265 (PR 265b-0): red on main until 265b merges, by design. The cleanup runs on a bearer secret and touches no patient's data.
+    "POST /api/audio/cleanup": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
@@ -319,7 +336,8 @@ export const INVENTORY: Inventory = {
   otherExports: OTHER_EXPORTS,
   patientModules: ["lib/server/adherence.ts"],
   // The transcription worker: it reads segments, and its exports return no patient field.
-  internalReaders: ["lib/server/transcribe/queue.ts"],
+  // #265 (PR 265b-0): audioCleanup.ts reads segment states; red on main until 265b merges, by design.
+  internalReaders: ["lib/server/transcribe/queue.ts", "lib/server/audioCleanup.ts"],
   otherServerModules: [
     "lib/server/authSession.ts",
     // #138 (PR 138b-0): red on main until 138b merges, by design.

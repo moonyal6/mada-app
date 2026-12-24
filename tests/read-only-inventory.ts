@@ -39,7 +39,7 @@ export type ReadOnlyClass =
 /** A source tree: path from the repo root (with `/` separators) to the file's text. */
 export type Tree = Record<string, string>;
 
-/** D4's handlers (43 after #262): `METHOD /url`, each `[param]` as `x`. */
+/** D4's handlers (44 after #265 PR 265b-0; 43 after #262): `METHOD /url`, each `[param]` as `x`. */
 export const READ_ONLY: Record<string, ReadOnlyClass> = {
   // Refused (11).
   "POST /api/patients": "refused",
@@ -84,6 +84,8 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   // #139 (PR 139b-0): red on main until 139b merges, by design. The renewals pass
   // writes with no session and stays open in every status.
   "POST /api/payments/renewals": "open-write",
+  // #265 (PR 265b-0): red on main until 265b merges, by design. The cleanup deletes files only, answers on a bearer secret and has no clinic to be read-only.
+  "POST /api/audio/cleanup": "open-write",
   // #140 (PR 140c-0): red on main until 140c merges, by design. The owner pays the
   // open renewal invoice, also while the clinic is read_only (D12).
   "POST /api/subscription/pay": "open-write",
