@@ -278,7 +278,9 @@ export function VoiceBox({
   }
 
   const localProvider = stt?.keepsAudioLocal ?? false;
-  const chainText = stt?.chain.join("، وعند تعذّره ") ?? "";
+  const localName = stt?.providers.find((p) => p.key === "local")?.label;
+  const chainText =
+    stt?.chain.map((c) => (c === localName ? "خادم مدى" : c)).join("، وعند تعذّره ") ?? "";
   const autoLabel = stt?.chain.length
     ? `تلقائي — ${stt.chain.join(" ثم ")}`
     : "تلقائي — لا مزوّد مهيّأ";
@@ -387,11 +389,11 @@ export function VoiceBox({
             <div className="consent-text">
               • يُسجَّل صوت الجلسة عبر ميكروفون هذا الجهاز.
               <br />
-              • يُرفَع التسجيل تباعاً إلى خادم العيادة أثناء الجلسة.
+              • يُرفَع التسجيل تباعاً إلى خادم مدى أثناء الجلسة.
               <br />
               {localProvider ? (
                 <>
-                  • يُحوَّل الصوت إلى نص على خادم العيادة نفسه (Whisper محلي) دون
+                  • يُحوَّل الصوت إلى نص على خادم مدى نفسه (Whisper محلي) دون
                   إرساله لأي خدمة خارجية، ويُحفَظ النص في ملف الجلسة.
                 </>
               ) : (
@@ -401,7 +403,7 @@ export function VoiceBox({
                 </>
               )}
               <br />
-              • يبقى الملف الصوتي محفوظاً على خادم العيادة، ويُحذف عند طلب المريض.
+              • يُحذف من خادم مدى صوت كل مقطع من التسجيل بعد تحويله إلى نص، وكذلك المقطع الصامت أو غير المفهوم. أما المقطع الذي يتعذّر تحويله فيُحفَظ ٧ أيام من رفعه على الأكثر ثم يُحذف.
             </div>
             <label className="consent-check">
               <input
