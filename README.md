@@ -808,6 +808,35 @@ the clinic, the owner who acted, the old and new name, phone and address, and
 the time. A save that changes nothing writes nothing. The app role has no
 grant on that table and no screen shows it.
 
+### Clinic logo
+
+The owner uploads, replaces and removes the clinic's logo on `/settings`, below
+the profile, with a preview. PNG or JPEG only, up to 1 MiB (1,048,576 bytes)
+and 4096 pixels a side. The file's structure is checked, not its name or the
+request's `Content-Type`; pixels aren't decoded, and nothing is cropped,
+resized or stripped of metadata.
+
+The bytes are in `clinic_logos` (`0035_clinic_logo.sql`), one row per clinic
+under row-level security. The app role can only read it: changes go through the
+database function `clinic_logo_set`, which checks that the actor is an active
+owner of the clinic.
+
+`/api/clinic/logo` is for the owner; every answer is `Cache-Control: no-store`.
+All three methods answer 401 `signed_out`, then 403 `forbidden` for a
+therapist.
+
+- `GET` gives the stored bytes with their type, or 404 `not_found`.
+- `PUT` takes the file as the request body. In order: 403 `clinic_read_only`,
+  413 `image_too_large`, 400 `invalid_image` or `invalid_dimensions`, then 200
+  `{"logo": {"version"}}`, the version being the file's SHA-256.
+- `DELETE` answers 403 `clinic_read_only` or 200 `{"logo": null}`, also when
+  there was no logo.
+
+Each change writes one row to `clinic_logo_events`: the clinic, the owner who
+acted, the old and new SHA-256 and the time. Saving the same file again, or
+removing when there is none, writes nothing. While a clinic is read-only the
+owner sees the logo and can't change it.
+
 ### Who opened or changed a patient's data
 
 Opening a patient's data, and each clinical change listed below, writes a row

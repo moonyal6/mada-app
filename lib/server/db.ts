@@ -2,7 +2,7 @@ import "server-only";
 import { Client, Pool, type ClientBase, type PoolClient } from "pg";
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type {
   Appointment,
   AuditEntry,
@@ -1865,6 +1865,56 @@ export async function saveClinicProfile(
     ]);
     if (result === "saved" || result === "unchanged" || result === "forbidden") return result;
     throw new Error("clinic_profile_save returned an unexpected result");
+  });
+}
+
+/* ─── Clinic logo (#268) ──────────────────────────────────────────────── */
+// One row per clinic in clinic_logos (0035), under row-level security. The one
+// write is clinic_logo_set, SECURITY DEFINER, which checks inside the database
+// that the actor is an active owner: the app role may only read the table.
+
+/** The stored logo's SHA-256 in hex, or null without a logo. */
+export async function clinicLogoVersion(clinicId: string): Promise<string | null> {
+  const [r] = await rows<{ version: string }>(
+    clinicId,
+    "SELECT encode(sha256(image),'hex') AS version FROM clinic_logos WHERE clinic_id = $1",
+    [clinicId],
+  );
+  return r?.version ?? null;
+}
+
+/** The stored logo, or null without one. */
+export async function clinicLogo(clinicId: string): Promise<{ contentType: string; image: Buffer } | null> {
+  const [r] = await rows<{ contentType: string; image: Buffer }>(
+    clinicId,
+    'SELECT content_type AS "contentType", image FROM clinic_logos WHERE clinic_id = $1',
+    [clinicId],
+  );
+  return r ?? null;
+}
+
+/**
+ * Saves the logo as `actorId`, or removes it when `logo` is null. 'forbidden'
+ * unless the actor is an active owner of the clinic; otherwise the new SHA-256,
+ * null after a removal. A database error is rethrown with its SQLSTATE only.
+ */
+export async function setClinicLogo(
+  clinicId: string,
+  actorId: string,
+  logo: { contentType: string; image: Uint8Array } | null,
+): Promise<string | null> {
+  return inClinic(clinicId, async (db) => {
+    const result = await callCheckoutFn(db, "clinic_logo_set", [
+      clinicId,
+      actorId,
+      logo?.contentType ?? null,
+      logo ? Buffer.from(logo.image) : null,
+    ]);
+    if (result === "forbidden") return result;
+    if (result === "saved" || result === "unchanged") {
+      return logo ? createHash("sha256").update(logo.image).digest("hex") : null;
+    }
+    throw new Error("clinic_logo_set returned an unexpected result");
   });
 }
 
