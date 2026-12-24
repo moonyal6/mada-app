@@ -558,6 +558,7 @@ const REQUIRED_GATED_HANDLERS = [
   "POST /api/subscription/change/undo", // #141 (PR 141c-0): red until 141c merges, the route does not exist
   "POST /api/subscription/cancel", // #142 (PR 142c-0): red until 142c merges, the route does not exist
   "POST /api/subscription/cancel/undo", // #142 (PR 142c-0): red until 142c merges, the route does not exist
+  "PUT /api/clinic/profile", // #267 (PR 267-0): red until 267a merges, the route does not exist
 ];
 
 const OPEN_PAGES = ["/", "/debug/sentry", "/h/x", "/signin", "/signout"];
@@ -569,6 +570,7 @@ const REQUIRED_GATED_PAGES = [
   "/session",
   "/followup",
   "/subscription",
+  "/settings", // #267 (PR 267-0): red until 267a merges, the page does not exist
 ];
 
 /* ─── Tests ────────────────────────────────────────────────────────────── */

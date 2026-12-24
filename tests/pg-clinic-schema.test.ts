@@ -300,6 +300,9 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0033_report_allowance.sql #144 (PR 144a-0): red on main until
           // 144a merges, by design.
           "0033_report_allowance.sql",
+          // 0034_clinic_profile.sql #267 (PR 267-0): red on main until 267a merges,
+          // by design.
+          "0034_clinic_profile.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,
