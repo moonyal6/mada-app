@@ -1035,7 +1035,7 @@ it is pinned with it.
   prototype); other cases show "awaiting preparation".
 - Appointments, patient invoices and inventory have no screens or routes (#262). Their tables and rows stay and the owner's export includes them.
 - **Not built** (per scope): authentication, roles, multi-clinic, VAT/e-invoice,
-  payments, reminders, settings, dashboards beyond the prototype's, own video
+  payments, reminders, dashboards beyond the prototype's, own video
   hosting.
 - **Demo identity:** the clinic name comes from `clinics` (#47) and the
   therapist's from the signed-in account (#48); nothing is hardcoded.

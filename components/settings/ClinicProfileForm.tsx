@@ -71,7 +71,7 @@ export function ClinicProfileForm({ initial, readOnly }: { initial: ClinicProfil
           <input
             id="clinic-name"
             type="text"
-            readOnly={readOnly}
+            readOnly={readOnly || busy}
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
@@ -82,7 +82,7 @@ export function ClinicProfileForm({ initial, readOnly }: { initial: ClinicProfil
             id="clinic-phone"
             type="tel"
             dir="ltr"
-            readOnly={readOnly}
+            readOnly={readOnly || busy}
             value={form.phone}
             onChange={(e) => setForm({ ...form, phone: e.target.value })}
           />
@@ -95,7 +95,7 @@ export function ClinicProfileForm({ initial, readOnly }: { initial: ClinicProfil
           <input
             id="clinic-address"
             type="text"
-            readOnly={readOnly}
+            readOnly={readOnly || busy}
             value={form.address}
             onChange={(e) => setForm({ ...form, address: e.target.value })}
           />
