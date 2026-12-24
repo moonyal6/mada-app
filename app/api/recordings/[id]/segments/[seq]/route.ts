@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { cookies } from "next/headers";
-import { getRecording, segmentPath, upsertSegment } from "@/lib/server/db";
+import { deleteSegmentAudio, getRecording, segmentPath, upsertSegment } from "@/lib/server/db";
 import { currentClinicId, refuseIfReadOnly, signedOut } from "@/lib/server/clinic";
 import { STT_COOKIE, normalizeSttChoice } from "@/lib/stt";
 import { enqueueSegment } from "@/lib/server/transcribe/queue";
@@ -48,7 +48,12 @@ export async function PUT(
 
   const preferred = normalizeSttChoice((await cookies()).get(STT_COOKIE)?.value);
   await fs.writeFile(segmentPath(id, seq, extFor(recording.mime)), buf);
-  await upsertSegment(clinicId, id, seq, buf.byteLength, preferred);
+  const updated = await upsertSegment(clinicId, id, seq, buf.byteLength, preferred);
+  if (updated === 0) {
+    // The segment's text is already stored: drop the re-uploaded audio.
+    await deleteSegmentAudio(id, seq, extFor(recording.mime));
+    return Response.json({ ok: true, seq });
+  }
   await enqueueSegment(clinicId, id, seq);
   return Response.json({ ok: true, seq });
 }

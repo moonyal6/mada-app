@@ -24,7 +24,8 @@ export async function POST(
   const segment = await getSegment(clinicId, id, seq);
   if (!segment) return Response.json({ error: "not_found" }, { status: 404 });
   const preferred = normalizeSttChoice((await cookies()).get(STT_COOKIE)?.value);
-  await setSegmentStatus(clinicId, id, seq, "uploaded", { error: "", provider: "", note: "", preferred });
+  const n = await setSegmentStatus(clinicId, id, seq, "uploaded", { error: "", provider: "", note: "", preferred });
+  if (n === 0) return Response.json({ error: "already_done" }, { status: 409 });
   await enqueueSegment(clinicId, id, seq);
   return Response.json({ ok: true });
 }

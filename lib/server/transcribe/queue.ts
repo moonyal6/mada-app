@@ -1,5 +1,6 @@
 import "server-only";
 import {
+  deleteSegmentAudio,
   getRecording,
   listClinicIds,
   listPendingSegments,
@@ -111,7 +112,8 @@ function pump(): void {
 async function run(job: Job): Promise<void> {
   const rec = await getRecording(job.clinicId, job.recordingId);
   if (!rec) return;
-  await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "transcribing");
+  if ((await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "transcribing")) === 0) return;
+  let committed = false;
   try {
     const result = await transcribeFile({
       filePath: segmentPath(job.recordingId, job.seq, extFor(rec.mime)),
@@ -119,12 +121,13 @@ async function run(job: Job): Promise<void> {
       prompt: (await transcriptTailBefore(job.clinicId, job.recordingId, job.seq)) || undefined,
       preferred: await segmentPreference(job.clinicId, job.recordingId, job.seq),
     });
-    await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "done", {
-      text: result.text,
-      provider: result.provider,
-      note: result.note,
-      error: "",
-    });
+    committed =
+      (await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "done", {
+        text: result.text,
+        provider: result.provider,
+        note: result.note,
+        error: "",
+      })) === 1;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const transient = err instanceof SttError ? err.transient : true;
@@ -132,13 +135,17 @@ async function run(job: Job): Promise<void> {
       // One automatic retry after a short pause — transient network blips.
       // Quota, key and unreadable-audio failures won't change in 4s: fail now
       // so the therapist sees why instead of waiting.
-      await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "uploaded", { error: message });
-      setTimeout(() => {
-        state().jobs.push({ ...job, attempt: job.attempt + 1 });
-        pump();
-      }, 4000);
+      const n = await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "uploaded", { error: message });
+      if (n === 1) {
+        setTimeout(() => {
+          state().jobs.push({ ...job, attempt: job.attempt + 1 });
+          pump();
+        }, 4000);
+      }
     } else {
       await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "failed", { error: message });
     }
   }
+  // Only after the text is stored (1 row). 0 = row gone; done over done is harmless (unlink sees ENOENT).
+  if (committed) await deleteSegmentAudio(job.recordingId, job.seq, extFor(rec.mime));
 }
