@@ -872,6 +872,19 @@ export function segmentPath(recordingId: string, seq: number, ext: string): stri
 }
 
 /**
+ * Remove a segment's audio file once its text is stored. Never rejects: a
+ * missing file is fine, any other failure is logged by code only.
+ */
+export async function deleteSegmentAudio(recordingId: string, seq: number, ext: string): Promise<void> {
+  try {
+    await fs.promises.unlink(segmentPath(recordingId, seq, ext));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") console.error(`[audio] could not delete ${recordingId}/${seq}: ${code ?? "unknown"}`);
+  }
+}
+
+/**
  * `preferred` is the device's transcription choice at upload time, stored
  * opaquely (the transcribe module interprets it) so a switch mid-recording
  * applies from the next segment on.
@@ -882,14 +895,14 @@ export async function upsertSegment(
   seq: number,
   bytes: number,
   preferred = "",
-): Promise<void> {
+): Promise<number> {
   const at = nowIso();
-  await write(
+  return write(
     clinicId,
     `INSERT INTO segments("recordingId",seq,status,text,error,bytes,preferred,"createdAt","updatedAt",clinic_id)
      VALUES ($1,$2,'uploaded','','',$3,$4,$5,$6,$7)
      ON CONFLICT("recordingId",seq) DO UPDATE SET status='uploaded', error='', bytes=excluded.bytes, preferred=excluded.preferred, "updatedAt"=excluded."updatedAt"
-     WHERE segments.clinic_id=excluded.clinic_id`,
+     WHERE segments.clinic_id=excluded.clinic_id AND segments.status <> 'done'`,
     [recordingId, seq, bytes, preferred, at, at, clinicId],
   );
 }
@@ -904,12 +917,12 @@ export async function setSegmentStatus(
   seq: number,
   status: SegmentStatus,
   fields: { text?: string; error?: string; provider?: string; note?: string; preferred?: string } = {},
-): Promise<void> {
-  await write(
+): Promise<number> {
+  return write(
     clinicId,
     `UPDATE segments SET status=$1, text=COALESCE($2, text), error=COALESCE($3, error),
        provider=COALESCE($4, provider), note=COALESCE($5, note), preferred=COALESCE($6, preferred), "updatedAt"=$7
-     WHERE "recordingId"=$8 AND seq=$9 AND clinic_id=$10`,
+     WHERE "recordingId"=$8 AND seq=$9 AND clinic_id=$10 AND (status <> 'done' OR $1 = 'done')`,
     [
       status,
       fields.text ?? null,
