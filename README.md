@@ -43,7 +43,8 @@ never reaches the database, so the first request that does (a code request or
 check, or one carrying a well-formed `mada_session` cookie) migrates it (the
 SQL files in `migrations/`, recorded in `schema_migrations`) and seeds the
 prototype's demo patients into an empty one. Uploaded audio goes to
-`data/recordings/`. To reset, stop the server, then
+`data/recordings/` and is deleted again: once a piece has been processed, or
+else by the scheduled cleanup 7 days after upload. To reset, stop the server, then
 `dropdb mada && createdb mada` (and delete `data/recordings/` if you want the
 audio gone too; the role survives a drop). Without `DATABASE_URL` every request fails with a 500; there
 is no fallback store. The app is a plain Node server — not serverless —
@@ -110,13 +111,15 @@ untouched.
 
 | Option | Arabic quality | Latency | Data path | Verdict |
 |---|---|---|---|---|
-| **OpenAI `gpt-4o-transcribe`** | best of the hosted options for Gulf dialect | ~2–4s per 15s segment | audio leaves the clinic to OpenAI | **Recommended for the pilot** when a key is available |
-| Groq `whisper-large-v3` | good MSA, weaker on dialect | ~1s per segment | audio leaves the clinic to Groq | cheapest; fine for the demo |
-| **Local whisper.cpp** (`large-v3-turbo`, Metal on Apple Silicon) | good; near-identical to Groq's model | ~1.5–3s per segment once warm | **audio never leaves the clinic machine** | what this demo was verified with; the PDPL-friendly path and the fallback for flaky clinic wifi |
+| **OpenAI `gpt-4o-transcribe`** | best of the hosted options for Gulf dialect | ~2–4s per 15s segment | audio leaves the app server to OpenAI | **Recommended for the pilot** when a key is available |
+| Groq `whisper-large-v3` | good MSA, weaker on dialect | ~1s per segment | audio leaves the app server to Groq | cheapest; fine for the demo |
+| **Local whisper.cpp** (`large-v3-turbo`, Metal on Apple Silicon) | good; near-identical to Groq's model | ~1.5–3s per segment once warm | **audio is not sent to any outside service** | what this demo was verified with; the PDPL-friendly path and the fallback for flaky clinic wifi |
 
 Both hosted options are the same code path (OpenAI-compatible multipart
 endpoint). The consent text shown to the therapist names every provider the
-audio may reach under the current choice.
+audio may reach under the current choice. It calls the app server *خادم
+مدى*, and says each piece's audio is deleted from it once converted, or after
+7 days at most if it can't be.
 
 **Choosing and switching the provider.** Under the recorder there is a
 picker, *مزوّد التفريغ*, listing every provider the server knows with its
@@ -954,7 +957,10 @@ it is pinned with it.
   therapist as a red "reconnecting" badge), so nothing recorded before or
   during the drop is lost. Consent is captured before the first recording of a
   session and stored with a timestamp (`sessions.consentAt`); the server
-  refuses to open a recording without it.
+  refuses to open a recording without it. A piece's audio is deleted from the
+  app server once it has been processed; audio that could not be processed is
+  deleted 7 days after upload by the scheduled cleanup. The transcript text
+  stays on the session.
 - **Transcription** (`lib/server/transcribe/queue.ts`): an in-process queue
   transcribes segments as they land, retries once when the failure was
   transient (rate limit, outage), then marks `failed` with an Arabic reason —
@@ -971,8 +977,9 @@ it is pinned with it.
   as Markdown, editable, then sealed. Manual copy/paste remains as a fallback
   mode but is never required.
 - **Persistence**: Postgres via `pg`, one pool per process; schema changes are
-  forward-only SQL files in `migrations/`. Audio stays on disk under
-  `MADA_DATA_DIR/recordings`. Session drafts autosave
+  forward-only SQL files in `migrations/`. Audio is held under
+  `MADA_DATA_DIR/recordings` only until it is deleted (see Voice capture).
+  Session drafts autosave
   (debounced, deduped) and can be resumed from the patient file; refresh and
   server restart lose nothing. A finished session refuses further saves (409
   not_draft); a tab that still had edits reloads it, shows it as finished and
@@ -998,7 +1005,7 @@ it is pinned with it.
 - Appointments, patient invoices and inventory have no screens or routes (#262). Their tables and rows stay and the owner's export includes them.
 - **Not built** (per scope): authentication, roles, multi-clinic, VAT/e-invoice,
   payments, reminders, settings, dashboards beyond the prototype's, own video
-  hosting, audio deletion workflow (audio stays under `data/recordings/`).
+  hosting.
 - **Demo identity:** the clinic name comes from `clinics` (#47) and the
   therapist's from the signed-in account (#48); nothing is hardcoded.
 
