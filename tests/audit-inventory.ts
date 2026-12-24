@@ -169,6 +169,7 @@ export const OTHER_EXPORTS = [
   "staffName",
   "listClinicIds",
   "segmentPath",
+  "deleteSegmentAudio",
   "loginCodeIssue",
   "loginCodeCheck",
   "authSessionCreate",
