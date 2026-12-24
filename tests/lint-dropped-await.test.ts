@@ -104,7 +104,7 @@ describe("#34 dropped awaits fail lint", () => {
   it(
     "T3: a dropped await on setSegmentStatus in lib/server/transcribe/queue.ts is a no-floating-promises error on that line",
     async () => {
-      const call = 'setSegmentStatus(job.clinicId, job.recordingId, job.seq, "transcribing");';
+      const call = 'setSegmentStatus(job.clinicId, job.recordingId, job.seq, "failed", { error: message });';
       const { messages, line } = await mutate(QUEUE, `await ${call}`, call);
       expect(hitsOf(messages, FLOATING)).toContainEqual([line, 2]);
     },
