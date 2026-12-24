@@ -41,6 +41,11 @@ import {
 // G1 and G2 are red on main by design, until 137a merges: neither the route
 // nor the page exists, so `gated includes ...` is false for each.
 //
+// #265 (PR 265b-0, tests only): OPEN_HANDLERS gains `POST /api/audio/cleanup` (a
+// bearer secret, no session), sorted before `POST /api/auth/code`; its no-cookie
+// answer is the JSON 404, no-store (the secret is unset), and the title says
+// "open eleven". G1 is red on main until 265b merges: the route does not exist.
+//
 // #139 (PR 139b-0, tests only): OPEN_HANDLERS gains `POST /api/payments/renewals` (a
 // bearer secret, no session), its no-cookie answer is the JSON 404, and the title
 // says "open ten". G1 is red on main until 139b merges: the route does not exist.
@@ -525,6 +530,7 @@ const OPEN_HANDLERS = [
   "GET /api/auth/session",
   "GET /api/debug/sentry",
   "GET /api/subscription/checkout/return", // #138 (PR 138b-0): no session, the provider's redirect
+  "POST /api/audio/cleanup", // #265 (PR 265b-0): no session, a bearer secret; red until 265b merges
   "POST /api/auth/code",
   "POST /api/auth/code/check",
   "POST /api/auth/signout",
@@ -575,7 +581,7 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
   }, 60_000);
 
   it(
-    "G1: every API handler but the pinned open ten refuses six signed-out cookies with 401 signed_out, no-store, before validating and with no write; a valid session is never refused, and the open handlers stay open",
+    "G1: every API handler but the pinned open eleven refuses six signed-out cookies with 401 signed_out, no-store, before validating and with no write; a valid session is never refused, and the open handlers stay open",
     () =>
       withCleanup(async (defer) => {
         // Done-when "a test requests every clinic route signed out" (D1,
@@ -626,6 +632,8 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           "POST /api/payments/webhook": noStoreTold(await call(server, "POST", "/api/payments/webhook", null, "x")),
           // #139 (PR 139b-0): with no provider the renewals route answers the JSON 404, no-store. Red until 139b merges.
           "POST /api/payments/renewals": noStoreTold(await call(server, "POST", "/api/payments/renewals", null, "x")),
+          // #265 (PR 265b-0): with no secret set the cleanup route answers the JSON 404, no-store. Red until 265b merges.
+          "POST /api/audio/cleanup": noStoreTold(await call(server, "POST", "/api/audio/cleanup", null, "x")),
         };
 
         expect({
@@ -657,6 +665,7 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
             "GET /api/subscription/checkout/return": { status: 404, body: '{"error":"not_found"}', "no-store": true },
             "POST /api/payments/webhook": { status: 404, body: '{"error":"not_found"}', "no-store": true },
             "POST /api/payments/renewals": { status: 404, body: '{"error":"not_found"}', "no-store": true }, // #139 (PR 139b-0)
+            "POST /api/audio/cleanup": { status: 404, body: '{"error":"not_found"}', "no-store": true }, // #265 (PR 265b-0)
           },
         });
       }),
