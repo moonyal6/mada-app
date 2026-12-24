@@ -528,8 +528,11 @@ describe("the scheduled audio cleanup (#265)", () => {
           expect(shown(a), `refused ${i}: body`).toEqual({ error: "unauthorized" });
           expect(a.cache, `refused ${i}: cache-control`).toContain("no-store");
         }
-        const lines = await until(() => cleanupLines(env.server).filter((l) => l === "[audio-cleanup] refused: bad secret").length >= 1, 5000);
+        const refusedLines = () => cleanupLines(env.server).filter((l) => l === "[audio-cleanup] refused: bad secret").length;
+        const lines = await until(() => refusedLines() >= 3, 5000);
         expect(lines, "the log has [audio-cleanup] refused: bad secret").toBe(true);
+        await new Promise((r) => setTimeout(r, 300));
+        expect(refusedLines(), "one refused line per refused call (3 calls)").toBe(3);
         expect(env.server.log(), "the sent token is not in the log").not.toContain(wrong);
 
         expect(present(f), "the seeded done file is still there after every refused call").toBe(true);
@@ -722,6 +725,7 @@ describe("the scheduled audio cleanup (#265)", () => {
         await addRecording(env.db, { clinic: "c1", rid: r1, segs: [{ seq: 1, status: "done" }] });
         await addRecording(env.db, { clinic: c2, rid: r2, segs: [{ seq: 1, status: "done" }] });
         const f1 = put(env, r1, "1.webm", DAY);
+        const f2 = put(env, r2, "1.webm", DAY);
 
         await withClinicTrap(env, c2, `PERFORM pg_sleep(40);`, async () => {
           const t0 = Date.now();
@@ -731,6 +735,7 @@ describe("the scheduled audio cleanup (#265)", () => {
           expect(ms, "the answer came in under 38 s").toBeLessThan(38_000);
           expect(counts.clinics_failed, "clinics_failed").toBe(1);
           expect(present(f1), "c1's done file is gone").toBe(false);
+          expect(present(f2), "c2's file stays (its clinic failed, so it is unclassifiable)").toBe(true);
 
           const events = await waitEvents(env.ingest!, 1);
           expect(events.map((e) => e.message)).toEqual(["audio-cleanup: clinic failed (57014)"]);
@@ -747,6 +752,7 @@ describe("the scheduled audio cleanup (#265)", () => {
         const rid = uniq("r_t16");
         await addRecording(env.db, { clinic: "c1", rid, segs: [{ seq: 1, status: "done" }] });
         const f = put(env, rid, "1.webm", DAY);
+        const orphan = put(env, uniq("odir_t16"), "1.webm", 8 * DAY);
 
         try {
           await env.db.query(`REVOKE SELECT ON clinics FROM mada_app`);
@@ -764,6 +770,7 @@ describe("the scheduled audio cleanup (#265)", () => {
           expect(typeof a.body === "string" ? a.text.slice(0, 60) : a.body).toEqual({ error: "cleanup_failed" });
           expect(a.cache, "cache-control").toContain("no-store");
           expect(present(f), "the done file is still there").toBe(true);
+          expect(present(orphan), "the old orphan is still there (nothing is deleted after listClinicIds fails)").toBe(true);
           const logged = await until(() => cleanupLines(env.server).includes("[audio-cleanup] run failed (42501)"), 5000);
           expect(logged, "the log line [audio-cleanup] run failed (42501)").toBe(true);
 
@@ -777,6 +784,7 @@ describe("the scheduled audio cleanup (#265)", () => {
 
         expect200(await runCleanup(env.server));
         expect(present(f), "after the re-grant the file is gone").toBe(false);
+        expect(present(orphan), "after the re-grant the old orphan is gone").toBe(false);
       }),
     ONE_TEST_MS,
   );
