@@ -214,6 +214,12 @@ export type StaffMember = {
 export type SeatUsage = { used: number; limit: number };
 
 /**
+ * The clinic's profile as its owner's settings screen shows it (#267). `phone`
+ * and `address` are null until the owner first saves them.
+ */
+export type ClinicProfile = { name: string; phone: string | null; address: string | null };
+
+/**
  * The kinds of row in the audit record: the two opens (0014), the six
  * changes (0015) and the owner's view of a patient's record (0016, #113).
  */

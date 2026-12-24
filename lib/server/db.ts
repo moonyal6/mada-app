@@ -9,6 +9,7 @@ import type {
   AuditKind,
   ClinicalSession,
   ClinicExport,
+  ClinicProfile,
   ExportAdherence,
   ExportPainLog,
   ExportRecording,
@@ -1822,6 +1823,49 @@ export async function reactivateStaff(
     return result;
   }
   throw new Error("staff_reactivate returned an unexpected result");
+}
+
+/* ─── Clinic profile (#267) ───────────────────────────────────────────── */
+// The owner's settings screen. The name is clinics.name; the phone and the
+// address are in clinic_profiles (0034), under row-level security. The one
+// write is clinic_profile_save, SECURITY DEFINER, which checks inside the
+// database that the actor is an active owner of the clinic: the app role has
+// no write grant on either table.
+
+/** The clinic's name, phone and address; phone and address null until first saved. */
+export async function clinicProfile(clinicId: string): Promise<ClinicProfile> {
+  const [r] = await rows<{ name: string; phone: string | null; address: string | null }>(
+    clinicId,
+    `SELECT c.name, p.phone, p.address
+FROM clinics c LEFT JOIN clinic_profiles p ON p.clinic_id = c.id
+WHERE c.id = $1`,
+    [clinicId],
+  );
+  if (!r) throw new Error(`No clinic "${clinicId}" in clinics.`);
+  return { name: r.name, phone: r.phone, address: r.address };
+}
+
+/**
+ * Saves the clinic's profile as `actorId`. The values are already normalised.
+ * 'forbidden' unless the actor is an active owner of the clinic; 'unchanged'
+ * writes nothing. A database error is rethrown with its SQLSTATE only.
+ */
+export async function saveClinicProfile(
+  clinicId: string,
+  actorId: string,
+  input: { name: string; phone: string; address: string },
+): Promise<"saved" | "unchanged" | "forbidden"> {
+  return inClinic(clinicId, async (db) => {
+    const result = await callCheckoutFn(db, "clinic_profile_save", [
+      clinicId,
+      actorId,
+      input.name,
+      input.phone,
+      input.address,
+    ]);
+    if (result === "saved" || result === "unchanged" || result === "forbidden") return result;
+    throw new Error("clinic_profile_save returned an unexpected result");
+  });
 }
 
 /* ─── Checkout (#138) ─────────────────────────────────────────────────── */
