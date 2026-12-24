@@ -881,17 +881,50 @@ export async function segmentAudioExists(recordingId: string, seq: number, ext: 
   }
 }
 
+export type RemoveOutcome = { outcome: "deleted" } | { outcome: "missing" } | { outcome: "failed"; code: string };
+
+/**
+ * The one place a recording file is removed (#265). Never rejects, logs
+ * nothing: the caller decides what a failure means.
+ */
+export async function removeRecordingFile(dir: string, name: string): Promise<RemoveOutcome> {
+  const bad = (v: string) => v === "" || v === "." || v === ".." || /[/\\\0]/.test(v);
+  if (bad(dir) || bad(name)) return { outcome: "failed", code: "invalid_name" };
+  try {
+    await fs.promises.unlink(path.join(RECORDINGS_DIR, dir, name));
+    return { outcome: "deleted" };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { outcome: "missing" };
+    return { outcome: "failed", code: typeof code === "string" ? code : "unknown" };
+  }
+}
+
 /**
  * Remove a segment's audio file once its text is stored. Never rejects: a
  * missing file is fine, any other failure is logged by code only.
  */
 export async function deleteSegmentAudio(recordingId: string, seq: number, ext: string): Promise<void> {
-  try {
-    await fs.promises.unlink(segmentPath(recordingId, seq, ext));
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") console.error(`[audio] could not delete ${recordingId}/${seq}: ${code ?? "unknown"}`);
-  }
+  const r = await removeRecordingFile(recordingId, `${seq}.${ext}`);
+  if (r.outcome === "failed") console.error(`[audio] could not delete ${recordingId}/${seq}: ${r.code}`);
+}
+
+/**
+ * For the audio cleanup (#265): every recording of one clinic among `recordingIds`,
+ * with its segments' states (seq and status are null for a recording with none).
+ */
+export async function segmentFileStates(
+  clinicId: string,
+  recordingIds: string[],
+): Promise<{ recordingId: string; mime: string; seq: number | null; status: SegmentStatus | null }[]> {
+  return inClinic(clinicId, async (db) => {
+    await db.query("SELECT set_config('statement_timeout','30s',true)");
+    const res = await db.query<{ recordingId: string; mime: string; seq: number | null; status: SegmentStatus | null }>(
+      `SELECT r.id AS "recordingId", r.mime, s.seq, s.status FROM recordings r LEFT JOIN segments s ON s."recordingId"=r.id AND s.clinic_id=r.clinic_id WHERE r.clinic_id=$1 AND r.id = ANY($2::text[])`,
+      [clinicId, recordingIds],
+    );
+    return res.rows;
+  });
 }
 
 /**
