@@ -633,6 +633,10 @@ describe("row-level security (#10)", () => {
             // profile; writes go through clinic_profile_save. It has no grant
             // on clinic_profile_events. Red on main until 267a merges.
             "public.clinic_profiles": "SELECT",
+            // 0035_clinic_logo.sql #268 (PR 268-0): the app role reads its clinic's
+            // logo; writes go through clinic_logo_set. It has no grant on
+            // clinic_logo_events. Red on main until 268a merges.
+            "public.clinic_logos": "SELECT",
             // 0011_staff_events.sql (#70, PR 70-0): the app role reads its
             // clinic's staff events and never writes them. Red on main until
             // 70a merges, by design.
