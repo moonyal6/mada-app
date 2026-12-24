@@ -29,6 +29,9 @@ const STAFF_ITEM: NavItem = { key: "staff", href: "/staff", label: "فريق ا�
 /** Shown to owners only, after the team item (#137). */
 const SUBSCRIPTION_ITEM: NavItem = { key: "subscription", href: SUBSCRIPTION_PATH, label: "اشتراك العيادة", icon: "billing" };
 
+/** Shown to owners only, after the subscription item (#267). */
+const SETTINGS_ITEM: NavItem = { key: "settings", href: "/settings", label: "إعدادات العيادة", icon: "book" };
+
 const SUBTITLE: Record<string, string> = {
   dashboard: "نظرة سريعة على العيادة اليوم",
   patients: "ملفات المرضى وتاريخهم",
@@ -36,6 +39,7 @@ const SUBTITLE: Record<string, string> = {
   followup: "حالة المرضى والتزامهم بالتمارين",
   staff: "إضافة المعالجين وإيقاف حساباتهم",
   subscription: "الخطة والمقاعد وفواتير الاشتراك",
+  settings: "اسم العيادة وهاتفها وعنوانها",
 };
 
 type Counts = { patients: number };
@@ -67,7 +71,7 @@ export function ClinicShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [counts, setCounts] = useState<Counts | null>(null);
 
-  const nav = isOwner ? [...NAV, STAFF_ITEM, SUBSCRIPTION_ITEM] : NAV;
+  const nav = isOwner ? [...NAV, STAFF_ITEM, SUBSCRIPTION_ITEM, SETTINGS_ITEM] : NAV;
 
   const moduleKey =
     nav.find((n) => pathname === n.href || pathname.startsWith(n.href + "/"))

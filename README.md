@@ -777,6 +777,37 @@ answer is `Cache-Control: no-store`:
 Production can't send login codes until #50, so an added therapist can sign
 in only locally or on staging for now.
 
+### Clinic profile
+
+An owner has a `/settings` screen (sidebar item `إعدادات العيادة`, shown to
+owners only) with the clinic's name, phone and address. A therapist who opens
+it is sent to `/dashboard`. The name is the one in the sidebar, which changes
+as soon as it is saved; other open tabs show it on their next full load.
+
+All three fields are required on every save. The name (up to 100 characters)
+and the address (up to 300, one line) are trimmed and lose invisible format
+characters. The phone follows the sign-in rule: `+`, country code and number,
+mobile or landline, with Arabic digits and separators accepted.
+
+The name stays in `clinics.name`; the phone and address are in
+`clinic_profiles` (`0034_clinic_profile.sql`), one row per clinic under
+row-level security, and no row until the first save. The app role writes
+neither: both go through the database function `clinic_profile_save`, which
+checks that the actor is an active owner of the clinic. While a clinic is
+read-only the owner sees the values and can't save.
+
+`PUT /api/clinic/profile` takes `{"name": …, "phone": …, "address": …}` and
+ignores any other field. Every answer is `Cache-Control: no-store`, checked in
+this order: 401 `signed_out`; 403 `forbidden` for a therapist; 403
+`clinic_read_only`; 400 `invalid_json`, `invalid_name`, `invalid_phone` or
+`invalid_address`; then 200 `{"profile": {"name", "phone", "address"}}` with
+the values as stored. There is no `GET`: the page reads them on the server.
+
+Each save that changes something writes one row to `clinic_profile_events`:
+the clinic, the owner who acted, the old and new name, phone and address, and
+the time. A save that changes nothing writes nothing. The app role has no
+grant on that table and no screen shows it.
+
 ### Who opened or changed a patient's data
 
 Opening a patient's data, and each clinical change listed below, writes a row
@@ -1004,7 +1035,7 @@ it is pinned with it.
   prototype); other cases show "awaiting preparation".
 - Appointments, patient invoices and inventory have no screens or routes (#262). Their tables and rows stay and the owner's export includes them.
 - **Not built** (per scope): authentication, roles, multi-clinic, VAT/e-invoice,
-  payments, reminders, settings, dashboards beyond the prototype's, own video
+  payments, reminders, dashboards beyond the prototype's, own video
   hosting.
 - **Demo identity:** the clinic name comes from `clinics` (#47) and the
   therapist's from the signed-in account (#48); nothing is hardcoded.
