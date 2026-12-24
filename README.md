@@ -72,6 +72,8 @@ proxy (Caddy, nginx) in front when demoing over the LAN.
 | `MADA_DATA_DIR` | no | Recordings only, under `recordings/` (default `./data`). |
 | `MADA_PAYMENTS` | no | Payment provider. Empty (default) means no provider. `fake` is the fake provider for tests and staging; the server refuses to start with it unless `RAILWAY_ENVIRONMENT_NAME` is empty or `staging`. Any other value also refuses to start. With `fake`, `POST /api/payments/simulate` (owner session) stands in for the provider's page and webhook delivery: staging only, one replica. The webhook path is `/api/payments/webhook`. `charge_outcomes` (`outcomes`: 1 to 20 of `succeed`, `decline`, `timeout`) queues the answers of the next renewal charges. |
 | `MADA_RENEWALS_SECRET` | no | At least 32 characters after trimming. Empty or shorter: `POST /api/payments/renewals` answers 404. The caller sends `Authorization: Bearer <secret>`. A cron calls it before `scripts/subscription-job.mjs` once a real provider runs (#183). The pass also deletes the saved card of each clinic whose cancellation has taken effect, so it must run before that job. |
+| `MADA_AUDIO_CLEANUP_SECRET` | no | At least 32 characters after trimming. Empty or shorter: `POST /api/audio/cleanup` answers 404. Set it on the app service and on the `audio-cleanup` cron service (see "Scheduled audio cleanup"). |
+| `MADA_APP_URL` | no | Read only by `scripts/audio-cleanup.mjs`: the app's public URL, starting with `http://` or `https://`. |
 | `SENTRY_DSN` | no | Server error tracking. Empty → the SDK is never initialised. The subscription job's cron service also reads it, to report its failures (tag `job: subscription-transitions`). |
 | `NEXT_PUBLIC_SENTRY_DSN` | no | Browser error tracking, same DSN. Inlined at **build** time. The only `NEXT_PUBLIC_` variable: a DSN can only submit events, so it is public by design. |
 | `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | no | Source-map upload during `next build`, so stack traces are readable. Without the token nothing is generated or uploaded (CI and local builds need no secrets); after upload the maps are deleted so they are never served. |
@@ -534,6 +536,65 @@ DATABASE_OWNER_URL='postgres://<you>@localhost:<port>/mada' node scripts/subscri
    `environment: staging`. Then restore it.
 5. After a day the cron history shows hourly runs, all exit 0. Add a Sentry
    alert on new issues tagged `job: subscription-transitions`.
+
+### Scheduled audio cleanup
+
+`scripts/audio-cleanup.mjs` (#265) is a caller: it sends
+`POST /api/audio/cleanup` to the app with `Authorization: Bearer <secret>`. The
+deletion runs inside the app, because the audio is on the app service's volume,
+which a cron service can't mount.
+
+What a run deletes:
+
+- Only regular files two levels down in `recordings/`. Directories, symlinks
+  and strays are never touched.
+- A file's age is its mtime.
+- Audio whose text is already stored: deleted on the next run, at any age.
+- Other audio: deleted 7 days after upload.
+- Orphans (audio no session points to): deleted by the same 7-day rule.
+- Every clinic is covered, read-only ones included.
+- If any clinic fails to answer, orphans are kept for that run.
+
+The app answers with counts only: `done`, `expired`, `orphaned`, `kept`,
+`failed`, `clinics_failed`.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The app answered 200 and nothing failed. stdout is the app's body, one line. |
+| 1 | The app could not be reached, answered something other than 200, or the 200 has `failed + clinics_failed > 0` (stdout is the body then). |
+| 2 | `MADA_APP_URL` or `MADA_AUDIO_CLEANUP_SECRET` is missing or not usable. Nothing was sent. |
+
+Failures of the caller go to Sentry with the tag `job: audio-cleanup` (stage
+`config` or `call`). The app reports file, clinic and run failures with the
+same tag. `SENTRY_DSN` is optional.
+
+Running the script against a local server deletes audio from that server's
+`./data`. Don't point `MADA_APP_URL` at one you want to keep.
+
+The cleanup only reads real directories and only unlinks regular files, but Node has no `unlinkat`, so something that can already write to the volume and swaps a recording directory for a symlink mid-run could redirect a deletion; the app never creates symlinks.
+
+**Backups.** As of 2026-12-24 neither the production nor the staging app
+volume has backups or a backup schedule (Railway, mada-app, Backups tab), so
+deleted audio is not kept in any volume backup. If a schedule is turned on
+later, each backup holds the audio that was on the volume when it was taken,
+until Railway expires that backup (the expiry is shown per backup). Restoring
+one brings that audio back until the next run deletes it again: text-stored
+audio at once, other audio once its file is 7 days old by mtime. Postgres
+backups are separate and hold no audio.
+
+**Railway cron service** (staging first, then production):
+
+1. Create a service `audio-cleanup` from this repo.
+   - Start Command: `node scripts/audio-cleanup.mjs`.
+   - Cron Schedule: `35 * * * *` (hourly, at minute 35 UTC).
+   - Restart Policy: Never. No volume, no domain, no healthcheck path.
+2. Variables on `audio-cleanup`: `MADA_APP_URL` is that environment's public
+   URL; `MADA_AUDIO_CLEANUP_SECRET` and `SENTRY_DSN` are reference variables to
+   the app service's values. The app service also needs
+   `MADA_AUDIO_CLEANUP_SECRET` (at least 32 characters).
+3. After the deploy, "Run now": the log shows one JSON line and the exit is 0.
+   In production the first run's `done` count includes the audio left from
+   before #264.
 
 ### Login codes
 
