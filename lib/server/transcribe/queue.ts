@@ -146,6 +146,6 @@ async function run(job: Job): Promise<void> {
       await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "failed", { error: message });
     }
   }
-  // Only after the text is stored; a row already done elsewhere returns 0.
+  // Only after the text is stored (1 row). 0 = row gone; done over done is harmless (unlink sees ENOENT).
   if (committed) await deleteSegmentAudio(job.recordingId, job.seq, extFor(rec.mime));
 }
