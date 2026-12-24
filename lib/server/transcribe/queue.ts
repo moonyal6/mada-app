@@ -4,6 +4,7 @@ import {
   getRecording,
   listClinicIds,
   listPendingSegments,
+  segmentAudioExists,
   segmentPath,
   segmentPreference,
   setSegmentStatus,
@@ -21,6 +22,9 @@ import { providerConcurrency, transcribeFile } from "./index";
  * Survives dev HMR via globalThis; survives a server restart by re-enqueuing
  * every `uploaded`/`transcribing` row, in every clinic, on first load.
  */
+
+export const AUDIO_EXPIRED_MESSAGE =
+  "انتهت مدة حفظ الملف الصوتي لهذا المقطع (٧ أيام من رفعه) فحُذف، ولا يمكن إعادة تفريغه. اكتب ما قيل فيه يدوياً.";
 
 /** `clinicId` is the clinic every db call for the job acts for (#10). */
 type Job = { clinicId: string; recordingId: string; seq: number; attempt: number };
@@ -113,6 +117,10 @@ async function run(job: Job): Promise<void> {
   const rec = await getRecording(job.clinicId, job.recordingId);
   if (!rec) return;
   if ((await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "transcribing")) === 0) return;
+  if (!(await segmentAudioExists(job.recordingId, job.seq, extFor(rec.mime)))) {
+    await setSegmentStatus(job.clinicId, job.recordingId, job.seq, "failed", { error: AUDIO_EXPIRED_MESSAGE });
+    return;
+  }
   let committed = false;
   try {
     const result = await transcribeFile({

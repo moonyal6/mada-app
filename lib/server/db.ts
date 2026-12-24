@@ -871,6 +871,16 @@ export function segmentPath(recordingId: string, seq: number, ext: string): stri
   return path.join(RECORDINGS_DIR, recordingId, `${seq}.${ext}`);
 }
 
+export async function segmentAudioExists(recordingId: string, seq: number, ext: string): Promise<boolean> {
+  try {
+    await fs.promises.stat(segmentPath(recordingId, seq, ext));
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return !(code === "ENOENT" || code === "ENOTDIR");
+  }
+}
+
 /**
  * Remove a segment's audio file once its text is stored. Never rejects: a
  * missing file is fine, any other failure is logged by code only.
