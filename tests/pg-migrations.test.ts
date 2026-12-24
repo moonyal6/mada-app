@@ -630,6 +630,26 @@ const TABLES: Record<string, Record<string, Col>> = {
     expires_at: tz,
     settled_at: nullableTz,
   },
+  // #267 (PR 267-0): red on main until 267a merges, by design.
+  // 0034_clinic_profile.sql: a clinic's phone and address, and one row per
+  // change. The old phone and address are NULL on a clinic's first save.
+  clinic_profiles: {
+    clinic_id: text(),
+    phone: text(),
+    address: text(),
+  },
+  clinic_profile_events: {
+    id: { type: "bigint", notNull: true, identity: true },
+    clinic_id: text(),
+    actor_id: text(),
+    old_name: text(),
+    new_name: text(),
+    old_phone: nullableText,
+    new_phone: text(),
+    old_address: nullableText,
+    new_address: text(),
+    at: tz,
+  },
   // #139 (PR 139a-0): one row per verified provider event.
   payment_webhook_events: {
     event_id: text(),
@@ -681,6 +701,9 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   subscription_bank_transfers: ["attempt_id"],
   // #144 (PR 144a-0): red on main until 144a merges, by design.
   report_generations: ["id"],
+  // #267 (PR 267-0): red on main until 267a merges, by design.
+  clinic_profiles: ["clinic_id"],
+  clinic_profile_events: ["id"],
   patients: ["id"],
   appointments: ["id"],
   invoices: ["id"],
@@ -812,6 +835,12 @@ const FOREIGN_KEYS = [
   // 0033_report_allowance.sql #144 (PR 144a-0): red on main until 144a merges,
   // by design. A reservation's clinic.
   `report_generations(clinic_id) → clinics(id) ${NO_ACTION}`,
+
+  // 0034_clinic_profile.sql #267 (PR 267-0): red on main until 267a merges, by design.
+  // Each profile's and event's clinic, and the event's actor in that clinic.
+  `clinic_profiles(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `clinic_profile_events(clinic_id) → clinics(id) ${NO_ACTION}`,
+  `clinic_profile_events(actor_id, clinic_id) → memberships(staff_id, clinic_id) ${NO_ACTION}`,
 ].sort();
 
 /**
@@ -846,7 +875,7 @@ const UNIQUE = [
   "subscription_bank_transfers(invoice_number)",
 ].sort();
 
-/** The thirty-three migrations, in the order the runner applies them. */
+/** The thirty-four migrations, in the order the runner applies them. */
 const LEDGER = [
   "0001_init.sql",
   "0002_clinics.sql",
@@ -898,6 +927,8 @@ const LEDGER = [
   "0032_enterprise_no_card.sql",
   // #144 (PR 144a-0): red on main until 144a merges, by design.
   "0033_report_allowance.sql",
+  // #267 (PR 267-0): red on main until 267a merges, by design.
+  "0034_clinic_profile.sql",
 ];
 
 /**
@@ -1139,7 +1170,7 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         expect(schema.indexes, "indexes").toEqual(INDEXES);
 
         // The runner's own table: its columns are the implementation's
-        // choice, but it holds exactly thirty-three migrations, 0001_init.sql,
+        // choice, but it holds exactly thirty-four migrations, 0001_init.sql,
         // 0002_clinics.sql, 0003_rls.sql (#10), 0004_staff.sql (#43),
         // 0005_login_codes.sql (#45), 0006_auth_sessions.sql (#46),
         // 0007_session_staff.sql (#48), 0008_manage_staff.sql (#49),
@@ -1158,7 +1189,8 @@ describe("migrations on Postgres (#30, 8b-2)", () => {
         // 0030_charge_attempt_method.sql #199 (PR 199-0) and
         // 0031_bank_transfers.sql #143 (PR 143a-0) and
         // 0032_enterprise_no_card.sql #143 (PR 143b-0) and
-        // 0033_report_allowance.sql #144 (PR 144a-0), one row each.
+        // 0033_report_allowance.sql #144 (PR 144a-0) and
+        // 0034_clinic_profile.sql #267 (PR 267-0), one row each.
         const ledger = await db.query("SELECT * FROM schema_migrations");
         const names = ledger.map((row) =>
           Object.values(row).filter((v) => typeof v === "string" && v.endsWith(".sql")),

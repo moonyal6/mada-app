@@ -240,9 +240,12 @@ export const OTHER_EXPORTS = [
   "segmentAudioExists",
   // #265 (PR 265b-0): red on main until 265b merges, by design.
   "removeRecordingFile",
+  // #267 (PR 267-0): red on main until 267a merges, by design.
+  "clinicProfile",
+  "saveClinicProfile",
 ];
 
-/** The inventory: 44 handlers in 39 route files, and the 17 other files under app/. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
+/** The inventory: 45 handlers in 40 route files, and the 18 other files under app/. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -310,6 +313,8 @@ export const INVENTORY: Inventory = {
     "POST /api/subscription/cancel/undo": "none",
     // #265 (PR 265b-0): red on main until 265b merges, by design. The cleanup runs on a bearer secret and touches no patient's data.
     "POST /api/audio/cleanup": "none",
+    // #267 (PR 267-0): red on main until 267a merges, by design. The clinic's own name, phone and address: no patient.
+    "PUT /api/clinic/profile": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
@@ -319,6 +324,8 @@ export const INVENTORY: Inventory = {
     "app/page.tsx": "none",
     "app/(clinic)/layout.tsx": "none",
     "app/(clinic)/staff/page.tsx": "none",
+    // #267 (PR 267-0): red on main until 267a merges, by design.
+    "app/(clinic)/settings/page.tsx": "none",
     "app/(clinic)/subscription/page.tsx": "none",
     "app/(clinic)/patients/[id]/audit/page.tsx": "none",
     "app/debug/sentry/page.tsx": "none",

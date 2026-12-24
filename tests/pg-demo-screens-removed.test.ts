@@ -185,7 +185,7 @@ describe("the appointments, billing and inventory screens are gone (#262)", () =
   );
 
   it(
-    "T3: the sidebar links to dashboard, patients, session, followup (and, for the owner, staff and subscription) and to no removed screen, and carries none of the three removed labels",
+    "T3: the sidebar links to dashboard, patients, session, followup (and, for the owner, staff, subscription and settings) and to no removed screen, and carries none of the three removed labels",
     () =>
       withServerOnFreshDb(async (ctx) => {
         const { server } = ctx;
@@ -201,7 +201,8 @@ describe("the appointments, billing and inventory screens are gone (#262)", () =
         const seen: Record<string, unknown> = {};
         const want: Record<string, unknown> = {};
         for (const [who, cookie, links] of [
-          ["owner", o1.cookie, ["/dashboard", "/patients", "/session", "/followup", "/staff", "/subscription"]],
+          // #267 (PR 267-0): the owner also has /settings. Red on main until 267a merges.
+          ["owner", o1.cookie, ["/dashboard", "/patients", "/session", "/followup", "/staff", "/subscription", "/settings"]],
           ["therapist", t1.cookie, ["/dashboard", "/patients", "/session", "/followup"]],
         ] as const) {
           const page = await call(server, "GET", "/dashboard", cookie);

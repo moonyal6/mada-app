@@ -39,9 +39,9 @@ export type ReadOnlyClass =
 /** A source tree: path from the repo root (with `/` separators) to the file's text. */
 export type Tree = Record<string, string>;
 
-/** D4's handlers (44 after #265 PR 265b-0; 43 after #262): `METHOD /url`, each `[param]` as `x`. */
+/** D4's handlers (45 after #267 (PR 267-0); 44 after #265 PR 265b-0; 43 after #262): `METHOD /url`, each `[param]` as `x`. */
 export const READ_ONLY: Record<string, ReadOnlyClass> = {
-  // Refused (11).
+  // Refused (12).
   "POST /api/patients": "refused",
   "POST /api/sessions": "refused",
   "POST /api/sessions/x/consent": "refused",
@@ -53,6 +53,8 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "POST /api/exercises": "refused",
   "POST /api/staff": "refused",
   "POST /api/staff/x/reactivate": "refused",
+  // #267 (PR 267-0): red on main until 267a merges, by design.
+  "PUT /api/clinic/profile": "refused",
 
   // Open writes (4). #262 (PR 262-0): the appointments, invoices and inventory writes are gone.
   "PATCH /api/sessions/x": "open-write",

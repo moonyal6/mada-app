@@ -853,6 +853,10 @@ describe("staff accounts and clinic membership (#43)", () => {
             "checkout_declined(text, text)",
             "checkout_paid(text, integer, text, text, text, integer, integer)",
             "checkout_record(text, text, text, integer, integer, text, text)",
+            // 0034_clinic_profile.sql #267 (PR 267-0): the one writer of the clinic
+            // profile, executable by mada_app only: red on main until 267a
+            // merges, by design.
+            "clinic_profile_save(text, text, text, text, text)",
             "login_code_check(text, text, text)",
             "login_code_issue(text, text, text)",
             // 0027_plan_changes.sql #141 (PR 141a-0): the four plan-change
