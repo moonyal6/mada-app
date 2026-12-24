@@ -243,9 +243,13 @@ export const OTHER_EXPORTS = [
   // #267 (PR 267-0): red on main until 267a merges, by design.
   "clinicProfile",
   "saveClinicProfile",
+  // #268 (PR 268-0): red on main until 268a merges, by design.
+  "clinicLogoVersion",
+  "clinicLogo",
+  "setClinicLogo",
 ];
 
-/** The inventory: 45 handlers in 40 route files, and the 18 other files under app/. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
+/** The inventory: 48 handlers in 41 route files, and the 18 other files under app/. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -315,6 +319,10 @@ export const INVENTORY: Inventory = {
     "POST /api/audio/cleanup": "none",
     // #267 (PR 267-0): red on main until 267a merges, by design. The clinic's own name, phone and address: no patient.
     "PUT /api/clinic/profile": "none",
+    // #268 (PR 268-0): red on main until 268a merges, by design. The clinic's own logo: no patient.
+    "GET /api/clinic/logo": "none",
+    "PUT /api/clinic/logo": "none",
+    "DELETE /api/clinic/logo": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
