@@ -26,7 +26,7 @@ function messageFor(e: unknown): string {
 
 const ALERT = { color: "var(--danger)", fontSize: 13, marginBottom: 10 } as const;
 const TITLE = { marginBottom: 14 } as const;
-const HINT = { marginBottom: 13 } as const;
+const HINT = { color: "var(--muted)", fontSize: 13, marginBottom: 13 } as const;
 
 /** A profile as the inputs hold it: a value never filled in is empty. */
 const toForm = (p: ClinicProfile) => ({ name: p.name, phone: p.phone ?? "", address: p.address ?? "" });
@@ -87,7 +87,7 @@ export function ClinicProfileForm({ initial, readOnly }: { initial: ClinicProfil
             onChange={(e) => setForm({ ...form, phone: e.target.value })}
           />
         </div>
-        <p className="sub" style={HINT}>
+        <p style={HINT}>
           اكتب الرقم مع رمز الدولة (يبدأ بـ <span dir="ltr">+966</span>)، للجوال أو الهاتف الثابت.
         </p>
         <div className="field">
