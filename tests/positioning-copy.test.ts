@@ -105,7 +105,8 @@ describe("the positioning copy (#263)", () => {
       return meta ? [{ file, text: meta[1] }] : [];
     });
 
-    expect(subtitles.length, "fixture: SUBTITLE has its six entries").toBe(6);
+    // #267 (PR 267-0b): seven since the clinic settings screen. Red on main until 267a merges, by design.
+    expect(subtitles.length, "fixture: SUBTITLE has its seven entries").toBe(7);
     expect(labels.length, "fixture: the shell has its nav labels").toBeGreaterThanOrEqual(6);
     expect(titles.length, "fixture: the metadata titles under app/").toBeGreaterThanOrEqual(4);
 
