@@ -553,7 +553,7 @@ What a run deletes:
 - Other audio: deleted 7 days after upload.
 - Orphans (audio no session points to): deleted by the same 7-day rule.
 - Every clinic is covered, read-only ones included.
-- If any clinic fails to answer, orphans are kept for that run.
+- If any clinic fails to answer, files in directories that match no recording are kept for that run.
 
 The app answers with counts only: `done`, `expired`, `orphaned`, `kept`,
 `failed`, `clinics_failed`.
@@ -561,7 +561,7 @@ The app answers with counts only: `done`, `expired`, `orphaned`, `kept`,
 | Exit | Meaning |
 | --- | --- |
 | 0 | The app answered 200 and nothing failed. stdout is the app's body, one line. |
-| 1 | The app could not be reached, answered something other than 200, or the 200 has `failed + clinics_failed > 0` (stdout is the body then). |
+| 1 | The app could not be reached, answered something other than 200, answered 200 without a usable report, or the 200 has `failed + clinics_failed > 0` (stdout is the body in that last case only). |
 | 2 | `MADA_APP_URL` or `MADA_AUDIO_CLEANUP_SECRET` is missing or not usable. Nothing was sent. |
 
 Failures of the caller go to Sentry with the tag `job: audio-cleanup` (stage
