@@ -46,6 +46,11 @@ import { INVENTORY, auditProblems, readTree, type AuditClass, type Inventory, ty
 // lib/server/payments). AI2 gains three doctorings, 23 to 25, so twenty-five
 // in all; it stays green on main and after 135a.
 //
+// #270 (PR 270-0, tests only): AI2 gains one doctoring, 26, so twenty-six in
+// all: a file listed `session_opened` is one of openSession's gate files, and
+// another app page importing it is still a rule i problem. It stays green on
+// main and after 270a.
+//
 // A doctoring changes a copy of the tree or of the inventory in memory.
 // Nothing is written to disk. A doctoring that edits an existing file throws
 // when that file isn't in the tree, so a rename can't make a case pass
@@ -143,6 +148,8 @@ const PATIENTS_ROUTE = "app/api/patients/route.ts";
 const DASHBOARD_ROUTE = "app/api/dashboard/route.ts";
 const PATIENT_ROUTE = "app/api/patients/[id]/route.ts";
 
+const HANDOUT_PAGE = "app/h/[token]/page.tsx";
+
 const UI_FILE = "components/ui/x.tsx";
 const UI_FILE_TEXT = `import { listPatients } from "@/lib/server/db";
 
@@ -167,7 +174,7 @@ describe("the audit inventory: every route and server page is classified (#111)"
     expect(auditProblems(readTree(ROOT), INVENTORY)).toEqual([]);
   });
 
-  it("AI2: each of twenty-five kinds of drift, applied to the real tree or inventory, adds exactly its named problems", () => {
+  it("AI2: each of twenty-six kinds of drift, applied to the real tree or inventory, adds exactly its named problems", () => {
     // Done-when 3's negative case. Green on main by design.
     const tree = readTree(ROOT);
     const own = auditProblems(tree, INVENTORY);
@@ -221,6 +228,9 @@ describe("the audit inventory: every route and server page is classified (#111)"
       "25. instrumentation.ts importing the fake directly": added(
         prepended(tree, INSTRUMENTATION, 'import { createFakeProvider } from "./lib/server/payments/fake";'),
       ),
+      "26. another app page importing openSession": added(
+        appended(tree, HANDOUT_PAGE, 'import { openSession } from "@/lib/server/db";'),
+      ),
     }).toEqual({
       "1. a new route with a GET importing listSessions": ["rule a: unlisted handler: GET /api/exports"],
       "2. the same, listed none": ["rule f: listed none but imports a patient source: GET /api/exports imports listSessions"],
@@ -256,6 +266,7 @@ describe("the audit inventory: every route and server page is classified (#111)"
       "25. instrumentation.ts importing the fake directly": [
         `rule h: root file imports server code: ${INSTRUMENTATION} imports lib/server/payments/fake`,
       ],
+      "26. another app page importing openSession": [`rule i: openSession imported by another file under app/: ${HANDOUT_PAGE}`],
     });
   });
 });

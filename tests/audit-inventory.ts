@@ -73,6 +73,13 @@ import ts from "typescript";
 // No db.ts export is added. AI1 is red on main by design, until 269a merges,
 // with exactly one problem: rule a (stale handler). AI2 stays green.
 //
+// #270 (PR 270-0, tests only): the printable report page,
+// app/report/[id]/page.tsx, class `session_opened`: the first file that is not a
+// route handler with a recorded class, so rule i now takes such a file as one of
+// its gate's files and wants the gate imported once the file is in the tree. No
+// db.ts export is added. AI1 is red on main by design, until 270a merges, with
+// exactly one problem: rule b (stale file). AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -254,7 +261,7 @@ export const OTHER_EXPORTS = [
   "setClinicLogo",
 ];
 
-/** The inventory: 49 handlers in 42 route files, and the 18 other files under app/. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
+/** The inventory: 49 handlers in 42 route files, and the 19 other files under app/. #270 (PR 270-0): was 18; the page app/report/[id]/page.tsx. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -334,6 +341,8 @@ export const INVENTORY: Inventory = {
   files: {
     "app/h/[token]/page.tsx": "handout",
     "app/(clinic)/session/page.tsx": "renders-id-only",
+    // #270 (PR 270-0): red on main until 270a merges, by design.
+    "app/report/[id]/page.tsx": "session_opened",
 
     "app/layout.tsx": "none",
     "app/page.tsx": "none",
@@ -645,7 +654,8 @@ const sorted = (list: Iterable<string>) => [...new Set(list)].sort();
  *     problem too (#135); no file under a root pages/ or src/.
  *  i. Each recorded handler's file imports its gate (openPatient,
  *     openSession, openSessionList, createPatient, patchSession,
- *     finishSession, openPatientAudit, exportClinic), no other file under app/ does, and
+ *     finishSession, openPatientAudit, exportClinic), as does each other file under
+ *     app/ listed with that class (#270), no other file under app/ does, and
  *     the session-list handler's file doesn't import listSessions.
  *  j. The table's name appears in no file but db.ts; there `INTO` comes
  *     directly before it exactly once, FROM exactly once (#113's one
@@ -832,6 +842,11 @@ export function auditProblems(tree: Tree, inventory: Inventory): string[] {
       if (cls === "session-list" && importsFromDb(file, "listSessions")) {
         problems.push(`rule i: session-list handler's file imports listSessions: ${key} (${file})`);
       }
+    }
+    for (const [file, fileClass] of Object.entries(inventory.files)) {
+      if (fileClass !== cls) continue;
+      gateFiles.add(file);
+      if (file in tree && !importsFromDb(file, gate)) problems.push(`rule i: recorded file doesn't import ${gate}: ${file}`);
     }
     for (const file of scripts) {
       if (!file.startsWith("app/") || gateFiles.has(file)) continue;
