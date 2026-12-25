@@ -77,6 +77,10 @@ export function SessionWizard({ sessionId, clinic }: { sessionId: string; clinic
   const liveIdRef = useRef(sessionId);
   // The session whose not_draft was already handled (#84).
   const notDraftIdRef = useRef<string | null>(null);
+  // Autosaves sent and not yet answered: printing waits for them.
+  const inFlightRef = useRef(new Set<Promise<unknown>>());
+  // The session being saved for print, as an id for the same reason as refusedId.
+  const [printingId, setPrintingId] = useState<string | null>(null);
 
   useEffect(() => {
     liveIdRef.current = sessionId;
@@ -178,7 +182,13 @@ export function SessionWizard({ sessionId, clinic }: { sessionId: string; clinic
       const savedId = session.id;
       setSaveState("saving");
       try {
-        await apiSend(`/api/sessions/${savedId}`, "PATCH", payload);
+        const sent = apiSend(`/api/sessions/${savedId}`, "PATCH", payload);
+        inFlightRef.current.add(sent);
+        const settled = () => {
+          inFlightRef.current.delete(sent);
+        };
+        void sent.then(settled, settled);
+        await sent;
         // Another session is on screen now (#82): its hint isn't ours to set.
         if (savedId !== liveIdRef.current) return;
         lastSavedRef.current = json;
@@ -261,6 +271,41 @@ export function SessionWizard({ sessionId, clinic }: { sessionId: string; clinic
     }
   };
 
+  // Leaves for the print page, which shows what is stored: save first what is
+  // on screen and not yet saved. With nothing pending, send nothing, so a stale
+  // tab can't overwrite a newer report.
+  const printReport = async () => {
+    const savedId = session.id;
+    setPrintingId(savedId);
+    try {
+      if (session.status === "draft") {
+        await Promise.allSettled([...inFlightRef.current]);
+        if (savedId !== liveIdRef.current) {
+          setPrintingId(null);
+          return;
+        }
+        const payload = draftPayload(session);
+        const json = JSON.stringify(payload);
+        if (json !== lastSavedRef.current) {
+          await apiSend(`/api/sessions/${savedId}`, "PATCH", payload);
+          if (savedId !== liveIdRef.current) {
+            setPrintingId(null);
+            return;
+          }
+          lastSavedRef.current = json;
+        }
+      }
+      window.location.assign(`/report/${savedId}`);
+      // Cleared so Back from the page cache doesn't find the buttons stuck.
+      setPrintingId(null);
+    } catch (e) {
+      setPrintingId(null);
+      if (savedId !== liveIdRef.current) return;
+      if (!isNotDraft(e)) toast("تعذّر حفظ الجلسة");
+      else if (!finishingRef.current) onNotDraft(savedId);
+    }
+  };
+
   const saveHint =
     session.status !== "draft"
       ? lateEditsLost
@@ -322,7 +367,13 @@ export function SessionWizard({ sessionId, clinic }: { sessionId: string; clinic
         ) : session.step === 1 ? (
           <StepPlan session={session} patient={patient} update={update} />
         ) : session.step === 2 ? (
-          <StepReport session={session} patient={patient} update={update} />
+          <StepReport
+            session={session}
+            patient={patient}
+            update={update}
+            printing={printingId === session.id}
+            onPrint={printReport}
+          />
         ) : (
           <StepHandout session={session} patient={patient} clinic={clinic} />
         )}

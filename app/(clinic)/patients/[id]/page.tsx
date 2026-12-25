@@ -183,6 +183,16 @@ export default function PatientDetailPage({
                   ) : (
                     <span className="badge grey">منتهية</span>
                   )}
+                  {s.sealed ? (
+                    // A full load, so Back and forward never show a cached older report.
+                    <a
+                      href={`/report/${s.id}`}
+                      className="btn btn-ghost btn-sm"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      طباعة التقرير
+                    </a>
+                  ) : null}
                 </div>
               ))
             ) : (
