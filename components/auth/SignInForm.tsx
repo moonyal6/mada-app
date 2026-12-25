@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ApiError, apiSend } from "@/lib/api";
+import { signUpDraft } from "@/lib/signUpFlow";
 import { BrandMark } from "@/components/BrandMark";
 
 /** The server's error codes, in Arabic (#46, D11). No client-side validation. */
@@ -70,6 +72,7 @@ export function SignInForm() {
       setBusy(false);
       return;
     }
+    signUpDraft.clear();
     window.location.assign("/dashboard");
   };
 
@@ -149,6 +152,12 @@ export function SignInForm() {
             </button>
           </div>
         )}
+        <p className="pt-note">
+          ليس لديك حساب؟{" "}
+          <Link href="/signup" prefetch={false} style={linkStyle}>
+            إنشاء حساب لعيادتك
+          </Link>
+        </p>
         <p className="pt-note">
           <a href="/terms" target="_blank" rel="noopener" style={legalLinkStyle}>
             شروط الاستخدام

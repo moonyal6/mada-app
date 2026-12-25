@@ -630,8 +630,13 @@ counts as `unknown`, one shared bucket.
 ### Sign-up
 
 A person who proves they own an email gets a clinic, an owner account and the
-30-day trial (#271). There are no screens yet (#273). Two JSON routes, `POST`
-only:
+30-day trial (#271). The screens are at `/signup` (#273), linked from
+`/signin`: the clinic name, your name and the email, then the emailed code with
+a terms checkbox, then a full load to `/dashboard`. The three details are kept
+in the tab's `sessionStorage` and the step is in the URL (`/signup#code`), so a
+refresh or back keeps them; the code and the checkbox are never stored. A
+signed-in visitor is sent to the dashboard. Behind the screens are two JSON
+routes, `POST` only:
 
 - `POST /api/auth/signup/code` with `{"email": "<email>"}` asks for a code.
   Every well-formed email gets the same answer, `{"ok":true}`, whether or not
@@ -666,12 +671,13 @@ created there. Once it exists, sign-up is open.
 
 ### Sign-in and sign-out
 
-Two pages: `/signin` asks for the phone or email, then the code, and lands on
-`/dashboard`; `/signout` asks before signing out of this device.
+Three pages: `/signin` asks for the phone or email, then the code, and lands on
+`/dashboard`; `/signup` creates a new clinic (above); `/signout` asks before
+signing out of this device.
 
 Everything else requires sign-in (#47), except the patient handout
-(`/h/<token>` and its log route), `/signin`, `/signout`, `/terms`,
-`/privacy`, the `/api/auth/*` routes and the Sentry debug route. A signed-out page load answers 307 to
+(`/h/<token>` and its log route), `/signin`, `/signup`, `/signout`,
+`/terms`, `/privacy`, the `/api/auth/*` routes and the Sentry debug route. A signed-out page load answers 307 to
 `/signin`; a signed-out API request answers 401 `{"error":"signed_out"}`. In
 an open page, the next API call that answers 401 `signed_out` sends the browser
 to `/signin` with a full page load (#68), except while a recording still has

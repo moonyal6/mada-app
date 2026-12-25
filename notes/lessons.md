@@ -318,3 +318,10 @@ When a row breaks several CHECKs, the error names the alphabetically first one,
 so a test that expects one named CHECK must use values that break only that
 rule. Why it mattered (#136): the first SI8 test list named constraints that
 Postgres would never report (e.g. quantity 0 reports `_amount_check`).
+
+## Text typed into a controlled input before hydration is erased by the next render
+React keeps the DOM value while hydrating but never calls `onChange` for it, so
+state stays empty and the next render writes that back: after one more keystroke
+in another field (or at hydration, over a stored value) the earlier text is gone.
+Take the values over from refs in a mount effect. Why it mattered (#273): confirmed
+in Chromium by holding the JS chunks, typing, then releasing them; no test covers it.
