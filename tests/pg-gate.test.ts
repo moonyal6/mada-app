@@ -60,6 +60,10 @@ import {
 // the old seven, the two gated includes are false, and the two open ones
 // answer a bare 404 page. G2 is not edited and stays green.
 //
+// #272 (PR 272-0, tests only): OPEN_PAGES gains `/privacy` and `/terms`, both
+// answer 200 with no cookie, and the G2 title says "open seven". G2 is red on
+// main until 272a merges: neither page exists.
+//
 // The tests import no app code: everything goes through HTTP or SQL (G1, G2
 // and G6 read files as text). Each server test starts one server on its own
 // copy of a database migrated once in this file, with
@@ -567,7 +571,7 @@ const REQUIRED_GATED_HANDLERS = [
   "DELETE /api/clinic/logo", // #268 (PR 268-0): red until 268a merges, the route does not exist
 ];
 
-const OPEN_PAGES = ["/", "/debug/sentry", "/h/x", "/signin", "/signout"];
+const OPEN_PAGES = ["/", "/debug/sentry", "/h/x", "/privacy", "/signin", "/signout", "/terms"];
 
 const REQUIRED_GATED_PAGES = [
   "/dashboard",
@@ -690,7 +694,7 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
   );
 
   it(
-    "G2: every page but the pinned open five sends six signed-out cookies to /signin with 307 and renders for a valid session; the open pages answer as before",
+    "G2: every page but the pinned open seven sends six signed-out cookies to /signin with 307 and renders for a valid session; the open pages answer as before",
     () =>
       withCleanup(async (defer) => {
         // Done-when "a test requests every clinic route signed out" for
@@ -734,6 +738,8 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           "/signin, no cookie": (await call(server, "GET", "/signin", null)).status,
           "/signout, no cookie": (await call(server, "GET", "/signout", null)).status,
           "/debug/sentry, no cookie": (await call(server, "GET", "/debug/sentry", null)).status,
+          "/terms, no cookie": (await call(server, "GET", "/terms", null)).status,
+          "/privacy, no cookie": (await call(server, "GET", "/privacy", null)).status,
         }).toEqual({
           "open pages found": OPEN_PAGES,
           ...Object.fromEntries(REQUIRED_GATED_PAGES.map((p) => [`gated includes ${p}`, true])),
@@ -745,6 +751,8 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           "/signin, no cookie": 200,
           "/signout, no cookie": 200,
           "/debug/sentry, no cookie": 404,
+          "/terms, no cookie": 200,
+          "/privacy, no cookie": 200,
         });
       }),
     ONE_SERVER_MS,
