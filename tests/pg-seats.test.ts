@@ -1043,7 +1043,7 @@ describe("a seat limit per clinic (#109)", () => {
   );
 
   it(
-    "SL4: mada_app can read the limit but can't update it (with or without a clinic context or the setting), insert a clinic, alter the column or disable a trigger, and may execute no function that names seat_limit except staff_add and staff_reactivate, and none but clinic_profile_save (name only) that writes clinics or seat_limit_events; with the grants added on a copy the same update is refused by the seat-limit guard, and succeeds and is recorded with the source owner only when the owner disables it",
+    "SL4: mada_app can read the limit but can't update it (with or without a clinic context or the setting), insert a clinic, alter the column or disable a trigger, and may execute no function that names seat_limit except staff_add and staff_reactivate, and none but clinic_profile_save (name only) and signup_complete that writes clinics or seat_limit_events; with the grants added on a copy the same update is refused by the seat-limit guard, and succeeds and is recorded with the source owner only when the owner disables it",
     () =>
       withCleanup(async (defer) => {
         // Done-when "the app role can't change the limit" (D1). R4 (not
@@ -1135,6 +1135,8 @@ describe("a seat limit per clinic (#109)", () => {
           // until 267a merges, by design.
           "(8b) as admin: functions in public mada_app may execute whose prosrc writes clinics or seat_limit_events": [
             "clinic_profile_save",
+            // #271 (PR 271-0): red on main until 271a merges, by design.
+            "signup_complete",
           ],
           "(8b) control: seat_limit_record among the functions whose prosrc matches": [
             { proname: "seat_limit_record", "mada_app may execute": false },

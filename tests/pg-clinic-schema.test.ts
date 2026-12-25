@@ -306,6 +306,8 @@ describe("clinic_id across the schema (#9, 9a)", () => {
           // 0035_clinic_logo.sql #268 (PR 268-0): red on main until 268a merges,
           // by design.
           "0035_clinic_logo.sql",
+          // #271 (PR 271-0): red on main until 271a merges, by design.
+          "0036_clinic_signup.sql",
         ]);
       }),
     SERVER_START_MS + 60_000,
