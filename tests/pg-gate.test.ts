@@ -590,6 +590,7 @@ const REQUIRED_GATED_PAGES = [
   "/subscription",
   "/settings", // #267 (PR 267-0): red until 267a merges, the page does not exist
   "/report/x", // #270 (PR 270-0): red until 270a merges, the page does not exist
+  "/impact", // #276 (PR 276-0): red until 276a merges, the page does not exist
 ];
 
 /* ─── Tests ────────────────────────────────────────────────────────────── */

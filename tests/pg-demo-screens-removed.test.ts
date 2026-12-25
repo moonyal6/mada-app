@@ -202,7 +202,8 @@ describe("the appointments, billing and inventory screens are gone (#262)", () =
         const want: Record<string, unknown> = {};
         for (const [who, cookie, links] of [
           // #267 (PR 267-0): the owner also has /settings. Red on main until 267a merges.
-          ["owner", o1.cookie, ["/dashboard", "/patients", "/session", "/followup", "/staff", "/subscription", "/settings"]],
+          // #276 (PR 276-0): and /impact, before the team item. Red on main until 276a merges.
+          ["owner", o1.cookie, ["/dashboard", "/patients", "/session", "/followup", "/impact", "/staff", "/subscription", "/settings"]],
           ["therapist", t1.cookie, ["/dashboard", "/patients", "/session", "/followup"]],
         ] as const) {
           const page = await call(server, "GET", "/dashboard", cookie);
