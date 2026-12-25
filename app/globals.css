@@ -424,9 +424,10 @@ textarea.tall{min-height:170px}
   .tbl-row>*,.info-row>*,.ex-top>div{min-width:0}
   /* a row with a button drops it to a second line rather than squeezing the text */
   .info-row:has(.btn){flex-wrap:wrap}
-  .info-row:has(.btn)>.v{flex:1 1 8em}
-  /* a 44px link makes its row taller; centre so the badge is not stretched */
-  .info-row:has(a){align-items:center}
+  /* min-width, not flex-basis: the session row sets flex inline */
+  .info-row:has(.btn)>.v{min-width:8em}
+  /* a 44px link or wrapped text makes a row taller; centre so a badge is not stretched */
+  .info-row:has(a,.badge){align-items:center}
   .view div.no-print{flex-wrap:wrap}
   .view div.no-print>.btn{white-space:normal}
 }
