@@ -399,6 +399,38 @@ textarea.tall{min-height:170px}
   .menu-btn{display:inline-flex!important}
 }
 
+/* ===== Tablet: coarse pointer, 700px and up (#277) ===== */
+@media screen and (pointer:coarse) and (min-width:700px){
+  .btn,.nav-item,.seg button,.mode-toggle button,.wiz-step,.voice .stt-pick select,.consent-check{min-height:44px}
+  input:not([type=checkbox],[type=radio]),select{min-height:44px}
+  .info-row[style*="cursor"],label:has(>input[type=checkbox],>input[type=radio]){min-height:44px}
+  /* .num is listed too: its own min-width:34px is more specific than .chip-btn */
+  .chip-btn,.chip-btn.num{min-width:44px;min-height:44px}
+  .menu-btn,.drawer-head .x,.voice .mic{width:44px;height:44px}
+  .info-row a,.reflib .lnk a,a[data-download]{display:inline-flex;align-items:center;min-height:44px}
+  /* padding, not inline-flex: a bigger hit box that leaves the sentence in place */
+  [data-read-only-owner] a,[data-trial-owner] a,[data-past-due-owner] a{padding-block:14px}
+  /* under 16px iPad Safari zooms on focus; !important beats an inline size */
+  input,select,textarea{font-size:16px!important}
+  /* keeps a focused field clear of the sticky topbar and drawer head */
+  html{scroll-padding-top:100px}
+  .drawer{scroll-padding-top:88px}
+  .side{height:100dvh;overflow-y:auto}
+  .side-foot{flex-wrap:wrap}
+  .side-foot>.btn{width:100%}
+  .side-foot>div{white-space:normal!important;overflow-wrap:anywhere}
+  .view{overflow-wrap:anywhere}
+  .badge{white-space:nowrap}
+  .tbl-row>*,.info-row>*,.ex-top>div{min-width:0}
+  /* a row with a button drops it to a second line rather than squeezing the text */
+  .info-row:has(.btn){flex-wrap:wrap}
+  .info-row:has(.btn)>.v{flex:1 1 8em}
+  /* a 44px link makes its row taller; centre so the badge is not stretched */
+  .info-row:has(a){align-items:center}
+  .view div.no-print{flex-wrap:wrap}
+  .view div.no-print>.btn{white-space:normal}
+}
+
 /* ===========================================================================
    Patient handout page (/h/[token]) — mobile-first, outside the clinic shell.
    =========================================================================== */
