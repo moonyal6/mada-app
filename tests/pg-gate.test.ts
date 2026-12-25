@@ -68,6 +68,9 @@ import {
 // with no cookie, and the G2 title says "open eight". G2 is red on main until
 // 273a merges: the page does not exist.
 //
+// #275 (PR 275-0, tests only): REQUIRED_GATED_HANDLERS gains `GET
+// /api/impact`. G1 is red on main until 275a merges: the route does not exist.
+//
 // The tests import no app code: everything goes through HTTP or SQL (G1, G2
 // and G6 read files as text). Each server test starts one server on its own
 // copy of a database migrated once in this file, with
@@ -573,6 +576,7 @@ const REQUIRED_GATED_HANDLERS = [
   "GET /api/clinic/logo", // #268 (PR 268-0): red until 268a merges, the route does not exist
   "PUT /api/clinic/logo", // #268 (PR 268-0): red until 268a merges, the route does not exist
   "DELETE /api/clinic/logo", // #268 (PR 268-0): red until 268a merges, the route does not exist
+  "GET /api/impact", // #275 (PR 275-0): red until 275a merges, the route does not exist
 ];
 
 const OPEN_PAGES = ["/", "/debug/sentry", "/h/x", "/privacy", "/signin", "/signout", "/signup", "/terms"];

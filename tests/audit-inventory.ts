@@ -97,6 +97,15 @@ import ts from "typescript";
 // two problems: rule c (not a client file) and rule d (stale db export:
 // firstRunSteps). AI2 stays green.
 //
+// #275 (PR 275-0, tests only): the impact numbers. The handler
+// `GET /api/impact` is class `none` (four aggregates, no patient data); db.ts
+// gains `impactRows`, a per-clinic read of sessions and their logs, so a
+// PATIENT_FUNCTIONS entry; `lib/server/impact.ts` reads through it and returns
+// no patient field, so it is an `internalReaders` entry. AI1 is red on main by
+// design, until 275a merges, with exactly three problems: rule a (stale
+// handler: GET /api/impact), rule d (stale db export: impactRows) and rule e
+// (stale server module: lib/server/impact.ts). AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -281,9 +290,11 @@ export const OTHER_EXPORTS = [
   "signupComplete",
   // #274 (PR 274-0): red on main until 274a merges, by design.
   "firstRunSteps",
+  // #275 (PR 275-0): red on main until 275a merges, by design.
+  "impactRows",
 ];
 
-/** The inventory: 51 handlers in 44 route files, and the 22 other files under app/. #273 (PR 273-0): was 21; the page app/signup/page.tsx. #272 (PR 272-0): was 19; the pages app/terms/page.tsx and app/privacy/page.tsx. #271 (PR 271-0): was 49 in 42; the two sign-up routes. #270 (PR 270-0): was 18; the page app/report/[id]/page.tsx. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
+/** The inventory: 52 handlers in 45 route files, and the 22 other files under app/. #275 (PR 275-0): was 51 in 44; GET /api/impact. #273 (PR 273-0): was 21; the page app/signup/page.tsx. #272 (PR 272-0): was 19; the pages app/terms/page.tsx and app/privacy/page.tsx. #271 (PR 271-0): was 49 in 42; the two sign-up routes. #270 (PR 270-0): was 18; the page app/report/[id]/page.tsx. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -362,6 +373,8 @@ export const INVENTORY: Inventory = {
     "GET /api/clinic/logo": "none",
     "PUT /api/clinic/logo": "none",
     "DELETE /api/clinic/logo": "none",
+    // #275 (PR 275-0): red on main until 275a merges, by design. Four aggregate numbers: no patient data.
+    "GET /api/impact": "none",
   },
   files: {
     "app/h/[token]/page.tsx": "handout",
@@ -398,7 +411,8 @@ export const INVENTORY: Inventory = {
   patientModules: ["lib/server/adherence.ts"],
   // The transcription worker: it reads segments, and its exports return no patient field.
   // #265 (PR 265b-0): audioCleanup.ts reads segment states; red on main until 265b merges, by design.
-  internalReaders: ["lib/server/transcribe/queue.ts", "lib/server/audioCleanup.ts"],
+  // #275 (PR 275-0): impact.ts returns aggregate numbers only; red on main until 275a merges, by design.
+  internalReaders: ["lib/server/transcribe/queue.ts", "lib/server/audioCleanup.ts", "lib/server/impact.ts"],
   otherServerModules: [
     "lib/server/authSession.ts",
     // #138 (PR 138b-0): red on main until 138b merges, by design.
