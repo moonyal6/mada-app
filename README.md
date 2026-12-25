@@ -670,8 +670,8 @@ Two pages: `/signin` asks for the phone or email, then the code, and lands on
 `/dashboard`; `/signout` asks before signing out of this device.
 
 Everything else requires sign-in (#47), except the patient handout
-(`/h/<token>` and its log route), `/signin`, `/signout`, the `/api/auth/*`
-routes and the Sentry debug route. A signed-out page load answers 307 to
+(`/h/<token>` and its log route), `/signin`, `/signout`, `/terms`,
+`/privacy`, the `/api/auth/*` routes and the Sentry debug route. A signed-out page load answers 307 to
 `/signin`; a signed-out API request answers 401 `{"error":"signed_out"}`. In
 an open page, the next API call that answers 401 `signed_out` sends the browser
 to `/signin` with a full page load (#68), except while a recording still has
