@@ -295,6 +295,11 @@ export function SessionWizard({ sessionId, clinic }: { sessionId: string; clinic
           lastSavedRef.current = json;
         }
       }
+      // Finishing started meanwhile: leaving now could abort it.
+      if (finishingRef.current) {
+        setPrintingId(null);
+        return;
+      }
       window.location.assign(`/report/${savedId}`);
       // Cleared so Back from the page cache doesn't find the buttons stuck.
       setPrintingId(null);

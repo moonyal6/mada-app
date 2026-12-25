@@ -165,7 +165,11 @@ export default function PatientDetailPage({
                 <div
                   className="info-row"
                   key={s.id}
-                  style={s.status === "draft" ? { cursor: "pointer" } : undefined}
+                  style={{
+                    cursor: s.status === "draft" ? "pointer" : undefined,
+                    // The print button is taller than the badge, which would stretch.
+                    alignItems: s.sealed ? "center" : undefined,
+                  }}
                   onClick={
                     s.status === "draft"
                       ? () => router.push(`/session?id=${s.id}`)
