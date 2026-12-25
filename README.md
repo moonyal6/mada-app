@@ -239,8 +239,8 @@ sign in as anyone there.
 
 ### Creating a clinic and its owner
 
-`scripts/founder.mjs` is the only way to create a clinic for now: there is no
-self-signup. A person runs it as the database owner. In one transaction it
+A clinic is created by a person signing up (see "Sign-up" below) or by
+`scripts/founder.mjs`, which a person runs as the database owner. In one transaction it
 creates a clinic with its owner account, gives an existing clinic (such as
 `c1`) an owner, or changes an existing clinic's subscription by hand: its
 seats, comped with or without an end, a price override per seat (#130, see
@@ -626,6 +626,39 @@ can sign in as anyone there.
 **The client address.** The caps per address read the `X-Real-IP` header,
 which Railway's edge is documented to set, and no other header. A missing or malformed value
 counts as `unknown`, one shared bucket.
+
+### Sign-up
+
+A person who proves they own an email gets a clinic, an owner account and the
+30-day trial (#271). There are no screens yet (#273). Two JSON routes, `POST`
+only:
+
+- `POST /api/auth/signup/code` with `{"email": "<email>"}` asks for a code.
+  Every well-formed email gets the same answer, `{"ok":true}`, whether or not
+  an account has it, and a code is sent to it either way.
+- `POST /api/auth/signup` with `{"email": …, "code": …, "clinicName": …,
+  "ownerName": …, "termsVersion": …}` checks the code and creates the clinic
+  in one transaction. A 200 answers `{"ok":true}` and signs the new owner in
+  (the cookie below). `termsVersion` must equal `TERMS_VERSION` in
+  `lib/terms.ts`; the version and the time are recorded.
+
+The code is 8 digits, lasts 10 minutes, works once, and a new one retires the
+older ones. A phone number can't sign up. A correct code for an email that
+already has an account answers as a wrong one does: the person signs in
+instead.
+
+Errors are `{"error": "<code>"}`: 400 `invalid_json`, `invalid_email`,
+`invalid_code_format`, `invalid_clinic_name`, `invalid_owner_name`; 409
+`terms_outdated`; 401 `invalid_code`; 429 `too_many_requests`,
+`too_many_attempts`; 503 `sender_unavailable`.
+
+**Caps**, over 15 minutes and separate from sign-in's: 3 code requests per
+email and 20 per address; 5 failed completions per email, after which the
+correct code is refused too, and 20 per address.
+
+**Production.** The sender is sign-in's (below), so until real email delivery
+exists (#50) a code request answers 503 in production and no clinic can be
+created there. Once it exists, sign-up is open.
 
 ### Sign-in and sign-out
 
