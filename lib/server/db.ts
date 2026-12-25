@@ -27,6 +27,7 @@ import type {
   StaffMember,
 } from "@/lib/types";
 import { amountFromDb } from "@/lib/amount";
+import type { FirstRunSteps } from "@/lib/firstRun";
 import type { WebhookEvent } from "@/lib/server/payments";
 import type {
   BillingView,
@@ -447,6 +448,20 @@ export async function clinicName(id: string): Promise<string> {
   const [r] = await clinicsRows<{ name: string }>("SELECT name FROM clinics WHERE id=$1", [id]);
   if (!r) throw new Error(`No clinic "${id}" in clinics.`);
   return r.name;
+}
+
+/** A clinic's first steps (#274), read on every call. No patient field. */
+export async function firstRunSteps(clinicId: string): Promise<FirstRunSteps> {
+  const [r] = await rows<FirstRunSteps>(
+    clinicId,
+    `SELECT
+       EXISTS (SELECT 1 FROM clinic_profiles WHERE clinic_id=$1) AS profile,
+       EXISTS (SELECT 1 FROM patients WHERE clinic_id=$1) AS patient,
+       EXISTS (SELECT 1 FROM sessions WHERE clinic_id=$1 AND status='final') AS session,
+       EXISTS (SELECT 1 FROM memberships WHERE clinic_id=$1 AND role='therapist' AND deactivated_at IS NULL) AS therapist`,
+    [clinicId],
+  );
+  return r;
 }
 
 /**
