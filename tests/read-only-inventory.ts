@@ -39,7 +39,7 @@ export type ReadOnlyClass =
 /** A source tree: path from the repo root (with `/` separators) to the file's text. */
 export type Tree = Record<string, string>;
 
-/** D4's handlers (48 after #268 (PR 268-0); 45 after #267 (PR 267-0); 44 after #265 PR 265b-0; 43 after #262): `METHOD /url`, each `[param]` as `x`. */
+/** D4's handlers (49 after #269 (PR 269-0); 48 after #268 (PR 268-0); 45 after #267 (PR 267-0); 44 after #265 PR 265b-0; 43 after #262): `METHOD /url`, each `[param]` as `x`. */
 export const READ_ONLY: Record<string, ReadOnlyClass> = {
   // Refused (14). #268 (PR 268-0): was 12.
   "POST /api/patients": "refused",
@@ -65,7 +65,7 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "POST /api/staff/x/deactivate": "open-write",
   "POST /api/handout/x/log": "open-write",
 
-  // Reads (14). #268 (PR 268-0): one more, the logo; the count before it was one short. #262 (PR 262-0): the appointments, invoices and inventory reads are gone.
+  // Reads (15). #269 (PR 269-0): one more, the handout's logo. #268 (PR 268-0): one more, the logo; the count before it was one short. #262 (PR 262-0): the appointments, invoices and inventory reads are gone.
   "GET /api/patients": "read",
   "GET /api/patients/x": "read",
   "GET /api/patients/x/audit": "read",
@@ -81,6 +81,8 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "GET /api/subscription/invoices/x": "read",
   // #268 (PR 268-0): red on main until 268a merges, by design.
   "GET /api/clinic/logo": "read",
+  // #269 (PR 269-0): red on main until 269a merges, by design.
+  "GET /api/handout/x/logo": "read",
 
   // #138 (PR 138b-0): red on main until 138b merges, by design. Checkout, return
   // and webhook write and stay open in every status; simulate touches no clinic data.

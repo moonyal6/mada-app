@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
 import { EXEMPT_CLASSES, INVENTORY, RECORDED_CLASSES } from "./audit-inventory";
+import { png } from "./logo-images";
 import {
   SERVER_START_MS,
   UNKNOWN_SESSION_COOKIE,
@@ -1366,6 +1367,9 @@ describe("the audit record of who opens a patient's data (#111)", () => {
 
         // The handout, with no cookie.
         await ask("POST /api/handout/x/log", "no cookie: POST /api/handout/tok_ae_a/log", post("/api/handout/tok_ae_a/log", { pain: 3 }, null), 200);
+        // #269 (PR 269-0): the clinic's logo by the handout token writes no row. Red until 269a merges.
+        await db.query(`INSERT INTO clinic_logos(clinic_id, content_type, image) VALUES ('c1', 'image/png', $1)`, [Buffer.from(png(8, 8))]);
+        await ask("GET /api/handout/x/logo", "no cookie: GET /api/handout/tok_ae_a/logo", get("/api/handout/tok_ae_a/logo", null), 200);
         await ask(null, "no cookie: GET /h/tok_ae_a", get("/h/tok_ae_a", null), 200);
 
         // Documents: the server renders them without recording.

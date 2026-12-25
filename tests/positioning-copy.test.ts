@@ -89,7 +89,7 @@ describe("the positioning copy (#263)", () => {
     }).toEqual({
       signin: "مدى — تسجيل الدخول",
       signout: "مدى — تسجيل الخروج",
-      handout: "مدى — نشرة البرنامج المنزلي",
+      handout: "نشرة البرنامج المنزلي", // #269 (PR 269-0): D9, no Mada text in link previews; red until 269a merges
       globalError: "حدث خطأ — مدى",
     });
   });

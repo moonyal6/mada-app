@@ -68,6 +68,11 @@ import ts from "typescript";
 // d twice (stale db exports: segmentFileStates, removeRecordingFile) and rule e
 // (stale server module: lib/server/audioCleanup.ts). AI2 stays green.
 //
+// #269 (PR 269-0, tests only): the public handler that serves the clinic's logo
+// to the holder of a handout token, `GET /api/handout/x/logo`, class `handout`.
+// No db.ts export is added. AI1 is red on main by design, until 269a merges,
+// with exactly one problem: rule a (stale handler). AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -249,7 +254,7 @@ export const OTHER_EXPORTS = [
   "setClinicLogo",
 ];
 
-/** The inventory: 48 handlers in 41 route files, and the 18 other files under app/. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
+/** The inventory: 49 handlers in 42 route files, and the 18 other files under app/. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -268,6 +273,8 @@ export const INVENTORY: Inventory = {
 
     // Exempt.
     "POST /api/handout/x/log": "handout",
+    // #269 (PR 269-0): red on main until 269a merges, by design. The clinic's logo, by the handout token.
+    "GET /api/handout/x/logo": "handout",
 
     "GET /api/patients": "list",
     "GET /api/dashboard": "list",
