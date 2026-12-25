@@ -5,6 +5,8 @@ import { toAr } from "@/lib/arabic";
 import { fmtDate } from "@/lib/format";
 import { Icon } from "@/components/icons";
 import { BrandMark } from "@/components/BrandMark";
+import { ClinicLogo } from "@/components/ClinicLogo";
+import type { ClinicIdentity } from "@/lib/types";
 
 type ExerciseView = {
   ar: string;
@@ -38,6 +40,7 @@ function dayName(day: string): string {
 
 export function PatientHandout({
   token,
+  clinic,
   patientName,
   therapistName,
   caseText,
@@ -52,6 +55,7 @@ export function PatientHandout({
   initialPains,
 }: {
   token: string;
+  clinic: ClinicIdentity;
   patientName: string;
   /** The session's stamped name (therapistOf). */
   therapistName: string;
@@ -151,9 +155,15 @@ export function PatientHandout({
   return (
     <div className="pt-wrap">
       <div className="pt-head">
-        <BrandMark size={38} />
+        {clinic.logo ? <ClinicLogo src={`/api/handout/${token}/logo`} /> : null}
         <div className="t">
-          <b>نشرة البرنامج المنزلي</b>
+          <b>{clinic.name}</b>
+          {clinic.phone ? (
+            <a className="pt-phone" href={`tel:${clinic.phone}`} dir="ltr">
+              {clinic.phone}
+            </a>
+          ) : null}
+          <div className="pt-title">نشرة البرنامج المنزلي</div>
           <span>
             {patientName} · {caseText} · {fmtDate(sessionDate)}
           </span>
@@ -256,6 +266,10 @@ export function PatientHandout({
         هذه النشرة أداة مساعدة ضمن خطة علاجك من {therapistName} — راجِع
         معالجك عند أي ألم غير معتاد.
       </p>
+      <div className="mada-mark">
+        <BrandMark size={16} />
+        <span>مدى</span>
+      </div>
     </div>
   );
 }

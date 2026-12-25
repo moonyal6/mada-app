@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { listSessions } from "@/lib/server/db";
+import { clinicLogoVersion, clinicProfile, listSessions } from "@/lib/server/db";
 import { currentClinicId } from "@/lib/server/clinic";
 import { SessionWizard } from "@/components/session/SessionWizard";
 import { Icon } from "@/components/icons";
@@ -41,5 +41,8 @@ export default async function SessionPage({
     );
   }
 
-  return <SessionWizard sessionId={sessionId} />;
+  // For the printed handout. Only these three fields reach the client.
+  const [{ name, phone }, logoVersion] = await Promise.all([clinicProfile(clinicId), clinicLogoVersion(clinicId)]);
+
+  return <SessionWizard sessionId={sessionId} clinic={{ name, phone, logo: logoVersion !== null }} />;
 }

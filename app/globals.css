@@ -343,9 +343,13 @@ textarea.tall{min-height:170px}
 
 /* handout */
 .handout{background:#fff;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
-.ho-head{padding:22px 26px;border-bottom:2px solid var(--brand);display:flex;justify-content:space-between}
-.ho-head .name{font-size:20px;font-weight:700;color:var(--brand-dark);font-family:var(--font-display)}
-.ho-head .meta{text-align:end;font-size:12px;color:var(--muted);line-height:1.7}
+.ho-head{padding:22px 26px;border-bottom:2px solid var(--brand);display:flex;justify-content:space-between;gap:12px}
+.ho-head .name{font-size:20px;font-weight:700;color:var(--brand-dark);font-family:var(--font-display);overflow-wrap:anywhere}
+.ho-head .meta{flex:0 0 auto;max-width:45%;text-align:end;font-size:12px;color:var(--muted);line-height:1.7}
+.clinic-logo{flex:0 0 auto;max-width:120px;max-height:48px;object-fit:contain}
+.clinic-logo[hidden]{display:none}
+.ho-head .clinic-logo{max-width:160px;max-height:56px}
+.mada-mark{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:8px;font-size:11px;color:var(--muted)}
 .ho-body{padding:22px 26px}
 .ho-ex{display:flex;gap:15px;padding:13px 0;border-bottom:1px solid var(--line-2);align-items:center}
 .ho-ex:last-child{border-bottom:none}
@@ -400,8 +404,10 @@ textarea.tall{min-height:170px}
    =========================================================================== */
 .pt-wrap{max-width:560px;margin:0 auto;padding:14px 14px 48px}
 .pt-head{display:flex;align-items:center;gap:10px;padding:14px 4px 12px}
-.pt-head .t{flex:1}
-.pt-head .t b{display:block;font-size:17px;color:var(--brand-dark)}
+.pt-head .t{flex:1;min-width:0}
+.pt-head .t b{display:block;font-size:17px;color:var(--brand-dark);overflow-wrap:anywhere}
+.pt-phone{font-size:13px;color:var(--muted)}
+.pt-title{font-size:13px;font-weight:600;color:var(--brand-dark)}
 .pt-head .t span{font-size:12px;color:var(--muted)}
 .pt-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-sm);padding:16px;margin-bottom:12px}
 .pt-card h2{font-size:15.5px;color:var(--brand-dark);margin-bottom:8px}

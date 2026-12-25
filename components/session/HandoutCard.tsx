@@ -6,7 +6,8 @@ import { HANDOUT_DAYS } from "@/lib/data/options";
 import { therapistOf } from "@/lib/therapist";
 import { BrandMark } from "@/components/BrandMark";
 import { QrCode } from "@/components/QrCode";
-import type { ClinicalSession, Patient } from "@/lib/types";
+import { ClinicLogo } from "@/components/ClinicLogo";
+import type { ClinicalSession, ClinicIdentity, Patient } from "@/lib/types";
 
 /**
  * The printable handout — the prototype's layout, plus the patient-portal
@@ -17,19 +18,28 @@ export function HandoutCard({
   session,
   patient,
   portalUrl,
+  clinic,
 }: {
   session: ClinicalSession;
   patient: Patient;
   portalUrl: string;
+  clinic: ClinicIdentity;
 }) {
   const exercises = Object.values(session.selected);
 
   return (
     <div className="handout">
       <div className="ho-head">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <BrandMark size={32} />
-          <div className="name">مدى</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+          {clinic.logo ? <ClinicLogo src={`/api/handout/${session.handoutToken}/logo`} /> : null}
+          <div style={{ minWidth: 0 }}>
+            <div className="name">{clinic.name}</div>
+            {clinic.phone ? (
+              <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                <bdi dir="ltr">{clinic.phone}</bdi>
+              </div>
+            ) : null}
+          </div>
         </div>
         <div className="meta">
           نشرة البرنامج المنزلي
@@ -117,6 +127,10 @@ export function HandoutCard({
       <div className="ho-foot">
         هذه النشرة أداة مساعدة ضمن خطة علاجك — التزم بها بين الجلسات، وراجع
         معالجك عند أي ألم غير معتاد.
+        <div className="mada-mark">
+          <BrandMark size={16} />
+          <span>مدى</span>
+        </div>
       </div>
     </div>
   );
