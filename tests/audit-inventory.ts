@@ -85,6 +85,11 @@ import ts from "typescript";
 // or db.ts export is added. AI1 is red on main by design, until 272a merges,
 // with exactly two problems: rule b (stale file) for each. AI2 stays green.
 //
+// #273 (PR 273-0, tests only): the page app/signup/page.tsx, class `none` (it
+// holds no patient data). No route or db.ts export is added. AI1 is red on main
+// by design, until 273a merges, with exactly one problem: rule b (stale file).
+// AI2 stays green.
+//
 // A new route, page, db export or lib/server module fails AI1 until someone
 // adds it here, in a reviewed line, as recorded or exempt. The checker does
 // not force a route to record; it forces the choice to be written down.
@@ -269,7 +274,7 @@ export const OTHER_EXPORTS = [
   "signupComplete",
 ];
 
-/** The inventory: 51 handlers in 44 route files, and the 21 other files under app/. #272 (PR 272-0): was 19; the pages app/terms/page.tsx and app/privacy/page.tsx. #271 (PR 271-0): was 49 in 42; the two sign-up routes. #270 (PR 270-0): was 18; the page app/report/[id]/page.tsx. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
+/** The inventory: 51 handlers in 44 route files, and the 22 other files under app/. #273 (PR 273-0): was 21; the page app/signup/page.tsx. #272 (PR 272-0): was 19; the pages app/terms/page.tsx and app/privacy/page.tsx. #271 (PR 271-0): was 49 in 42; the two sign-up routes. #270 (PR 270-0): was 18; the page app/report/[id]/page.tsx. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -368,6 +373,8 @@ export const INVENTORY: Inventory = {
     "app/signout/page.tsx": "none",
     "app/terms/page.tsx": "none",
     "app/privacy/page.tsx": "none",
+    // #273 (PR 273-0): red on main until 273a merges, by design.
+    "app/signup/page.tsx": "none",
 
     "app/global-error.tsx": "client",
     "app/debug/sentry/ThrowButton.tsx": "client",
