@@ -1485,6 +1485,54 @@ export async function loginCodeCheck(
   throw new Error("login_code_check returned an unexpected result");
 }
 
+/* ─── Clinic sign-up (#271) ───────────────────────────────────────────── */
+// signup_code_issue and signup_complete (0036) are SECURITY DEFINER too, and
+// are called like the login-code functions above: one autocommit statement on
+// the pool, for the same reason. A database error is rethrown with its
+// SQLSTATE only: a pg error's detail can hold the email.
+
+async function signupCall(name: "signup_code_issue" | "signup_complete", sql: string, values: string[]): Promise<unknown> {
+  await ready();
+  try {
+    const [r] = (await pool().query<{ outcome: unknown }>(sql, values)).rows;
+    return r?.outcome;
+  } catch (e) {
+    const code = (e as { code?: unknown } | null)?.code;
+    throw new Error(`${name} failed: ${typeof code === "string" ? code : "unknown"}`);
+  }
+}
+
+export async function signupCodeIssue(email: string, ip: string, codeHash: string): Promise<"issued" | "limited"> {
+  const outcome = await signupCall("signup_code_issue", "SELECT public.signup_code_issue($1, $2, $3) AS outcome", [
+    email,
+    ip,
+    codeHash,
+  ]);
+  if (outcome === "issued" || outcome === "limited") return outcome;
+  throw new Error("signup_code_issue returned an unexpected result");
+}
+
+/** Checks the code and creates the clinic and its owner, or nothing. The ids are the founder's shape. */
+export async function signupComplete(input: {
+  email: string;
+  ip: string;
+  codeHash: string;
+  clinicName: string;
+  ownerName: string;
+  termsVersion: string;
+}): Promise<{ outcome: "created"; staffId: string } | { outcome: "invalid" | "blocked" }> {
+  const clinicId = uid("c");
+  const staffId = uid("u");
+  const outcome = await signupCall(
+    "signup_complete",
+    "SELECT public.signup_complete($1, $2, $3, $4, $5, $6, $7, $8) AS outcome",
+    [input.email, input.ip, input.codeHash, clinicId, input.clinicName, staffId, input.ownerName, input.termsVersion],
+  );
+  if (outcome === "created") return { outcome, staffId };
+  if (outcome === "invalid" || outcome === "blocked") return { outcome };
+  throw new Error("signup_complete returned an unexpected result");
+}
+
 /* ─── Sign-in sessions (#46) ──────────────────────────────────────────── */
 // auth_session_create, auth_session_lookup and auth_session_revoke (0006)
 // are SECURITY DEFINER: the app role has no access to auth_sessions. Each is

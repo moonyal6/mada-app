@@ -2,9 +2,9 @@
 // existing clinic (such as c1) an owner, changes an existing clinic's
 // subscription by hand (#130: seats, comped with or without an end, a price
 // override per seat, each with a reason), or creates a plan version or
-// retires one (#128). It is the only way to create a clinic for now: there is
-// no self-signup, and the only way to enter a plan's price. A person runs it
-// with the database owner's login; the app role can't write these tables.
+// retires one (#128). A clinic can also be created by signing up (#271);
+// this is the only way to enter a plan's price. A person runs it with the
+// database owner's login; the app role can't write these tables.
 //
 //   node scripts/founder.mjs --clinic-name <name> --owner-name <name> [--phone <phone>] [--email <email>]
 //   node scripts/founder.mjs --clinic-id <id>     --owner-name <name> [--phone <phone>] [--email <email>]

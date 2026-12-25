@@ -12,7 +12,7 @@ import { loginCodeSender, type LoginCodeSender } from "./loginCodeSender";
  */
 
 /** D1: LOGIN_CODE_DIGITS digits from the CSPRNG, leading zeros kept. */
-function newCode(): string {
+export function newCode(): string {
   return String(randomInt(0, 10 ** LOGIN_CODE_DIGITS)).padStart(LOGIN_CODE_DIGITS, "0");
 }
 
