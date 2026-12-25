@@ -17,10 +17,15 @@ export function StepReport({
   session,
   patient,
   update,
+  printing,
+  onPrint,
 }: {
   session: ClinicalSession;
   patient: Patient;
   update: (patch: Partial<ClinicalSession>) => void;
+  /** The wizard is saving before it leaves for the print page. */
+  printing: boolean;
+  onPrint: () => void;
 }) {
   const toast = useToast();
   const [mode, setMode] = useState<"direct" | "manual">("direct");
@@ -96,7 +101,7 @@ export function StepReport({
   const showDraft = draftShown || !!session.report;
 
   return (
-    <div className="card">
+    <div className="card no-print">
       <div className="mode-toggle">
         <button className={mode === "direct" ? "on" : ""} onClick={() => setMode("direct")}>
           توليد مباشر
@@ -112,7 +117,7 @@ export function StepReport({
       {mode === "direct" ? (
         <div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <button className="btn btn-primary" onClick={generate} disabled={generating}>
+            <button className="btn btn-primary" onClick={generate} disabled={generating || printing}>
               <Icon name="sparkle" /> توليد التقرير
             </button>
             <button className="btn btn-ghost" onClick={() => copyText(pkg, toast, "نُسخت الحزمة")}>
@@ -144,7 +149,7 @@ export function StepReport({
           <div className="paste-flag">
             <Icon name="shield" /> حقل لصق فقط — حفاظاً على تأليف الطبيب.
           </div>
-          <button className="btn btn-soft" style={{ marginTop: 10 }} onClick={loadPaste}>
+          <button className="btn btn-soft" style={{ marginTop: 10 }} onClick={loadPaste} disabled={printing}>
             مراجعة التقرير الملصوق
           </button>
         </div>
@@ -206,9 +211,18 @@ export function StepReport({
               نسخ
             </button>
             {session.sealed ? (
-              <button className="btn btn-ghost btn-sm" onClick={unseal}>
-                إلغاء الاعتماد للتعديل
-              </button>
+              <>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={onPrint}
+                  disabled={printing || generating}
+                >
+                  طباعة التقرير
+                </button>
+                <button className="btn btn-ghost btn-sm" onClick={unseal} disabled={printing}>
+                  إلغاء الاعتماد للتعديل
+                </button>
+              </>
             ) : null}
           </div>
         </div>

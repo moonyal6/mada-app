@@ -165,7 +165,11 @@ export default function PatientDetailPage({
                 <div
                   className="info-row"
                   key={s.id}
-                  style={s.status === "draft" ? { cursor: "pointer" } : undefined}
+                  style={{
+                    cursor: s.status === "draft" ? "pointer" : undefined,
+                    // The print button is taller than the badge, which would stretch.
+                    alignItems: s.sealed ? "center" : undefined,
+                  }}
                   onClick={
                     s.status === "draft"
                       ? () => router.push(`/session?id=${s.id}`)
@@ -183,6 +187,16 @@ export default function PatientDetailPage({
                   ) : (
                     <span className="badge grey">منتهية</span>
                   )}
+                  {s.sealed ? (
+                    // A full load, so Back and forward never show a cached older report.
+                    <a
+                      href={`/report/${s.id}`}
+                      className="btn btn-ghost btn-sm"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      طباعة التقرير
+                    </a>
+                  ) : null}
                 </div>
               ))
             ) : (
