@@ -642,6 +642,10 @@ only:
   (the cookie below). `termsVersion` must equal `TERMS_VERSION` in
   `lib/terms.ts`; the version and the time are recorded.
 
+The terms and the privacy text are at `/terms` and `/privacy`, open pages that
+are placeholders for now. A change to either text changes `TERMS_VERSION` and
+`TERMS_DATE` in `lib/terms.ts` in the same PR.
+
 The code is 8 digits, lasts 10 minutes, works once, and a new one retires the
 older ones. A phone number can't sign up. A correct code for an email that
 already has an account answers as a wrong one does: the person signs in

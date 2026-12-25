@@ -32,6 +32,8 @@ const linkStyle = {
   cursor: "pointer",
 } as const;
 
+const legalLinkStyle = { color: "var(--brand)", display: "inline-block", padding: "6px 4px" } as const;
+
 /**
  * Sign-in in two steps held in client state (#46, D10): the identifier never
  * appears in a URL. On a correct code, a full navigation to the dashboard,
@@ -147,6 +149,15 @@ export function SignInForm() {
             </button>
           </div>
         )}
+        <p className="pt-note">
+          <a href="/terms" target="_blank" rel="noopener" style={legalLinkStyle}>
+            شروط الاستخدام
+          </a>
+          {" · "}
+          <a href="/privacy" target="_blank" rel="noopener" style={legalLinkStyle}>
+            سياسة الخصوصية
+          </a>
+        </p>
       </div>
     </div>
   );
