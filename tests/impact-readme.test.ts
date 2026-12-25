@@ -7,6 +7,9 @@ import { describe, expect, it } from "vitest";
 // README.md for the definitions of the four numbers, written before the README
 // section. Red on main, until 275a merges: there is no "### Impact numbers"
 // section.
+//
+// #276 (PR 276-0): the section also names the 403 `not_in_plan` answer and the
+// `/impact` screen. Red on main until 276a merges, by design.
 
 const README = readFileSync(path.join(fileURLToPath(new URL("..", import.meta.url)), "README.md"), "utf8");
 const HEADING = "### Impact numbers";
@@ -37,6 +40,9 @@ describe("README defines the impact numbers (#275)", () => {
       "Riyadh",
       "366",
       "negative number means less pain",
+      "not_in_plan",
+      // With its backticks, so that `GET /api/impact` does not satisfy it.
+      "`/impact`",
     ]) {
       expect(body, `the section says ${needle}`).toContain(needle);
     }
