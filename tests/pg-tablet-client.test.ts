@@ -299,6 +299,11 @@ const MANUAL_REPORT = async (page: Page) => {
   await page.locator(".card > .mode-toggle button").nth(1).click();
   await see(page, ".paste-flag");
 };
+const EDIT_REPORT = async (page: Page) => {
+  await STEP_3(page);
+  await page.locator(".report-draft .mode-toggle button", { hasText: "تحرير" }).click();
+  await see(page, ".report-draft textarea");
+};
 
 /** The clinic routes' screens, under the (clinic) layout. */
 function clinicScreens(w: World): Screen[] {
@@ -316,6 +321,7 @@ function clinicScreens(w: World): Screen[] {
     s("session-2", draft, STEP_2),
     s("session-3", draft, STEP_3),
     s("session-3-manual", draft, MANUAL_REPORT),
+    s("session-3-edit", draft, EDIT_REPORT),
     s("session-4", draft, STEP_4),
     s("consent-modal", draft, CONSENT),
     s("followup", "/followup", shows(".tbl-row.clickable")),
@@ -740,7 +746,7 @@ describe("tablet layout for every clinic screen (#277)", () => {
     "T6: at reduced height a field scrolled into view, from above and from below, is inside the viewport and not covered",
     async () => {
       await expectReachable(
-        ["patients", "session-1", "session-2", "session-3-manual", "impact", "settings", "subscription-active", "subscription-checkout"],
+        ["patients", "session-1", "session-2", "session-3-manual", "session-3-edit", "impact", "settings", "subscription-active", "subscription-checkout"],
         PAGE_FIELDS,
       );
     },
