@@ -894,6 +894,9 @@ describe("staff accounts and clinic membership (#43)", () => {
             "report_reserve(text, text)",
             "report_settle(text, bigint, text)",
             "sign_in_lookup(text)",
+            // #271 (PR 271-0): red on main until 271a merges, by design.
+            "signup_code_issue(text, text, text)",
+            "signup_complete(text, text, text, text, text, text, text, text)",
             // 0008_manage_staff.sql (#49, PR 49-0) adds the two staff
             // functions, executable by mada_app only: red on main until 49a
             // merges, by design.

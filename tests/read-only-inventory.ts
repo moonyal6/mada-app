@@ -39,7 +39,7 @@ export type ReadOnlyClass =
 /** A source tree: path from the repo root (with `/` separators) to the file's text. */
 export type Tree = Record<string, string>;
 
-/** D4's handlers (49 after #269 (PR 269-0); 48 after #268 (PR 268-0); 45 after #267 (PR 267-0); 44 after #265 PR 265b-0; 43 after #262): `METHOD /url`, each `[param]` as `x`. */
+/** D4's handlers (51 after #271 (PR 271-0); 49 after #269 (PR 269-0); 48 after #268 (PR 268-0); 45 after #267 (PR 267-0); 44 after #265 PR 265b-0; 43 after #262): `METHOD /url`, each `[param]` as `x`. */
 export const READ_ONLY: Record<string, ReadOnlyClass> = {
   // Refused (14). #268 (PR 268-0): was 12.
   "POST /api/patients": "refused",
@@ -59,11 +59,13 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "PUT /api/clinic/logo": "refused",
   "DELETE /api/clinic/logo": "refused",
 
-  // Open writes (4). #262 (PR 262-0): the appointments, invoices and inventory writes are gone.
+  // Open writes (5). #271 (PR 271-0): one more, sign-up. #262 (PR 262-0): the appointments, invoices and inventory writes are gone.
   "PATCH /api/sessions/x": "open-write",
   "POST /api/sessions/x/finish": "open-write",
   "POST /api/staff/x/deactivate": "open-write",
   "POST /api/handout/x/log": "open-write",
+  // #271 (PR 271-0): red on main until 271a merges, by design. Sign-up creates a clinic; there is none to be read-only.
+  "POST /api/auth/signup": "open-write",
 
   // Reads (15). #269 (PR 269-0): one more, the handout's logo. #268 (PR 268-0): one more, the logo; the count before it was one short. #262 (PR 262-0): the appointments, invoices and inventory reads are gone.
   "GET /api/patients": "read",
@@ -109,10 +111,12 @@ export const READ_ONLY: Record<string, ReadOnlyClass> = {
   "POST /api/subscription/cancel": "open-write",
   "POST /api/subscription/cancel/undo": "open-write",
 
-  // No clinic data (5).
+  // No clinic data (6). #271 (PR 271-0): one more, the sign-up code request.
   "POST /api/auth/code": "no-clinic-data",
   "POST /api/auth/code/check": "no-clinic-data",
   "POST /api/auth/signout": "no-clinic-data",
+  // #271 (PR 271-0): red on main until 271a merges, by design.
+  "POST /api/auth/signup/code": "no-clinic-data",
   "GET /api/debug/sentry": "no-clinic-data",
   "POST /api/debug/sentry": "no-clinic-data",
 };

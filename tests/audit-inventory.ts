@@ -259,9 +259,12 @@ export const OTHER_EXPORTS = [
   "clinicLogoVersion",
   "clinicLogo",
   "setClinicLogo",
+  // #271 (PR 271-0): red on main until 271a merges, by design.
+  "signupCodeIssue",
+  "signupComplete",
 ];
 
-/** The inventory: 49 handlers in 42 route files, and the 19 other files under app/. #270 (PR 270-0): was 18; the page app/report/[id]/page.tsx. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
+/** The inventory: 51 handlers in 44 route files, and the 19 other files under app/. #271 (PR 271-0): was 49 in 42; the two sign-up routes. #270 (PR 270-0): was 18; the page app/report/[id]/page.tsx. #269 (PR 269-0): was 48 in 41; GET /api/handout/x/logo. #268 (PR 268-0): was 45 in 40; the three handlers of /api/clinic/logo. #267 (PR 267-0): was 44 in 39 and 17; PUT /api/clinic/profile and the settings page. #265 (PR 265b-0): was 43 in 38; one route file, POST /api/audio/cleanup. #262 (PR 262-0): was 52 in 44 and 20; the appointments, invoices and inventory routes and pages are gone. */
 export const INVENTORY: Inventory = {
   handlers: {
     // Recorded.
@@ -303,6 +306,9 @@ export const INVENTORY: Inventory = {
     "POST /api/auth/code/check": "none",
     "GET /api/auth/session": "none",
     "POST /api/auth/signout": "none",
+    // #271 (PR 271-0): red on main until 271a merges, by design. Sign-up touches no patient.
+    "POST /api/auth/signup": "none",
+    "POST /api/auth/signup/code": "none",
     "GET /api/debug/sentry": "none",
     "POST /api/debug/sentry": "none",
     "POST /api/exercises": "none",
@@ -385,6 +391,8 @@ export const INVENTORY: Inventory = {
     // #139 (PR 139b-0): red on main until 139b merges, by design.
     "lib/server/renewals.ts",
     "lib/server/sentryDebug.ts",
+    // #271 (PR 271-0): red on main until 271a merges, by design.
+    "lib/server/signUp.ts",
     "lib/server/transcribe/audio.ts",
     "lib/server/transcribe/errors.ts",
     "lib/server/transcribe/index.ts",

@@ -535,6 +535,8 @@ const OPEN_HANDLERS = [
   "POST /api/auth/code",
   "POST /api/auth/code/check",
   "POST /api/auth/signout",
+  "POST /api/auth/signup", // #271 (PR 271-0): no session, sign-up; red until 271a merges
+  "POST /api/auth/signup/code", // #271 (PR 271-0): no session, sign-up; red until 271a merges
   "POST /api/debug/sentry",
   "POST /api/handout/x/log",
   "POST /api/payments/renewals", // #139 (PR 139b-0): no session, a bearer secret; red until 139b merges
@@ -588,7 +590,7 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
   }, 60_000);
 
   it(
-    "G1: every API handler but the pinned open twelve refuses six signed-out cookies with 401 signed_out, no-store, before validating and with no write; a valid session is never refused, and the open handlers stay open",
+    "G1: every API handler but the pinned open fourteen refuses six signed-out cookies with 401 signed_out, no-store, before validating and with no write; a valid session is never refused, and the open handlers stay open",
     () =>
       withCleanup(async (defer) => {
         // Done-when "a test requests every clinic route signed out" (D1,
@@ -631,6 +633,9 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
         }
         const open = {
           "POST /api/auth/code": told(await call(server, "POST", "/api/auth/code", null, { identifier: "nobody@gate.test" })),
+          // #271 (PR 271-0): red on main until 271a merges, by design.
+          "POST /api/auth/signup/code": told(await call(server, "POST", "/api/auth/signup/code", null, { email: "nobody@gate.test" })),
+          "POST /api/auth/signup": told(await call(server, "POST", "/api/auth/signup", null, {})),
           "GET /api/debug/sentry": (await call(server, "GET", "/api/debug/sentry", null)).status,
           "POST /api/debug/sentry": (await call(server, "POST", "/api/debug/sentry", null)).status,
           "POST /api/handout/nope/log": told(await call(server, "POST", "/api/handout/nope/log", null, { exIdx: 0 })),
@@ -668,6 +673,8 @@ describe("the clinic app behind sign-in, through next start (#47)", () => {
           "VALID answers that are 401": [],
           "open handlers, no cookie": {
             "POST /api/auth/code": { status: 200, body: '{"ok":true}' },
+            "POST /api/auth/signup/code": { status: 200, body: '{"ok":true}' }, // #271 (PR 271-0)
+            "POST /api/auth/signup": { status: 400, body: '{"error":"invalid_email"}' }, // #271 (PR 271-0)
             "GET /api/debug/sentry": 404,
             "POST /api/debug/sentry": 404,
             "POST /api/handout/nope/log": { status: 404, body: '{"error":"not_found"}' },
