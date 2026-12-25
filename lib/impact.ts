@@ -6,6 +6,10 @@ export const MAX_PERIOD_DAYS = 366;
 
 export const INVALID_PERIOD_MESSAGE = "اختر فترة صحيحة لا تتجاوز اليوم ولا تزيد على ٣٦٦ يوماً.";
 
+/** The 403 of a clinic whose plan lacks `impact_dashboard` (#276). */
+export const NOT_IN_PLAN_CODE = "not_in_plan";
+export const NOT_IN_PLAN_MESSAGE = "أرقام العيادة غير مشمولة في خطتك الحالية.";
+
 /** Calendar days in Riyadh, YYYY-MM-DD, both included. */
 export type Period = { from: string; to: string };
 
@@ -37,4 +41,10 @@ export function parsePeriod(from: string | null, to: string | null, today: strin
   if (fromMs === null || toMs === null || from > to || to > today) return null;
   if ((toMs - fromMs) / 86_400_000 + 1 > MAX_PERIOD_DAYS) return null;
   return { from, to };
+}
+
+/** The last `days` calendar days ending today, both included. */
+export function presetPeriod(today: string, days: number): Period {
+  const from = new Date(Date.parse(today + "T00:00:00Z") - (days - 1) * 86_400_000);
+  return { from: from.toISOString().slice(0, 10), to: today };
 }

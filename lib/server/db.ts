@@ -481,6 +481,25 @@ export async function subscriptionStatus(clinicId: string): Promise<string | nul
 }
 
 /**
+ * Whether the clinic's subscription gives it the impact numbers (#276), read on
+ * every call (no cache): it is trialing, it has no plan set, or its plan
+ * version has `impact_dashboard`. A clinic with no subscription row is an error.
+ */
+export async function impactIncluded(clinicId: string): Promise<boolean> {
+  const [r] = await rows<{ included: boolean }>(
+    clinicId,
+    `SELECT s.status = 'trialing' OR s.plan_code IS NULL
+            OR COALESCE(p.features @> ARRAY['impact_dashboard']::text[], false) AS included
+       FROM subscriptions s
+       LEFT JOIN plans p ON p.code = s.plan_code AND p.version = s.plan_version
+      WHERE s.clinic_id = $1`,
+    [clinicId],
+  );
+  if (!r) throw new Error(`No subscription for clinic "${clinicId}".`);
+  return r.included;
+}
+
+/**
  * The subscription's status and period end for the clinic banners (#134), read
  * through RLS on every call (no cache). Null when the clinic has no row.
  */

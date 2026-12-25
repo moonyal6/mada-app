@@ -23,7 +23,10 @@ const NAV: NavItem[] = [
   { key: "followup", href: "/followup", label: "المتابعة والالتزام", icon: "followup" },
 ];
 
-/** Shown to owners only, after the nav items (#49). */
+/** Shown to owners only, after the nav items (#276). */
+const IMPACT_ITEM: NavItem = { key: "impact", href: "/impact", label: "أرقام العيادة", icon: "check" };
+
+/** Shown to owners only, after the impact item (#49). */
 const STAFF_ITEM: NavItem = { key: "staff", href: "/staff", label: "فريق العيادة", icon: "shield" };
 
 /** Shown to owners only, after the team item (#137). */
@@ -40,6 +43,7 @@ const SUBTITLE: Record<string, string> = {
   staff: "إضافة المعالجين وإيقاف حساباتهم",
   subscription: "الخطة والمقاعد وفواتير الاشتراك",
   settings: "اسم العيادة وهاتفها وعنوانها",
+  impact: "أربعة أرقام عن فترة تختارها",
 };
 
 type Counts = { patients: number };
@@ -71,7 +75,7 @@ export function ClinicShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [counts, setCounts] = useState<Counts | null>(null);
 
-  const nav = isOwner ? [...NAV, STAFF_ITEM, SUBSCRIPTION_ITEM, SETTINGS_ITEM] : NAV;
+  const nav = isOwner ? [...NAV, IMPACT_ITEM, STAFF_ITEM, SUBSCRIPTION_ITEM, SETTINGS_ITEM] : NAV;
 
   const moduleKey =
     nav.find((n) => pathname === n.href || pathname.startsWith(n.href + "/"))

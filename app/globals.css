@@ -453,6 +453,15 @@ textarea.tall{min-height:170px}
 .rp-seal{border-top:1px solid var(--line);padding-top:12px;font-size:13px}
 
 /* ===========================================================================
+   Impact numbers (/impact)
+   =========================================================================== */
+.impact-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.impact-card{margin-bottom:0;break-inside:avoid;overflow-wrap:anywhere}
+.impact-value{font-size:27px;font-weight:700;color:var(--brand-dark);font-family:var(--font-display);line-height:1.3;margin:6px 0}
+.impact-note{font-size:12.5px;color:var(--muted)}
+@media screen and (max-width:600px){.impact-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* ===========================================================================
    Keyframes
    =========================================================================== */
 @keyframes pulse {
@@ -525,5 +534,16 @@ textarea.tall{min-height:170px}
   }
   .rp-seal {
     break-before: avoid;
+  }
+  .app:has(.impact) {
+    min-height: 0;
+  }
+  .main:has(.impact) > [data-read-only-banner],
+  .main:has(.impact) > [data-trial-banner],
+  .main:has(.impact) > [data-past-due-banner] {
+    display: none !important;
+  }
+  .impact .card {
+    box-shadow: none;
   }
 }
