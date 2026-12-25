@@ -208,6 +208,7 @@ async function seedF(db: TestDb, clinic: string, naming: Naming = plainNaming(cl
   await pain("S2", "03-10", 5);
 
   await tick("S3", "03-04", 0);
+  await tick("S3", "03-06", 0, 0); // undone: S3 is still not "used"
   await tick("S3", "03-11", 0);
   await pain("S3", "03-04", 9);
   await pain("S3", "03-11", 1);
