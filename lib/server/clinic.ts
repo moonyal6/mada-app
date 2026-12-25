@@ -1,6 +1,7 @@
 import "server-only";
 import { currentSignIn } from "./authSession";
-import { subscriptionStatus } from "./db";
+import { impactIncluded, subscriptionStatus } from "./db";
+import { NOT_IN_PLAN_CODE, NOT_IN_PLAN_MESSAGE } from "@/lib/impact";
 import { READ_ONLY_CODE, REFUSED } from "@/lib/readOnly";
 import { REPORT_ALLOWANCE_CODE, REPORT_ALLOWANCE_USED } from "@/lib/reportAllowance";
 
@@ -78,6 +79,19 @@ export async function refuseIfReadOnly(clinicId: string): Promise<Response | nul
   if (status !== "read_only") return null;
   return Response.json(
     { error: READ_ONLY_CODE, message: REFUSED },
+    { status: 403, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/**
+ * The plan gate of the impact numbers (#276). Null when the clinic's
+ * subscription includes them; the 403 answer when it doesn't. Read live on
+ * every call, no cache.
+ */
+export async function refuseIfNotInPlan(clinicId: string): Promise<Response | null> {
+  if (await impactIncluded(clinicId)) return null;
+  return Response.json(
+    { error: NOT_IN_PLAN_CODE, message: NOT_IN_PLAN_MESSAGE },
     { status: 403, headers: { "Cache-Control": "no-store" } },
   );
 }

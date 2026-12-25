@@ -1057,7 +1057,10 @@ it is pinned with it.
 `GET /api/impact?from=YYYY-MM-DD&to=YYYY-MM-DD` gives the clinic's owner four
 numbers for a period. Both days are included and are calendar days in Riyadh
 time. `to` can't be after today, and a period is at most 366 days. Answers: 401
-`signed_out`, 403 `forbidden` for a therapist, 400 `invalid_period`, then 200.
+`signed_out`, 403 `forbidden` for a therapist, 403 `not_in_plan`, 400
+`invalid_period`, then 200. A clinic is in the plan when its subscription is
+trialing, has no plan set, or is on a plan version with `impact_dashboard`. The
+owner sees these numbers, and can print them, on the `/impact` screen.
 It works while the clinic is read-only, writes nothing and is never cached. It
 holds no names or identifiers and only the signed-in clinic's data.
 
