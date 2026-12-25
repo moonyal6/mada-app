@@ -800,12 +800,12 @@ describe("clinic sign-up at SQL level (#271)", () => {
         await db.query(`UPDATE staff SET email = 'moved@clinic.test' WHERE email = 'reused@clinic.test'`);
         await refused("the used code again", "reused@clinic.test", HB);
 
+        s.note("issue for one email", await issue(db, "mine@clinic.test", IP, HA), "issued");
+        await refused("another email's code", "theirs@clinic.test", HA);
+
         s.note("issue, older", await issue(db, "twice@clinic.test", IP, HC), "issued");
         s.note("issue, newer", await issue(db, "twice@clinic.test", IP, HD), "issued");
         await refused("the older code", "twice@clinic.test", HC);
-
-        s.note("issue for one email", await issue(db, "mine@clinic.test", IP, HA), "issued");
-        await refused("another email's code", "theirs@clinic.test", HA);
 
         await ageCodes(db, "9 minutes 50 seconds");
         s.note("the newest code, aged 9 minutes 50 seconds", await complete(db, signup("twice@clinic.test", HD)), "created");
@@ -1049,8 +1049,9 @@ describe("clinic sign-up at SQL level (#271)", () => {
         for (let i = 1; i <= 5; i++) s.note(`login failure ${i}`, await loginCheck(b, HB), "invalid");
         s.note("login, blocked", await loginCheck(b, hashNo(3)), "blocked");
         s.note("sign-up still issues", await issue(db, b, IP, HD), "issued");
-        // The email has an account: invalid, as always, and not blocked.
-        s.note("sign-up is not blocked", await complete(db, signup(b, HD)), "invalid");
+        // The account moves away, so sign-up can accept its code.
+        await db.query(`UPDATE staff SET email = 'moved@clinic.test' WHERE email = $1`, [b]);
+        s.note("sign-up still accepts the code", await complete(db, signup(b, HD)), "created");
         s.verify();
       }),
     MIGRATED_MS,
