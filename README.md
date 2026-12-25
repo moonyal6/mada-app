@@ -1052,6 +1052,41 @@ at a patient's creation: a patient added through the app has its
 `patient_created` row from its first transaction, and the account that added
 it is pinned with it.
 
+### Impact numbers
+
+`GET /api/impact?from=YYYY-MM-DD&to=YYYY-MM-DD` gives the clinic's owner four
+numbers for a period. Both days are included and are calendar days in Riyadh
+time. `to` can't be after today, and a period is at most 366 days. Answers: 401
+`signed_out`, 403 `forbidden` for a therapist, 400 `invalid_period`, then 200.
+It works while the clinic is read-only, writes nothing and is never cached. It
+holds no names or identifiers and only the signed-in clinic's data.
+
+- **Sessions documented** (`sessionsDocumented`): sessions finished in the
+  period.
+- **Handouts used** (`handoutsUsed`): of the sessions finished in the period that
+  gave exercises, the share whose handout has at least one ticked exercise or
+  pain reading, dated from the finish day to the end of the period.
+- **Adherence** (`adherence`): exercises ticked divided by exercises expected, as
+  on the follow-up screen but over the whole period instead of the last 7 days.
+  Each exercise is expected once a day from the day the session is finished until
+  a newer plan replaces it. Today counts as a full day. All patients' ticks and
+  expected exercises are added up before dividing.
+- **Change in reported pain** (`painChange`): for patients with readings on at
+  least two days in the period, the last day's reading minus the first day's,
+  averaged over those patients and rounded to one decimal. A reading counts only
+  if it is dated on or after the day its session was finished; if one day has
+  two, the later one is used. The scale is 0 (no pain) to 10. A negative number
+  means less pain was reported. It doesn't say why it changed.
+
+Each number is shown only when it rests on at least 5 patients; otherwise it is
+`{"status":"not_enough_data"}`. The basis is: patients with a finished session
+(sessions), with a finished session that gave exercises (handouts), with at least
+one expected exercise (adherence), with readings on two days (pain).
+
+Limits: the clinic's test entries are counted, a tick made by someone else using
+the patient's link can't be told apart from the patient's, and a plan stays
+expected until a newer one replaces it.
+
 ## How the core loop is built
 
 - **Voice capture** (`lib/voice/recorder.ts`): MediaRecorder is rotated every

@@ -382,14 +382,17 @@ function toInvoice(r: Row): Invoice {
   };
 }
 
-function toSession(r: Row): ClinicalSession {
-  let selected: Record<string, SelectedExercise> = {};
+function parseSelected(raw: unknown): Record<string, SelectedExercise> {
   try {
-    const parsed = JSON.parse(r.selected as string);
-    if (parsed && typeof parsed === "object") selected = parsed;
+    const parsed = JSON.parse(raw as string);
+    if (parsed && typeof parsed === "object") return parsed;
   } catch {
-    /* keep {} */
+    /* {} below */
   }
+  return {};
+}
+
+function toSession(r: Row): ClinicalSession {
   let suggestedDx: string[] = [];
   try {
     const parsed = JSON.parse(r.suggestedDx as string);
@@ -416,7 +419,7 @@ function toSession(r: Row): ClinicalSession {
     pain: r.pain as string,
     advice: r.advice as string,
     planNotes: r.planNotes as string,
-    selected,
+    selected: parseSelected(r.selected),
     suggestedDx,
     report: r.report as string,
     sealed: !!r.sealed,
@@ -1164,6 +1167,59 @@ export async function lastLogAt(clinicId: string, sessionId: string): Promise<st
     [sessionId, clinicId],
   );
   return t ?? null;
+}
+
+/* ─── Impact numbers (#275) ───────────────────────────────────────────── */
+
+export type ImpactRows = {
+  sessions: Pick<
+    ClinicalSession,
+    "id" | "patientId" | "status" | "createdAt" | "finishedAt" | "date" | "selected"
+  >[];
+  ticks: { sessionId: string; day: string }[];
+  pains: { sessionId: string; day: string; pain: number; updatedAt: string }[];
+};
+
+/**
+ * What the impact numbers are computed from, in one snapshot: every finished
+ * session, newest created first as `listSessions` orders them, and the ticks
+ * and pain readings dated `from` to `to`. No name, contact or token.
+ */
+export function impactRows(clinicId: string, from: string, to: string): Promise<ImpactRows> {
+  return inClinic(
+    clinicId,
+    async (db) => {
+      const sessions = await db.query<Row>(
+        `SELECT id,"patientId","createdAt","finishedAt",date,selected FROM sessions
+          WHERE clinic_id=$1 AND status='final' ORDER BY "createdAt" COLLATE "C" DESC`,
+        [clinicId],
+      );
+      const ticks = await db.query<ImpactRows["ticks"][number]>(
+        `SELECT "sessionId",day FROM adherence
+          WHERE clinic_id=$1 AND done=1 AND day COLLATE "C" >= $2 AND day COLLATE "C" <= $3`,
+        [clinicId, from, to],
+      );
+      const pains = await db.query<ImpactRows["pains"][number]>(
+        `SELECT "sessionId",day,pain,"updatedAt" FROM pain_logs
+          WHERE clinic_id=$1 AND day COLLATE "C" >= $2 AND day COLLATE "C" <= $3`,
+        [clinicId, from, to],
+      );
+      return {
+        sessions: sessions.rows.map((r) => ({
+          id: r.id as string,
+          patientId: r.patientId as string,
+          status: "final",
+          createdAt: r.createdAt as string,
+          finishedAt: (r.finishedAt as string | null) ?? null,
+          date: r.date as string,
+          selected: parseSelected(r.selected),
+        })),
+        ticks: ticks.rows,
+        pains: pains.rows,
+      };
+    },
+    "repeatable read",
+  );
 }
 
 /* ─── Audit record (#111, #112, #113) ─────────────────────────────────── */
