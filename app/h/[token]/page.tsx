@@ -7,8 +7,11 @@ import { BrandMark } from "@/components/BrandMark";
 
 export const dynamic = "force-dynamic";
 
+// The description replaces the root layout's, so a link preview says nothing
+// of Mada or the clinic.
 export const metadata: Metadata = {
-  title: "مدى — نشرة البرنامج المنزلي",
+  title: "نشرة البرنامج المنزلي",
+  description: "نشرة البرنامج المنزلي",
 };
 
 /**
@@ -31,6 +34,7 @@ export default async function HandoutPage({
     patient: await h.patient(),
     adherence: await h.adherence(),
     pains: await h.painLogs(),
+    clinic: await h.identity(),
   }));
   const session = handout?.session;
   const patient = handout?.patient;
@@ -62,6 +66,7 @@ export default async function HandoutPage({
   return (
     <PatientHandout
       token={token}
+      clinic={handout.clinic}
       patientName={patient.name}
       therapistName={therapistOf(session)}
       caseText={caseLabel(patient.caseKey)}

@@ -9,6 +9,7 @@ import type {
   AuditKind,
   ClinicalSession,
   ClinicExport,
+  ClinicIdentity,
   ClinicProfile,
   ExportAdherence,
   ExportPainLog,
@@ -583,6 +584,8 @@ export type Handout = {
   patient: () => Promise<Patient | null>;
   adherence: () => Promise<AdherenceLog[]>;
   painLogs: () => Promise<PainLog[]>;
+  identity: () => Promise<ClinicIdentity>;
+  logo: () => Promise<{ contentType: string; image: Buffer } | null>;
   setAdherence: (day: string, exIdx: number, done: boolean) => Promise<void>;
   setPainLog: (day: string, pain: number) => Promise<void>;
 };
@@ -608,10 +611,37 @@ export async function withHandout<T>(token: string, fn: (h: Handout) => Promise<
       patient: () => patientOn(db, clinicId, session.patientId),
       adherence: () => adherenceOn(db, clinicId, session.id),
       painLogs: () => painLogsOn(db, clinicId, session.id),
+      identity: () => identityOn(db, clinicId),
+      logo: () => logoOn(db, clinicId),
       setAdherence: (day, exIdx, done) => setAdherenceOn(db, clinicId, session.id, day, exIdx, done),
       setPainLog: (day, pain) => setPainLogOn(db, clinicId, session.id, day, pain),
     });
   });
+}
+
+/** What a handout shows of its clinic: never the address or the id. */
+async function identityOn(db: PoolClient, clinicId: string): Promise<ClinicIdentity> {
+  const [r] = (
+    await db.query<ClinicIdentity>(
+      `SELECT c.name, p.phone,
+  EXISTS (SELECT 1 FROM clinic_logos l WHERE l.clinic_id = c.id) AS logo
+FROM clinics c LEFT JOIN clinic_profiles p ON p.clinic_id = c.id
+WHERE c.id = $1`,
+      [clinicId],
+    )
+  ).rows;
+  if (!r) throw new Error(`No clinic "${clinicId}" in clinics.`);
+  return { name: r.name, phone: r.phone, logo: r.logo };
+}
+
+async function logoOn(db: PoolClient, clinicId: string): Promise<{ contentType: string; image: Buffer } | null> {
+  const [r] = (
+    await db.query<{ contentType: string; image: Buffer }>(
+      'SELECT content_type AS "contentType", image FROM clinic_logos WHERE clinic_id = $1',
+      [clinicId],
+    )
+  ).rows;
+  return r ?? null;
 }
 
 /**

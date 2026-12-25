@@ -219,6 +219,9 @@ export type SeatUsage = { used: number; limit: number };
  */
 export type ClinicProfile = { name: string; phone: string | null; address: string | null };
 
+/** The clinic as its patient handouts show it (#269); `logo` is whether it has one. */
+export type ClinicIdentity = { name: string; phone: string | null; logo: boolean };
+
 /**
  * The kinds of row in the audit record: the two opens (0014), the six
  * changes (0015) and the owner's view of a patient's record (0016, #113).

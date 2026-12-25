@@ -16,7 +16,7 @@ import { StepAssess } from "./StepAssess";
 import { StepPlan } from "./StepPlan";
 import { StepReport } from "./StepReport";
 import { StepHandout } from "./StepHandout";
-import type { ClinicalSession, Patient, SessionDraftPatch } from "@/lib/types";
+import type { ClinicalSession, ClinicIdentity, Patient, SessionDraftPatch } from "@/lib/types";
 
 /** Toast and hint when a save finds the session already finished (#27). */
 const LATE_EDITS = "جلسة منتهية — لم تُحفظ التعديلات الأخيرة";
@@ -49,7 +49,7 @@ function draftPayload(s: ClinicalSession): SessionDraftPatch {
   };
 }
 
-export function SessionWizard({ sessionId }: { sessionId: string }) {
+export function SessionWizard({ sessionId, clinic }: { sessionId: string; clinic: ClinicIdentity }) {
   const router = useRouter();
   const toast = useToast();
   const refreshNav = useNavRefresh();
@@ -324,7 +324,7 @@ export function SessionWizard({ sessionId }: { sessionId: string }) {
         ) : session.step === 2 ? (
           <StepReport session={session} patient={patient} update={update} />
         ) : (
-          <StepHandout session={session} patient={patient} />
+          <StepHandout session={session} patient={patient} clinic={clinic} />
         )}
       </div>
 
