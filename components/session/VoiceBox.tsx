@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { apiGet, apiSend } from "@/lib/api";
 import { REFUSED, isReadOnlyRefused } from "@/lib/readOnly";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -81,6 +81,17 @@ export function VoiceBox({
   const watchersRef = useRef<Watcher[]>([]);
   const consentedRef = useRef<boolean>(!!session.consentAt);
   consentedRef.current = !!session.consentAt;
+
+  // False once this box is gone, so a late consent reply does nothing (#102).
+  // A layout effect flips it in the commit that removes the box; the body sets
+  // it true again because StrictMode runs body, cleanup, body.
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadStt = useCallback(() => {
     apiGet<SttStatus>("/api/stt").then(setStt).catch(() => {});
@@ -214,11 +225,13 @@ export function VoiceBox({
         `/api/sessions/${session.id}/consent`,
         "POST",
       );
+      if (!mountedRef.current) return;
       consentedRef.current = true;
       onConsented(updated);
       setConsentOpen(false);
       await begin();
     } catch (err) {
+      if (!mountedRef.current) return;
       // A read-only clinic (#131) can't record: close the modal and say why.
       // Any other failure leaves the modal open; the therapist can retry.
       if (isReadOnlyRefused(err)) {
