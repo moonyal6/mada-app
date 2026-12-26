@@ -18,8 +18,8 @@ import { SERVER_START_MS, createTestDb, makeDataDir, migrate, signIn, startServe
 // overflow, so every check compares against the configured width.
 //
 // The menu slides in .2s. T1 and T3 load with reduced motion; T6–T9 keep the
-// motion and poll until the menu has arrived or gone. The only fixed waits are
-// those in T9 that let a scroll gesture settle.
+// motion and poll until the menu has arrived or gone. The only fixed wait is the
+// one in T9 that gives a gesture time to move a page that must not move.
 //
 // Every id this file inserts starts `ph_`.
 //
@@ -544,6 +544,26 @@ const menuState = (page: Page) =>
 /** A point on the backdrop: the menu is on the right, so the left edge is clear of it. */
 const BACKDROP_X = 40;
 
+/** Resolves at the next animation frame of the page. */
+const frame = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+
+/** `scrollY` once it has stayed the same for 10 frames, so that any fling has ended. */
+const atRest = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((done) => {
+        let last = window.scrollY;
+        let still = 0;
+        const tick = () => {
+          still = window.scrollY === last ? still + 1 : 0;
+          last = window.scrollY;
+          if (still < 10) requestAnimationFrame(tick);
+          else done(last);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+
 /* ─── Tables ───────────────────────────────────────────────────────────── */
 
 const STACKED = [
@@ -893,6 +913,11 @@ describe("phone layout for the remaining clinic screens (#278)", () => {
                 { width: size[0], height: size[1] },
               );
               for (const what of bad) found.push({ where, what });
+              // `scrollIntoView` also scrolls an `overflow: hidden` box, which a finger cannot.
+              const byHand = await page
+                .locator(".side .nav")
+                .evaluate((e) => e.scrollHeight <= e.clientHeight + 1 || ["auto", "scroll"].includes(getComputedStyle(e).overflowY));
+              if (!byHand) found.push({ where, what: ".nav can be scrolled by hand" });
             },
             "no-preference",
           );
@@ -917,6 +942,20 @@ describe("phone layout for the remaining clinic screens (#278)", () => {
         async (page) => {
           await open(w, page, { name: "patient-file", url: "/patients/ph_p1", token: w.paid.token, ready: shows('.info-row[style*="cursor"]') });
           const cdp = await page.context().newCDPSession(page);
+          /**
+           * A finger dragged up the backdrop from y = 400 to 150, a move per frame.
+           * `Input.synthesizeScrollGesture` moved nothing on the Linux CI runner.
+           */
+          const drag = async () => {
+            const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+              cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: BACKDROP_X, y }] });
+            await touch("touchStart", 400);
+            for (let y = 375; y >= 150; y -= 25) {
+              await touch("touchMove", y);
+              await frame(page);
+            }
+            await touch("touchEnd");
+          };
           const gestures: [string, () => Promise<unknown>][] = [
             [
               "a wheel",
@@ -925,38 +964,52 @@ describe("phone layout for the remaining clinic screens (#278)", () => {
                 await page.mouse.wheel(0, 250);
               },
             ],
-            ["a touch gesture", () => cdp.send("Input.synthesizeScrollGesture", { x: BACKDROP_X, y: 400, yDistance: -250, gestureSourceType: "touch" })],
+            ["a touch gesture", drag],
           ];
-          /** `scrollY` once the gesture has settled, from the top; the page is put back at the top after. */
-          const moved = async (gesture: () => Promise<unknown>) => {
-            await gesture();
-            await page.waitForTimeout(SCROLL_SETTLE);
-            const y = await page.evaluate(() => window.scrollY);
+          /** Waits for any motion to end and puts the page back at the top. */
+          const reset = async () => {
+            await atRest(page);
             await page.evaluate(() => window.scrollTo(0, 0));
             await page.waitForFunction(() => window.scrollY === 0);
+          };
+          /** The gesture must move the page from the top. */
+          const moves = async (gesture: () => Promise<unknown>, message: string) => {
+            await gesture();
+            await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: MENU_TIMEOUT, message }).toBeGreaterThan(0);
+            await reset();
+          };
+          /** `scrollY` after a gesture that must not move the page has had time to. */
+          const stays = async (gesture: () => Promise<unknown>) => {
+            await gesture();
+            await page.waitForTimeout(SCROLL_SETTLE);
+            const y = await atRest(page);
+            await reset();
             return y;
           };
 
           const room = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
           expect(room, `${where}: html has room to scroll`).toBeGreaterThan(0);
           for (const [name, gesture] of gestures) {
-            expect(await moved(gesture), `${where}: ${name} moves the page with the menu closed`).toBeGreaterThan(0);
+            await moves(gesture, `${where}: ${name} moves the page with the menu closed`);
           }
 
           await page.locator(".menu-btn").tap();
           expect(await menuOpens(page, size[0]), `${where}: the menu opens: ${await menuState(page)}`).toBe(true);
-          const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.className ?? "", [BACKDROP_X, 250]);
-          expect(under, `${where}: the gestures start on div.scrim`).toContain("scrim");
+          // The wheel is at y = 250 and the drag starts at 400.
+          for (const at of [250, 400]) {
+            const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.className ?? "", [BACKDROP_X, at]);
+            expect(under, `${where}: the gestures start on div.scrim at y ${at}`).toContain("scrim");
+          }
           const found: { where: string; what: string }[] = [];
           for (const [name, gesture] of gestures) {
-            const y = await moved(gesture);
+            const y = await stays(gesture);
             if (y !== 0) found.push({ where, what: `${name} on div.scrim moved the page behind the menu to scrollY ${y}` });
           }
 
           await page.touchscreen.tap(BACKDROP_X, 250);
           expect(await menuCloses(page), `${where}: a backdrop tap closes the menu: ${await menuState(page)}`).toBe(true);
           for (const [name, gesture] of gestures) {
-            expect(await moved(gesture), `${where}: ${name} moves the page after the menu closes`).toBeGreaterThan(0);
+            await moves(gesture, `${where}: ${name} moves the page after the menu closes`);
           }
           none("the page behind the menu scrolls", found);
         },
