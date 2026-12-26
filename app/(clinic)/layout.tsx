@@ -1,3 +1,4 @@
+import type { Viewport } from "next";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { ClinicShell } from "@/components/layout/ClinicShell";
@@ -5,6 +6,9 @@ import { trialDaysLeft } from "@/lib/trial";
 import { graceDaysLeft } from "@/lib/subscription";
 import { currentSignIn } from "@/lib/server/authSession";
 import { clinicName, staffName, subscriptionBanner } from "@/lib/server/db";
+
+// On a tablet the on-screen keyboard shrinks the page instead of covering it.
+export const viewport: Viewport = { interactiveWidget: "resizes-content" };
 
 export default async function ClinicLayout({ children }: { children: ReactNode }) {
   // A full page load of any clinic page needs a live session (#47). This
