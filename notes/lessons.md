@@ -325,3 +325,9 @@ state stays empty and the next render writes that back: after one more keystroke
 in another field (or at hydration, over a stored value) the earlier text is gone.
 Take the values over from refs in a mount effect. Why it mattered (#273): confirmed
 in Chromium by holding the JS chunks, typing, then releasing them; no test covers it.
+
+## Run several browser test files with `--no-file-parallelism`
+On 13 files at once (seven of them browser files, each with its own `next start`
+and Chrome) the load average reached 79 and 23 tests failed on locator and
+navigation timeouts. One file at a time, all 111 passed in about 9 minutes.
+Why it mattered (#103): the failures looked like regressions in the change.

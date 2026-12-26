@@ -76,7 +76,7 @@ export function VoiceBox({
 
   const recorderRef = useRef<SegmentedRecorder | null>(null);
   // Every recorder this mount started. A retry replaces recorderRef, but the
-  // old recorder may still be draining its queue under its own redirect hold.
+  // old or destroyed recorder keeps draining its queue under its own hold.
   const recordersRef = useRef<Set<SegmentedRecorder>>(new Set());
   const watchersRef = useRef<Watcher[]>([]);
   const consentedRef = useRef<boolean>(!!session.consentAt);
@@ -167,7 +167,8 @@ export function VoiceBox({
   }, [onTranscript]);
 
   // The voiceToggle-bug antidote: teardown on unmount, always.
-  // Destroys every recorder, so none keeps its redirect hold after unmount.
+  // destroy() stops capture; each recorder keeps its hold until its queue is
+  // empty, and reports no more to this box.
   useEffect(() => {
     const recorders = recordersRef.current;
     return () => {

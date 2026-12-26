@@ -82,6 +82,11 @@ export function holdSignInRedirect(): () => void {
   };
 }
 
+/** Forgets a held redirect: a later answer showed the user is signed in. */
+export function clearPendingSignIn(): void {
+  pending = false;
+}
+
 /** One request; a session-ended answer redirects (or is held), anything else is returned. */
 export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(url, init);
