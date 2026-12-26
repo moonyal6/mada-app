@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans_Arabic, Readex_Pro } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/ToastProvider";
+import { BackgroundUploadNotice } from "@/components/voice/BackgroundUploadNotice";
 
 // next/font downloads at build time and serves from our origin — the browser
 // never talks to Google (the prototype's <link> to fonts.googleapis.com is gone).
@@ -40,6 +41,7 @@ export default function RootLayout({
       className={`${readex.variable} ${plexArabic.variable}`}
     >
       <body>
+        <BackgroundUploadNotice />
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

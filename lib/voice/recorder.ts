@@ -10,11 +10,15 @@
  *
  * The same holds when the sign-in ends mid-recording (#68): capture goes on,
  * the queue is kept, and the recorder holds the /signin redirect from a
- * successful start() until it is idle with an empty queue, or destroyed.
+ * successful start() until it is idle with an empty queue.
+ *
+ * A destroyed recorder stops capture but keeps uploading what it holds (#103);
+ * it reports to the background notice instead of to the box that made it.
  */
 
-import { apiFetch, holdSignInRedirect, isSignedOut } from "@/lib/api";
+import { apiFetch, clearPendingSignIn, holdSignInRedirect, isSignedOut } from "@/lib/api";
 import { READ_ONLY_CODE, REFUSED } from "@/lib/readOnly";
+import { countLost, reportQueue, type UploadProblem } from "@/lib/voice/backgroundUploads";
 
 export type RecorderSnapshot = {
   phase: "idle" | "starting" | "recording" | "draining" | "stopped" | "error";
@@ -33,6 +37,42 @@ export type RecorderSnapshot = {
 
 /** An upload refused because the sign-in has ended. */
 class SignedOutError extends Error {}
+/** An upload refused because the clinic is read-only. */
+class ReadOnlyError extends Error {}
+
+/** The segment route's answers that no retry can change. */
+const PERMANENT: Record<number, readonly string[]> = {
+  400: ["invalid_seq", "empty_body"],
+  404: ["not_found"],
+  413: ["too_large"],
+};
+
+/** The answer's `error` field; "" when unreadable, so the segment is kept. */
+async function errorCode(res: Response): Promise<string> {
+  try {
+    const body = (await res.clone().json()) as { error?: unknown } | null;
+    return typeof body?.error === "string" ? body.error : "";
+  } catch {
+    return "";
+  }
+}
+
+let holders = 0;
+
+function askBeforeLeaving(e: BeforeUnloadEvent): void {
+  e.preventDefault();
+  e.returnValue = true;
+}
+
+/** The redirect hold plus the leave-page prompt; returns their release (call once). */
+function takeHold(): () => void {
+  const release = holdSignInRedirect();
+  if (holders++ === 0) window.addEventListener("beforeunload", askBeforeLeaving);
+  return () => {
+    if (--holders === 0) window.removeEventListener("beforeunload", askBeforeLeaving);
+    release(); // may redirect, so the listener is already gone
+  };
+}
 
 type QueueItem = { seq: number; blob: Blob; attempts: number };
 
@@ -92,6 +132,10 @@ export class SegmentedRecorder {
   private destroyed = false;
   /** True from a segment's recorder.start() until its onstop. */
   private segmentOpen = false;
+  /** An upload has failed or been refused since the queue was last empty. */
+  private failed = false;
+  /** Why the last upload failed; null after one that succeeded. */
+  private problem: UploadProblem | null = null;
 
   constructor(opts: {
     sessionId: string;
@@ -105,7 +149,13 @@ export class SegmentedRecorder {
 
   private set(patch: Partial<RecorderSnapshot>) {
     this.snapshot = { ...this.snapshot, ...patch };
-    this.onChange(this.snapshot);
+    if (this.destroyed) this.publish();
+    else this.onChange(this.snapshot);
+  }
+
+  /** A destroyed recorder's queue, for the notice; nothing unless an upload has failed. */
+  private publish() {
+    reportQueue(this, this.failed ? this.queue.length : 0, this.problem);
   }
 
   get recordingId(): string | null {
@@ -170,7 +220,7 @@ export class SegmentedRecorder {
       return;
     }
 
-    this.release = holdSignInRedirect();
+    this.release = takeHold();
     this.active = true;
     this.nextSeq = 0;
     this.set({ phase: "recording", recordingId, captured: 0, pendingUpload: 0 });
@@ -191,23 +241,19 @@ export class SegmentedRecorder {
     this.set({ phase: this.queue.length ? "draining" : "stopped" });
   }
 
-  /** Hard teardown (unmount). Abandons queued uploads. */
+  /** Unmount: capture stops at once; queued audio keeps uploading (#103). */
   destroy(): void {
     this.destroyed = true;
     this.active = false;
     if (this.rotateTimer) clearTimeout(this.rotateTimer);
-    if (this.retryTimer) clearTimeout(this.retryTimer);
     try {
-      if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop();
+      if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop(); // flushes via onstop
     } catch {
-      /* already gone */
+      this.segmentOpen = false; // no onstop is coming; the hold must not stick
     }
     this.stopTracks();
-    if (this.release) {
-      const release = this.release;
-      this.release = null;
-      release();
-    }
+    this.releaseIfIdle();
+    this.publish(); // a queue that had already failed shows at once
   }
 
   /** Gives the redirect hold back once nothing is left to capture or upload, whatever the phase. */
@@ -284,6 +330,7 @@ export class SegmentedRecorder {
   private async pumpUploads(): Promise<void> {
     if (this.uploading) return;
     this.uploading = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer); // no timer may outlive an empty queue
     while (this.queue.length > 0) {
       const item = this.queue[0];
       try {
@@ -291,22 +338,35 @@ export class SegmentedRecorder {
           `/api/recordings/${this.snapshot.recordingId}/segments/${item.seq}`,
           { method: "PUT", body: item.blob },
         );
-        if (!res.ok && res.status !== 413) {
+        if (!res.ok) {
           if (await isSignedOut(res)) throw new SignedOutError();
-          throw new Error(String(res.status));
+          const code = await errorCode(res);
+          if (res.status === 403 && code === READ_ONLY_CODE) throw new ReadOnlyError();
+          // Mounted: a 413 (oversized) is dropped rather than blocking forever.
+          // Destroyed: only the route's permanent answers are dropped.
+          const drop = this.destroyed
+            ? (PERMANENT[res.status]?.includes(code) ?? false)
+            : res.status === 413;
+          if (!drop) throw new Error(String(res.status));
+          if (this.destroyed) {
+            clearPendingSignIn(); // these codes come after the route's sign-in check
+            this.failed = true;
+            countLost();
+          }
         }
-        // 413 = oversized segment; dropping it is better than blocking forever.
         this.queue.shift();
+        this.problem = null;
+        if (this.queue.length === 0) this.failed = false;
         this.set({ pendingUpload: this.queue.length, offline: false, signedOut: false });
         this.releaseIfIdle();
       } catch (err) {
         item.attempts += 1;
         const backoff = Math.min(15_000, 1000 * 2 ** Math.min(item.attempts, 4));
-        if (err instanceof SignedOutError) {
-          this.set({ signedOut: true, offline: false, pendingUpload: this.queue.length });
-        } else {
-          this.set({ offline: true, signedOut: false, pendingUpload: this.queue.length });
-        }
+        this.failed = true;
+        this.problem =
+          err instanceof SignedOutError ? "signedOut" : err instanceof ReadOnlyError ? "readOnly" : "offline";
+        const signedOut = this.problem === "signedOut";
+        this.set({ signedOut, offline: !signedOut, pendingUpload: this.queue.length });
         this.uploading = false;
         if (this.retryTimer) clearTimeout(this.retryTimer);
         this.retryTimer = setTimeout(() => void this.pumpUploads(), backoff);
