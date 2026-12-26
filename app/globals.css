@@ -432,6 +432,29 @@ textarea.tall{min-height:170px}
   .view div.no-print>.btn{white-space:normal}
 }
 
+/* ===== Phone: under 700px (#278) ===== */
+@media screen and (max-width:699.98px){
+  .side{height:100dvh}
+  .side:not(.show){visibility:hidden}
+  .nav{min-height:0;overflow-y:auto}
+  html:has(.side.show){overflow:hidden}
+  /* grid, not flex-wrap: the foot stays nowrap for the tablet test */
+  .side-foot{display:grid;grid-template-columns:auto minmax(0,1fr)}
+  .side-foot>.btn{grid-column:1/-1}
+  .side-foot>div{white-space:normal!important;overflow-wrap:anywhere}
+  /* staff and audit set overflowX inline and keep scrolling in their box */
+  .tbl:not([style]) .tbl-row{display:flex;flex-wrap:wrap;gap:4px 12px}
+  .tbl:not([style]) .tbl-row>:first-child{flex:0 0 100%;min-width:0}
+  .tbl:not([style]) .tbl-row.head{display:none}
+  /* not the session wizard: its own layout is #81 */
+  .view:not(:has(.wiz-steps)){overflow-wrap:anywhere}
+  .view:not(:has(.wiz-steps)) .badge{white-space:nowrap}
+  /* :where keeps specificity low, so .info-row .k keeps its 120px */
+  :where(.view:not(:has(.wiz-steps))) :where(.tbl-row,.info-row)>*{min-width:0}
+  .view:not(:has(.wiz-steps)) .info-row:has(.btn){flex-wrap:wrap}
+  .view:not(:has(.wiz-steps)) .info-row:has(.btn)>.v{min-width:8em}
+}
+
 /* ===========================================================================
    Patient handout page (/h/[token]) — mobile-first, outside the clinic shell.
    =========================================================================== */
