@@ -13,6 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 //  - T13, T14: a signed_out segment answer sets `offline`, and the snapshot
 //    has no `signedOut`.
 //  - T15, T24: `destroy()` never calls assign (the recorder takes no hold).
+//    Changed by #103 (its T10 and T11): `destroy()` now keeps the hold while
+//    audio is queued, keeps uploading, and the redirect waits for a later
+//    signed_out answer after the queue is empty. Red on main until 103a.
 //  - T22: (a) a recorder destroyed while its POST is pending still reaches
 //    phase "recording"; (b) one destroyed while getUserMedia is pending
 //    still sends the POST and never stops the track.
@@ -25,7 +28,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 // are imported after the same reset, so the recorder and the test share one
 // lib/api.ts and its hold.
 //
-// Stubbed globals: `window` (`{ location: { assign }, addEventListener }`),
+// Stubbed globals: `window` (`{ location: { assign }, addEventListener,
+// removeEventListener }`),
 // `fetch` (routed by method and URL; every answer is a fresh Response),
 // `navigator` (`mediaDevices.getUserMedia` resolves to a stream with one
 // track whose `stop()` is a spy) and `MediaRecorder` (a fake: `start` sets
@@ -124,7 +128,7 @@ type SetupOpts = {
 async function setup(opts: SetupOpts = {}): Promise<Env> {
   vi.resetModules();
   const assign = vi.fn<(url: string) => void>();
-  vi.stubGlobal("window", { location: { assign }, addEventListener: vi.fn() });
+  vi.stubGlobal("window", { location: { assign }, addEventListener: vi.fn(), removeEventListener: vi.fn() });
 
   const track = { stop: vi.fn<() => void>() };
   const stream: Stream = { getTracks: () => [track] };
@@ -234,6 +238,29 @@ const brief = (s: Snapshot | undefined) => JSON.stringify(s);
 const seqs = (puts: Put[]) => puts.map((p) => p.seq);
 
 /**
+ * After destroy() with audio still queued (#103): the hold stays and the
+ * uploads go on; once every segment is stored, the next signed_out answer
+ * redirects once.
+ */
+async function keepsHoldAfterDestroy(env: Env) {
+  const sent = env.puts.length;
+  await advance(30_000);
+  expect(env.assign, "window.location.assign calls 30 s after destroy").not.toHaveBeenCalled();
+  expect(env.puts.length, "PUTs sent in the 30 s after destroy").toBeGreaterThan(sent);
+
+  env.put = () => ok();
+  const stored = () => new Set(env.puts.filter((p) => p.status === 200).map((p) => p.seq));
+  await advanceUntil(() => stored().size >= env.emitted.length, 60_000);
+  expect([...stored()], "segments answered 200").toEqual(env.emitted.map((_, i) => i));
+  expect(env.assign, "window.location.assign calls once drained").not.toHaveBeenCalled();
+
+  void env.api.apiGet("/api/recordings/rec1").catch(() => {});
+  await advance(100);
+  expect(env.assign, "a signed_out answer after the queue drained redirects").toHaveBeenCalledTimes(1);
+  expect(env.assign).toHaveBeenCalledWith("/signin");
+}
+
+/**
  * T13's state: recording, segment 0 answered 200, every later PUT
  * signed_out, run until 3 segments are captured. Drives only; no assertion.
  */
@@ -311,7 +338,7 @@ describe("#68 SegmentedRecorder while signed out (Q1 = A)", () => {
     expect(env.unexpected).toEqual([]);
   });
 
-  it("T15: signed out with a queue: stop() drains without redirecting; destroy() releases the hold and redirects", async () => {
+  it("T15: signed out with a queue: stop() drains without redirecting; destroy() keeps the hold while audio is queued", async () => {
     const env = await signedOutWhileRecording();
     expect(env.last().pendingUpload, `queued before stop; last snapshot ${brief(env.last())}`).toBeGreaterThan(0);
     env.rec.stop();
@@ -319,9 +346,7 @@ describe("#68 SegmentedRecorder while signed out (Q1 = A)", () => {
     expect(env.last().phase, `phase after stop; last snapshot ${brief(env.last())}`).toBe("draining");
     expect(env.assign, "window.location.assign calls after stop").not.toHaveBeenCalled();
     env.rec.destroy();
-    await flush();
-    expect(env.assign, "window.location.assign calls after destroy").toHaveBeenCalledTimes(1);
-    expect(env.assign).toHaveBeenCalledWith("/signin");
+    await keepsHoldAfterDestroy(env);
   });
 
   it("T16 (negative): an upload 500 or network error is offline, not signed out; a 413 is dropped and the queue moves on", async () => {
@@ -457,8 +482,6 @@ describe("#68 SegmentedRecorder while signed out (Q1 = A)", () => {
     expect(env.assign, "window.location.assign calls").not.toHaveBeenCalled();
     expect(env.last(), "the last snapshot").toMatchObject({ signedOut: true, pendingUpload: 1 });
     env.rec.destroy();
-    await flush();
-    expect(env.assign, "window.location.assign calls after destroy").toHaveBeenCalledTimes(1);
-    expect(env.assign).toHaveBeenCalledWith("/signin");
+    await keepsHoldAfterDestroy(env);
   });
 });
